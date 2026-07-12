@@ -96,6 +96,7 @@ reference:
       - UnmockedTableError
       - AmbiguousTypeError
       - MockShapeError
+      - UnfaithfulTranslationError
 
 # Site Settings
 # -------------

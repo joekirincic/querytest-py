@@ -6,6 +6,7 @@ import sqlglot
 from sqlglot import exp
 
 from ._ast import _find_real_tables, _mark_mocked, _splice_mock_ctes
+from ._translate import fix_integer_division
 from .matching import normalize_key, normalize_table
 from .types import SqlglotType
 
@@ -43,27 +44,46 @@ class RewritePlan:
         self.passthrough: frozenset[str] = passthrough
         self.unused_mocks: frozenset[str] = frozenset(norm_mocks) - self.mocked
 
+        # Rendered SQL + translation gaps, memoized per target dialect (both
+        # are target-specific and computed together).
+        self._render_cache: dict[str, tuple[str, frozenset[str]]] = {}
+
     def to_sql(self, target_dialect: str | None = None) -> str:
         """Render the rewritten, self-contained statement.
 
-        Builds the mock CTEs, splices them in, and emits SQL in
+        Builds the mock CTEs, splices them in, applies translation transforms
+        (e.g. integer division) for the target, and emits SQL in
         `target_dialect` (defaulting to the source dialect). Safe to call
         repeatedly and with different targets — the plan's own tree is left
         untouched. Raises the mock-shape errors from `build_cte` if the
         mock rows can't be rendered.
         """
-        target_dialect = target_dialect or self._source_dialect
+        return self._render(target_dialect)[0]
 
-        if not self._mocked_order:
-            return self._tree.sql(dialect=target_dialect)
+    def translation_gaps(self, target_dialect: str | None = None) -> frozenset[str]:
+        """Constructs that translating to `target_dialect` could not render
+        faithfully and were left as-is — the failure the `strict_translation`
+        policy raises on. Target-specific (empty when source and target share
+        the relevant semantics, e.g. the same dialect)."""
+        return self._render(target_dialect)[1]
 
-        spliced = _splice_mock_ctes(
-            self._tree,
-            self._mocked_order,
-            self._norm_mocks,
-            self._norm_schemas,
-        )
-        return spliced.sql(dialect=target_dialect)
+    def _render(self, target_dialect: str | None) -> tuple[str, frozenset[str]]:
+        target = target_dialect or self._source_dialect
+        if target in self._render_cache:
+            return self._render_cache[target]
+
+        if self._mocked_order:
+            # `_splice_mock_ctes` returns a fresh copy, safe to transform.
+            tree = _splice_mock_ctes(
+                self._tree, self._mocked_order, self._norm_mocks, self._norm_schemas
+            )
+        else:
+            tree = self._tree.copy()
+
+        tree, gaps = fix_integer_division(tree, self._source_dialect, target)
+        result = (tree.sql(dialect=target), gaps)
+        self._render_cache[target] = result
+        return result
 
 
 def analyze(

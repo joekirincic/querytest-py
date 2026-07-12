@@ -91,8 +91,17 @@ tables, no schema setup, no DB state to clean up.
 
 Set `target_dialect` on `render_mocked` / `run_mocked` to translate a query from
 its `source_dialect` to another engine — for example, write Postgres- or
-Redshift-flavored SQL and run it against DuckDB. The translation is delegated to
-`sqlglot`'s transpiler; querytest adds nothing to the conversion itself.
+Redshift-flavored SQL and run it against DuckDB. The conversion is delegated to
+`sqlglot`'s transpiler, with a few targeted fixes where sqlglot would translate
+unfaithfully. For instance, Postgres/Redshift integer division (`7 / 2 = 3`)
+silently becomes true division (`3.5`) on DuckDB; querytest rewrites it to `//`
+when it can prove the operands are integers (from your mock schemas or rows).
+
+Where faithfulness can't be guaranteed — say a division on a passthrough table
+whose column types are unknown — the construct is left as-is. Pass
+`strict_translation=True` to raise `UnfaithfulTranslationError` rather than
+translate such a construct silently, or inspect
+`analyze(...).translation_gaps(target)` to see them.
 
 Translation fidelity is guarded by a stress-test suite that replays a catalog of
 Postgres/Redshift constructs against DuckDB and compares results to *goldens*

@@ -23,12 +23,8 @@ from querytest import run_mocked
 GOLDENS = load_goldens()
 
 # case id -> reason. Confirmed translation gaps awaiting a fix (see findings).
-KNOWN_GAPS = {
-    "pg_integer_division": (
-        "T3: Postgres integer division (7/2=3) becomes DuckDB true division "
-        "(3.5) — sqlglot does not preserve integer '/' semantics."
-    ),
-}
+# pg_integer_division was fixed by the integer-division transform (_translate.py).
+KNOWN_GAPS: dict[str, str] = {}
 
 
 def _params() -> list:

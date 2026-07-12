@@ -31,3 +31,13 @@ class MockShapeError(QuerytestError):
 
     Rows with mismatched keys, or a schema naming a column the rows don't have.
     """
+
+
+class UnfaithfulTranslationError(QuerytestError):
+    """Raised under strict_translation when a construct can't be translated to
+    the target dialect faithfully.
+
+    For example an integer division whose operands can't be proven integer, so
+    a bare `/` might silently switch from integer to float division. Inspect
+    `RewritePlan.translation_gaps` for finer control.
+    """

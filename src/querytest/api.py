@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .errors import UnmockedTableError
+from .errors import UnfaithfulTranslationError, UnmockedTableError
 from .execute import execute as _execute
 from .plan import RewritePlan, analyze
 from .types import SqlglotType
@@ -19,6 +19,22 @@ def _guard_strict(plan: RewritePlan, strict: bool) -> None:
         )
 
 
+def _guard_translation(
+    plan: RewritePlan, target_dialect: str | None, strict_translation: bool
+) -> None:
+    """In strict-translation mode, raise if translating to `target_dialect`
+    left any construct that couldn't be rendered faithfully (e.g. an integer
+    division whose operands can't be proven integer)."""
+    if not strict_translation:
+        return
+    gaps = plan.translation_gaps(target_dialect)
+    if gaps:
+        raise UnfaithfulTranslationError(
+            "strict translation: constructs not provably faithful to "
+            f"{target_dialect}: " + "; ".join(sorted(gaps))
+        )
+
+
 def render_mocked(
     sql: str,
     mocks: dict[str, list[dict[str, Any]]],
@@ -26,6 +42,7 @@ def render_mocked(
     target_dialect: str | None = None,
     schemas: dict[str, dict[str, SqlglotType]] | None = None,
     strict: bool = False,
+    strict_translation: bool = False,
 ) -> str:
     """Rewrite `sql`, replacing each mocked table with a CTE built from its rows.
 
@@ -33,12 +50,17 @@ def render_mocked(
     Returns a string in `target_dialect` (defaulting to `source_dialect`).
 
     With `strict=True`, raises `UnmockedTableError` if any mock key matched
-    no table in the query. For richer introspection — which tables were
-    mocked vs passed through — use `analyze` and inspect the `RewritePlan`.
+    no table in the query. With `strict_translation=True`, raises
+    `UnfaithfulTranslationError` if translating to `target_dialect` left a
+    construct that couldn't be rendered faithfully. For richer introspection —
+    which tables were mocked vs passed through, or which translation gaps
+    remain — use `analyze` and inspect the `RewritePlan`.
     """
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
     _guard_strict(plan, strict)
-    return plan.to_sql(target_dialect)
+    sql_out = plan.to_sql(target_dialect)
+    _guard_translation(plan, target_dialect, strict_translation)
+    return sql_out
 
 
 def run_mocked(
@@ -48,6 +70,7 @@ def run_mocked(
     target_dialect: str | None = None,
     schemas: dict[str, dict[str, SqlglotType]] | None = None,
     strict: bool = False,
+    strict_translation: bool = False,
     connection: Any | None = None,
 ) -> list[dict]:
     """Rewrite `sql` against `mocks`, execute it, and return the result rows.
@@ -58,9 +81,13 @@ def run_mocked(
     row-dicts.
 
     With `strict=True`, raises `UnmockedTableError` if any mock key matched
-    no table in the query. Tables you deliberately leave unmocked pass
-    through to `connection` unchanged.
+    no table in the query. With `strict_translation=True`, raises
+    `UnfaithfulTranslationError` if translating to `target_dialect` left a
+    construct that couldn't be rendered faithfully. Tables you deliberately
+    leave unmocked pass through to `connection` unchanged.
     """
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
     _guard_strict(plan, strict)
-    return _execute(plan.to_sql(target_dialect), connection)
+    sql_out = plan.to_sql(target_dialect)
+    _guard_translation(plan, target_dialect, strict_translation)
+    return _execute(sql_out, connection)
