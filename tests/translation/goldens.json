@@ -1,0 +1,134 @@
+{
+  "pg_concat_null": {
+    "provisional": false,
+    "rows": [
+      {
+        "c": null
+      },
+      {
+        "c": "ax"
+      }
+    ],
+    "source": "postgres-container"
+  },
+  "pg_date_trunc_month": {
+    "provisional": false,
+    "rows": [
+      {
+        "m": {
+          "$ts": "2024-01-01T00:00:00"
+        }
+      }
+    ],
+    "source": "postgres-container"
+  },
+  "pg_extract_dow": {
+    "provisional": false,
+    "rows": [
+      {
+        "dow": {
+          "$num": "0"
+        }
+      }
+    ],
+    "source": "postgres-container"
+  },
+  "pg_integer_division": {
+    "provisional": false,
+    "rows": [
+      {
+        "c": 3
+      }
+    ],
+    "source": "postgres-container"
+  },
+  "pg_is_distinct_from": {
+    "provisional": false,
+    "rows": [
+      {
+        "c": {
+          "$bool": false
+        }
+      },
+      {
+        "c": {
+          "$bool": true
+        }
+      }
+    ],
+    "source": "postgres-container"
+  },
+  "pg_json_arrow_text": {
+    "provisional": false,
+    "rows": [
+      {
+        "v": "v1"
+      }
+    ],
+    "source": "postgres-container"
+  },
+  "pg_json_nested": {
+    "provisional": false,
+    "rows": [
+      {
+        "v": "deep"
+      }
+    ],
+    "source": "postgres-container"
+  },
+  "pg_mod": {
+    "provisional": false,
+    "rows": [
+      {
+        "c": -1
+      }
+    ],
+    "source": "postgres-container"
+  },
+  "pg_nullif": {
+    "provisional": false,
+    "rows": [
+      {
+        "c": null
+      },
+      {
+        "c": 3
+      }
+    ],
+    "source": "postgres-container"
+  },
+  "pg_position": {
+    "provisional": false,
+    "rows": [
+      {
+        "p": 2
+      }
+    ],
+    "source": "postgres-container"
+  },
+  "pg_round_half": {
+    "provisional": false,
+    "rows": [
+      {
+        "c": {
+          "$num": "3"
+        }
+      },
+      {
+        "c": {
+          "$num": "4"
+        }
+      }
+    ],
+    "source": "postgres-container"
+  },
+  "pg_to_char_date": {
+    "provisional": false,
+    "rows": [
+      {
+        "s": "2024-01-07"
+      }
+    ],
+    "source": "postgres-container"
+  }
+}

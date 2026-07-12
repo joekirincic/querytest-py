@@ -1,0 +1,32 @@
+from __future__ import annotations
+
+import sqlglot
+from sqlglot import exp
+from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
+
+
+def normalize_table(table: exp.Table, dialect: str) -> str:
+    """Return a canonical qualified-name string for matching against mocks.
+
+    Uses sqlglot's identifier normalization (handles dialect-specific case
+    folding, e.g. Postgres lowercasing unquoted identifiers).
+    """
+    parts: list[str] = []
+    for part in (table.args.get("catalog"), table.args.get("db"), table.this):
+        if part is None:
+            continue
+        ident = exp.to_identifier(part.name, quoted=part.args.get("quoted"))
+        normalize_identifiers(ident, dialect=dialect)
+        parts.append(ident.name)
+    return ".".join(parts)
+
+
+def normalize_key(key: str, dialect: str) -> str:
+    """Normalize a user-supplied mock key the same way we normalize table
+    refs in the parsed AST, so mock dict keys match regardless of quoting or
+    case variation in the SQL."""
+    parsed = sqlglot.parse_one(f"SELECT * FROM {key}", read=dialect)
+    table = parsed.find(exp.Table)
+    if table is None:
+        raise ValueError(f"could not parse mock key as a table reference: {key!r}")
+    return normalize_table(table, dialect)

@@ -1,0 +1,126 @@
+from __future__ import annotations
+
+from typing import cast
+
+import pytest
+import sqlglot
+from sqlglot import exp
+
+from querytest import SqlglotType, render_mocked
+from querytest._ast import _find_real_tables, _mangle
+from querytest.errors import UnmockedTableError
+from querytest.matching import normalize_table
+
+
+def _parsed(out: str, dialect: str = "postgres") -> tuple[list[str], list[str]]:
+    """Return (mock CTE names, remaining real-table names) for rewritten SQL.
+
+    Lets tests assert on structure — which tables became mock CTEs, which
+    passed through — instead of grepping the rendered string for the mangled
+    prefix. The mangling contract itself is pinned once, in test_ast.py.
+    """
+    tree = cast(exp.Expression, sqlglot.parse_one(out, read=dialect))
+    with_clause = tree.args.get("with_")
+    ctes = [c.alias_or_name for c in with_clause.expressions] if with_clause else []
+    reals = [normalize_table(t, dialect) for t in _find_real_tables(tree)]
+    return ctes, reals
+
+
+def test_simple_select_postgres() -> None:
+    out = render_mocked(
+        "SELECT user_id FROM analytics.events",
+        {"analytics.events": [{"user_id": 1}, {"user_id": 2}]},
+        source_dialect="postgres",
+    )
+    ctes, reals = _parsed(out)
+    assert _mangle("analytics.events") in ctes
+    assert "analytics.events" not in reals
+    assert "analytics.events" not in out
+
+
+def test_join_two_mocks() -> None:
+    out = render_mocked(
+        "SELECT * FROM users u JOIN orders o ON o.user_id = u.id",
+        {"users": [{"id": 1}], "orders": [{"user_id": 1}]},
+        source_dialect="postgres",
+    )
+    ctes, _ = _parsed(out)
+    assert _mangle("users") in ctes and _mangle("orders") in ctes
+    assert "AS u" in out and "AS o" in out  # aliases preserved (public SQL)
+
+
+def test_existing_cte_not_rewritten() -> None:
+    out = render_mocked(
+        "WITH foo AS (SELECT 1 AS x) SELECT * FROM foo, bar.baz",
+        {"bar.baz": [{"a": 1}]},
+        source_dialect="postgres",
+    )
+    ctes, _ = _parsed(out)
+    # Mock CTE is prepended before the existing 'foo' CTE, which is preserved.
+    assert ctes == [_mangle("bar.baz"), "foo"]
+
+
+def test_subquery_rewritten() -> None:
+    out = render_mocked(
+        "SELECT * FROM (SELECT * FROM raw.events) sub",
+        {"raw.events": [{"id": 1}]},
+        source_dialect="postgres",
+    )
+    ctes, _ = _parsed(out)
+    assert _mangle("raw.events") in ctes
+
+
+def test_unmocked_passthrough_default() -> None:
+    out = render_mocked(
+        "SELECT * FROM a, b",
+        {"a": [{"x": 1}]},
+        source_dialect="postgres",
+    )
+    ctes, reals = _parsed(out)
+    assert _mangle("a") in ctes  # 'a' mocked
+    assert "b" in reals  # 'b' passed through as a real table
+
+
+def test_strict_mode_raises_on_dead_mock() -> None:
+    # A mock key that matches no table (here a typo) is caught in strict mode.
+    with pytest.raises(UnmockedTableError):
+        render_mocked(
+            "SELECT * FROM a",
+            {"a": [{"x": 1}], "typo": [{"y": 1}]},
+            source_dialect="postgres",
+            strict=True,
+        )
+
+
+def test_target_dialect_transpile() -> None:
+    # Postgres-source rewritten to SQLite target. The mock CTE renders the
+    # same; the rest of the query is transpiled.
+    out = render_mocked(
+        "SELECT user_id FROM events",
+        {"events": [{"user_id": 1}]},
+        source_dialect="postgres",
+        target_dialect="sqlite",
+    )
+    ctes, _ = _parsed(out, dialect="sqlite")
+    assert _mangle("events") in ctes
+
+
+def test_schema_emits_cast() -> None:
+    out = render_mocked(
+        "SELECT * FROM t",
+        {"t": [{"id": 1}]},
+        source_dialect="postgres",
+        schemas={"t": {"id": SqlglotType.BIGINT}},
+    )
+    assert "CAST(1 AS BIGINT)" in out
+
+
+def test_postgres_case_folding_unquoted() -> None:
+    # Unquoted "FROM Users" in postgres folds to lowercase users.
+    out = render_mocked(
+        "SELECT * FROM Users",
+        {"users": [{"id": 1}]},
+        source_dialect="postgres",
+    )
+    ctes, _ = _parsed(out)
+    assert _mangle("users") in ctes

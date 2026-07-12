@@ -1,0 +1,33 @@
+class QuerytestError(Exception):
+    """Base class for every error querytest raises."""
+
+
+class MissingSchemaError(QuerytestError):
+    """Raised when a column's type can't be inferred and no schema pins it.
+
+    A mock with zero rows and no schema, or an all-NULL unschema'd column —
+    add a schema entry so the CTE has a known type.
+    """
+
+
+class UnmockedTableError(QuerytestError):
+    """Raised in strict mode when a mock key matched no table in the query.
+
+    An unused — usually mistyped — mock key. Only raised when `strict=True`;
+    tables left unmocked on purpose pass through without error.
+    """
+
+
+class AmbiguousTypeError(QuerytestError):
+    """Raised when a mock value can't render as a SQL literal without a schema.
+
+    For example a date or Decimal in an unschema'd column; add a schema entry
+    to pin the column's type so the value can be cast.
+    """
+
+
+class MockShapeError(QuerytestError):
+    """Raised when a mock's rows and schema are incoherent.
+
+    Rows with mismatched keys, or a schema naming a column the rows don't have.
+    """

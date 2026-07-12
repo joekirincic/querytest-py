@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+from typing import Any, NamedTuple
+
+from sqlglot import exp
+
+from .errors import AmbiguousTypeError, MissingSchemaError, MockShapeError
+from .types import SqlglotType
+
+
+class Column(NamedTuple):
+    """One column of a resolved Mock shape: its name and its type, where the
+    type is ``None`` when the column is to be inferred as a bare literal."""
+
+    name: str
+    type: SqlglotType | None
+
+
+def _render(value: Any, *, strict: bool) -> exp.Expression:
+    """Render a single Python value as a SQL literal expression.
+
+    `strict=True` (no target type is known) rejects anything that can't be
+    rendered unambiguously. `strict=False` (a CAST will pin the type) accepts a
+    wider set of inputs — dates, datetimes, Decimal — emitting them as string
+    literals for the CAST to convert.
+    """
+    if value is None:
+        return exp.Null()
+    if isinstance(value, bool):
+        return exp.Boolean(this=value)
+    if isinstance(value, (int, float)):
+        return exp.Literal.number(value)
+    if isinstance(value, str):
+        return exp.Literal.string(value)
+    if strict:
+        raise AmbiguousTypeError(
+            f"cannot render value {value!r} of type {type(value).__name__} as a "
+            "SQL literal without a schema. Provide a schema entry for this column."
+        )
+    return exp.Literal.string(str(value))
+
+
+def _encode_column(
+    values: list[Any], sql_type: SqlglotType | None
+) -> list[exp.Expression]:
+    """Render one column's values as SQL expressions, one per row.
+
+    Without a target type, each value is a bare literal (and an unrenderable
+    value raises :class:`AmbiguousTypeError`). With a target type, *every* value
+    is wrapped in a CAST to it, so the emitted UNION column carries an
+    unambiguous type on every engine. An empty-table cell is just
+    ``_encode_column([None], sql_type)[0]``.
+
+    Casting only the first row (relying on the engine to propagate its type to
+    later branches) was wrong for DuckDB: a ``CAST(... AS DECIMAL)`` UNION'd with
+    a bare string literal widens to VARCHAR, silently mistyping the column.
+    """
+    if sql_type is None:
+        return [_render(v, strict=True) for v in values]
+
+    to = exp.DataType(this=sql_type.value)
+    return [exp.Cast(this=_render(value, strict=False), to=to) for value in values]
+
+
+def resolve_mock(
+    name: str,
+    rows: list[dict[str, Any]],
+    schema: dict[str, SqlglotType] | None = None,
+) -> list[Column]:
+    """Resolve a Mock's *shape*: its ordered columns and their types.
+
+    Columns come from ``rows[0]`` when there are rows, otherwise from ``schema``.
+    A column's type is its ``schema`` entry, or ``None`` when it is to be
+    inferred as a bare literal. `name` is used only for diagnostics.
+
+    Owns the two shape errors: :class:`MockShapeError` when rows and schema
+    disagree (a row's keys don't match the column set, or the schema names a
+    column the rows lack), and :class:`MissingSchemaError` when a type can't be
+    inferred (zero rows without a schema, or an all-NULL unschema'd column).
+    Whether a *value* can actually render is a separate question, raised as
+    :class:`AmbiguousTypeError` at emission time — not here.
+    """
+    schema = schema or {}
+
+    if not rows and not schema:
+        raise MissingSchemaError(
+            f"mock table {name!r} has zero rows; a schema is required so the "
+            "CTE has known columns and types."
+        )
+
+    if rows:
+        columns = list(rows[0].keys())
+        for col in schema:
+            if col not in columns:
+                raise MockShapeError(
+                    f"mock table {name!r} schema declares column {col!r} but "
+                    f"rows have columns {sorted(columns)}."
+                )
+    else:
+        columns = list(schema.keys())
+
+    for i, row in enumerate(rows):
+        if set(row.keys()) != set(columns):
+            raise MockShapeError(
+                f"mock table {name!r} row {i} has keys {sorted(row.keys())}, "
+                f"expected {sorted(columns)}."
+            )
+
+    for col in columns:
+        if col in schema:
+            continue
+        if rows and all(row[col] is None for row in rows):
+            raise MissingSchemaError(
+                f"mock table {name!r} column {col!r} is all NULL; provide "
+                "a schema entry to pin its type."
+            )
+
+    return [Column(col, schema.get(col)) for col in columns]
+
+
+def build_cte(
+    name: str,
+    rows: list[dict[str, Any]],
+    schema: dict[str, SqlglotType] | None = None,
+) -> exp.CTE:
+    """Build the mock CTE named `name` from `rows` (and optional `schema`).
+
+    Resolves the mock's shape via :func:`resolve_mock`, then emits it: one
+    ``SELECT`` per row UNION'd together, or — for an empty mock — a single
+    ``SELECT ... WHERE FALSE`` carrying the resolved columns and types but no
+    rows. May raise :class:`AmbiguousTypeError` from the encoder if a value
+    can't be rendered under its resolved type.
+    """
+    columns = resolve_mock(name, rows, schema)
+
+    encoded = {
+        col.name: _encode_column([row[col.name] for row in rows], col.type)
+        for col in columns
+    }
+
+    selects: list[exp.Select] = []
+    for i in range(len(rows)):
+        projections = [
+            exp.alias_(encoded[col.name][i], exp.to_identifier(col.name, quoted=False))
+            for col in columns
+        ]
+        selects.append(exp.Select(expressions=projections))
+
+    if not selects:
+        # Empty rows: emit a SELECT WHERE FALSE so the CTE has the right
+        # columns/types but no rows. resolve_mock guarantees every column has a
+        # type here (no rows ⇒ columns came from schema); reuse the encoder for
+        # a single synthetic NULL row to pin each column's type.
+        projections = [
+            exp.alias_(
+                _encode_column([None], col.type)[0],
+                exp.to_identifier(col.name, quoted=False),
+            )
+            for col in columns
+        ]
+        body: exp.Expression = exp.Select(expressions=projections).where(exp.false())
+    else:
+        body = selects[0]
+        for s in selects[1:]:
+            body = exp.union(body, s, distinct=False)
+
+    return exp.CTE(
+        this=body,
+        alias=exp.TableAlias(this=exp.to_identifier(name, quoted=False)),
+    )

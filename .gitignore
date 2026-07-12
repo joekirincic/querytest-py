@@ -1,0 +1,34 @@
+# Python bytecode
+*.pyc
+*.pyo
+__pycache__/
+
+# uv / virtualenv
+.venv/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.ty_cache/
+.mypy_cache/
+
+# Build & packaging artifacts
+build/
+dist/
+*.egg-info/
+
+# Coverage
+.coverage
+.coverage.*
+htmlcov/
+
+# Documentation build output
+great-docs/
+
+# Local scratch notes / specs (not tracked; archived elsewhere if kept)
+.scratch/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/

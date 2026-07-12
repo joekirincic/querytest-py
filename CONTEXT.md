@@ -1,0 +1,91 @@
+# Context — querytest
+
+querytest unit-tests SQL by replacing real-table references with CTEs built
+from Python-supplied mock data. This file is the project's glossary: the
+ubiquitous language that code, tests, issues, and design docs should use.
+
+## Glossary
+
+**Query** — the SQL statement under test, supplied to `analyze` /
+`render_mocked` / `run_mocked` as a string in a given source dialect.
+
+**Mock** — Python-supplied rows (and optional schema) standing in for a table.
+Keyed by a table name; the key is normalized before matching.
+
+**Mock shape** — the ordered columns and resolved types a Mock resolves to,
+after coherence checks. Columns come from the first row (or the schema, when
+there are no rows); a column's type is its schema entry, or *inferred* (a bare
+literal, no CAST) when unschema'd. Produced by `cte.resolve_mock` and consumed
+by `cte.build_cte`. Its failure modes are `MockShapeError` (rows and schema are
+incoherent — a row's keys don't match, or the schema names a column the rows
+lack) and `MissingSchemaError` (a type can't be inferred — zero rows without a
+schema, or an all-NULL unschema'd column). Distinct from whether the mock's
+*values* can render, which surfaces as `AmbiguousTypeError` at emission time.
+
+**Real table** — a table reference in the query. Each is either *mocked* or
+left as *passthrough*.
+
+**Mocked table** — a real table whose normalized name matched a mock, so it is
+replaced by an injected CTE. Reported by `RewritePlan.mocked`.
+
+**Passthrough table** — a real table left untouched because no mock matched it.
+It resolves against whatever connection runs the rewritten SQL. Passing some
+tables through to a real database while mocking others is a supported
+workflow, not an error. Reported by `RewritePlan.passthrough`.
+
+**Unused mock** (informally, *dead mock*) — a mock key that matched no table in
+the query, usually a typo. Silent by default; it produces confidently-wrong
+results because the intended substitution never happened. Reported by
+`RewritePlan.unused_mocks`. This is the failure `strict` guards against.
+
+**Normalized name** — the canonical qualified-name string used to match tables
+against mock keys, produced by `matching.normalize_table` /
+`normalize_key`. Folds case per dialect (e.g. Postgres lowercases unquoted
+identifiers) and joins catalog/db/table with dots. All three `RewritePlan`
+sets report names in this form.
+
+**Rewrite Plan** (`RewritePlan`) — the result of analysing a query against a
+set of mocks: the three facts above (`mocked` / `passthrough` /
+`unused_mocks`) plus `to_sql(target_dialect)`, which renders the rewritten,
+self-contained statement. Analysis is lazy — the plan matches tables up
+front but builds the mock CTEs only when `to_sql` is called, so inspecting
+which tables matched never depends on whether the mock rows are renderable.
+
+**analyze** — the function that produces a `RewritePlan`. Pure: it never raises
+on policy (passthrough, unused mocks), only on genuine errors such as
+unparseable SQL. Policy is the caller's to decide.
+
+**Dialect** — a SQL dialect understood by sqlglot. `source_dialect` parses the
+query; `target_dialect` (defaulting to source) renders the output.
+
+## Translation
+
+**Translation** — rendering a Query from its `source_dialect` into a different
+`target_dialect` (in practice, DuckDB). Delegated entirely to sqlglot's
+transpile: querytest parses in the source dialect and renders in the target,
+adding nothing of its own to the conversion.
+
+**Translation gap** — a construct that Translation renders *unfaithfully*, in
+three tiers of increasing danger: **T1** — transpile or parse raises; **T2** —
+the translated SQL is emitted but fails to execute on the target; **T3** — the
+translated SQL executes yet is semantically divergent from the source. T3 is
+silent and the highest priority: a test that passes against a T3-mistranslated
+query is worse than one that errors.
+
+**Remediation class** — how a Translation gap is resolved. **R0** faithful (no
+gap). **R1** a sqlglot bug, fixable upstream. **R2** a sqlglot gap querytest can
+close with its own rewrite. **R3** irreconcilable — the target has no faithful
+equivalent, so the gap must be *surfaced*, never silently mistranslated.
+
+**Golden** — the committed expected rows for a translation case, authored
+offline by running the case against the real source engine (Postgres or
+Redshift). Goldens are the oracle the DuckDB-only test suite compares against,
+so users never need a source engine in their own pipelines.
+
+## Policy: `strict`
+
+`strict=True` on `render_mocked` / `run_mocked` raises `UnmockedTableError` when
+`unused_mocks` is non-empty — i.e. a mock you supplied matched nothing. It
+does **not** raise on passthrough tables; leaving real tables unmocked is
+intentional. Callers wanting finer policy inspect the `RewritePlan` directly
+(e.g. `assert plan.mocked == {...}`, `assert not plan.passthrough`).
