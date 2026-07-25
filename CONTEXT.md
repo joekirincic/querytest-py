@@ -46,10 +46,30 @@ sets report names in this form.
 
 **Rewrite Plan** (`RewritePlan`) — the result of analysing a query against a
 set of mocks: the three facts above (`mocked` / `passthrough` /
-`unused_mocks`) plus `to_sql(target_dialect)`, which renders the rewritten,
-self-contained statement. Analysis is lazy — the plan matches tables up
-front but builds the mock CTEs only when `to_sql` is called, so inspecting
-which tables matched never depends on whether the mock rows are renderable.
+`unused_mocks`), the query's `cte_names`, plus `to_sql(target_dialect,
+select_cte)`, which renders the rewritten, self-contained statement. Analysis
+is lazy — the plan matches tables up front but builds the mock CTEs only when
+`to_sql` is called, so inspecting which tables matched never depends on
+whether the mock rows are renderable.
+
+**Selected CTE** — a top-level CTE of the query, named via `select_cte` on
+`to_sql` / `render_mocked` / `run_mocked`, whose rows the output returns
+*instead of* the query's own final SELECT. The rewrite is a single swap: the
+outermost query's body becomes `SELECT * FROM <cte>`, keeping every CTE
+definition exactly as written (later CTEs simply go unreferenced). It is a
+pure output rewrite — it never prunes analysis, so `unused_mocks` and
+translation gaps still cover the whole query, including CTEs you didn't
+select. Only top-level CTEs of a row-returning query (a `SELECT` or a set
+operation) are selectable — reported by `cte_names`; nested CTEs and the
+injected mock CTEs are not. Matching folds the name dialect-aware, like every
+other identifier. `select_cte` naming an absent CTE (or any name when the
+query has none) raises `UnknownCTEError`. Distinct from the SQL `SELECT`
+keyword: it selects *which CTE* to read, not columns.
+
+**cte_names** — the ordered top-level CTE names of the query, in declaration
+order, as reported by `RewritePlan.cte_names`. The set of names `select_cte`
+accepts. Computed from the parsed query before mock CTEs are spliced, so it
+lists only the CTEs the user wrote.
 
 **analyze** — the function that produces a `RewritePlan`. Pure: it never raises
 on policy (passthrough, unused mocks), only on genuine errors such as
