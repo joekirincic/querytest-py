@@ -5,6 +5,7 @@ from .errors import (
     MockShapeError,
     QuerytestError,
     UnfaithfulTranslationError,
+    UnknownCTEError,
     UnmockedTableError,
 )
 from .plan import RewritePlan, analyze
@@ -18,6 +19,7 @@ __all__ = [
     "RewritePlan",
     "SqlglotType",
     "UnfaithfulTranslationError",
+    "UnknownCTEError",
     "UnmockedTableError",
     "analyze",
     "render_mocked",

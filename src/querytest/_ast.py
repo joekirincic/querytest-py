@@ -6,6 +6,7 @@ from sqlglot import exp
 from sqlglot.optimizer.scope import traverse_scope
 
 from .cte import build_cte
+from .matching import normalize_identifier
 from .types import SqlglotType
 
 # The `.meta` key under which `analyze` records a mocked table's resolved mock
@@ -47,6 +48,61 @@ def _find_real_tables(tree: exp.Expression) -> list[exp.Table]:
                 real_tables.append(source)
                 seen_ids.add(id(source))
     return real_tables
+
+
+def _cte_names(tree: exp.Expression, dialect: str) -> tuple[str, ...]:
+    """The normalized names of the query's top-level CTEs, in declaration order.
+
+    Reads only the outermost query's ``WITH`` clause — the CTEs a `select_cte`
+    can target. Nested CTEs (inside a CTE body or subquery) are not in scope at
+    the level `_select_cte` rewrites, so they are excluded. Returns ``()`` when
+    the top statement carries no ``WITH`` (a plain query, or a DDL/DML wrapper
+    whose ``WITH`` is not on the top node). Names fold dialect-aware, matching
+    `matching.normalize_table`, so they compare against a normalized
+    `select_cte`.
+    """
+    with_ = tree.args.get("with_")
+    if with_ is None:
+        return ()
+    names: list[str] = []
+    for cte in with_.expressions:
+        ident = cte.args["alias"].this
+        names.append(
+            normalize_identifier(ident.name, dialect, quoted=ident.args.get("quoted"))
+        )
+    return tuple(names)
+
+
+def _select_cte(
+    tree: exp.Expression, normalized_name: str, dialect: str
+) -> exp.Expression:
+    """Rewrite the outermost query to ``SELECT * FROM <cte>``, keeping its
+    ``WITH``.
+
+    Swaps the top query's body (projections, FROM, WHERE, …) for a plain
+    ``SELECT *`` reading from the CTE whose normalized alias equals
+    `normalized_name`, transplanting the existing ``WITH`` unchanged — so every
+    CTE definition is preserved exactly, later ones simply going unreferenced.
+    The caller must have validated `normalized_name` against
+    :func:`_cte_names`; this assumes a match exists. Mutates and returns `tree`
+    (callers pass a throwaway copy).
+    """
+    with_ = tree.args["with_"]
+    target_alias = next(
+        cte.args["alias"].this
+        for cte in with_.expressions
+        if normalize_identifier(
+            cte.args["alias"].this.name,
+            dialect,
+            quoted=cte.args["alias"].this.args.get("quoted"),
+        )
+        == normalized_name
+    )
+
+    tree.set("with_", None)
+    new_query = exp.select(exp.Star()).from_(exp.Table(this=target_alias.copy()))
+    new_query.set("with_", with_)
+    return new_query
 
 
 def _splice_mock_ctes(

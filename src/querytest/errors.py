@@ -33,6 +33,16 @@ class MockShapeError(QuerytestError):
     """
 
 
+class UnknownCTEError(QuerytestError):
+    """Raised when `select_cte` names no top-level CTE of the query.
+
+    Either the name matched nothing, or the query has no top-level CTEs to
+    select from (e.g. a plain query with no `WITH`, or a DDL/DML wrapper whose
+    `WITH` isn't at the top). Inspect `RewritePlan.cte_names` for the names you
+    can select.
+    """
+
+
 class UnfaithfulTranslationError(QuerytestError):
     """Raised under strict_translation when a construct can't be translated to
     the target dialect faithfully.

@@ -43,6 +43,7 @@ def render_mocked(
     schemas: dict[str, dict[str, SqlglotType]] | None = None,
     strict: bool = False,
     strict_translation: bool = False,
+    select_cte: str | None = None,
 ) -> str:
     """Rewrite `sql`, replacing each mocked table with a CTE built from its rows.
 
@@ -52,13 +53,15 @@ def render_mocked(
     With `strict=True`, raises `UnmockedTableError` if any mock key matched
     no table in the query. With `strict_translation=True`, raises
     `UnfaithfulTranslationError` if translating to `target_dialect` left a
-    construct that couldn't be rendered faithfully. For richer introspection —
-    which tables were mocked vs passed through, or which translation gaps
-    remain — use `analyze` and inspect the `RewritePlan`.
+    construct that couldn't be rendered faithfully. With `select_cte`, returns
+    the rows of that top-level CTE instead of the query's final SELECT, raising
+    `UnknownCTEError` if no such CTE exists. For richer introspection — which
+    tables were mocked vs passed through, which CTEs are selectable, or which
+    translation gaps remain — use `analyze` and inspect the `RewritePlan`.
     """
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
     _guard_strict(plan, strict)
-    sql_out = plan.to_sql(target_dialect)
+    sql_out = plan.to_sql(target_dialect, select_cte=select_cte)
     _guard_translation(plan, target_dialect, strict_translation)
     return sql_out
 
@@ -71,6 +74,7 @@ def run_mocked(
     schemas: dict[str, dict[str, SqlglotType]] | None = None,
     strict: bool = False,
     strict_translation: bool = False,
+    select_cte: str | None = None,
     connection: Any | None = None,
 ) -> list[dict]:
     """Rewrite `sql` against `mocks`, execute it, and return the result rows.
@@ -83,11 +87,13 @@ def run_mocked(
     With `strict=True`, raises `UnmockedTableError` if any mock key matched
     no table in the query. With `strict_translation=True`, raises
     `UnfaithfulTranslationError` if translating to `target_dialect` left a
-    construct that couldn't be rendered faithfully. Tables you deliberately
-    leave unmocked pass through to `connection` unchanged.
+    construct that couldn't be rendered faithfully. With `select_cte`, returns
+    the rows of that top-level CTE instead of the query's final SELECT, raising
+    `UnknownCTEError` if no such CTE exists. Tables you deliberately leave
+    unmocked pass through to `connection` unchanged.
     """
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
     _guard_strict(plan, strict)
-    sql_out = plan.to_sql(target_dialect)
+    sql_out = plan.to_sql(target_dialect, select_cte=select_cte)
     _guard_translation(plan, target_dialect, strict_translation)
     return _execute(sql_out, connection)

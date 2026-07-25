@@ -21,6 +21,18 @@ def normalize_table(table: exp.Table, dialect: str) -> str:
     return ".".join(parts)
 
 
+def normalize_identifier(name: str, dialect: str, *, quoted: bool | None = None) -> str:
+    """Fold a single (unqualified) identifier the same way `normalize_table`
+    folds each name part — dialect-aware case folding, honoring quoting.
+
+    Used to match a user-supplied `select_cte` string against a CTE's alias:
+    both go through this, so selection folds like every other identifier.
+    """
+    ident = exp.to_identifier(name, quoted=quoted)
+    normalize_identifiers(ident, dialect=dialect)
+    return ident.name
+
+
 def normalize_key(key: str, dialect: str) -> str:
     """Normalize a user-supplied mock key the same way we normalize table
     refs in the parsed AST, so mock dict keys match regardless of quoting or

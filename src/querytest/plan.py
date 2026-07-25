@@ -5,8 +5,15 @@ from typing import Any, cast
 import sqlglot
 from sqlglot import exp
 
-from ._ast import _find_real_tables, _mark_mocked, _splice_mock_ctes
+from ._ast import (
+    _cte_names,
+    _find_real_tables,
+    _mark_mocked,
+    _select_cte,
+    _splice_mock_ctes,
+)
 from ._translate import fix_integer_division
+from .errors import UnknownCTEError
 from .matching import normalize_key, normalize_table
 from .types import SqlglotType
 
@@ -31,6 +38,7 @@ class RewritePlan:
         norm_schemas: dict[str, dict[str, SqlglotType]],
         mocked_order: list[str],
         passthrough: frozenset[str],
+        cte_names: tuple[str, ...],
     ) -> None:
         self._tree = tree
         self._source_dialect = source_dialect
@@ -43,12 +51,22 @@ class RewritePlan:
         self.mocked: frozenset[str] = frozenset(mocked_order)
         self.passthrough: frozenset[str] = passthrough
         self.unused_mocks: frozenset[str] = frozenset(norm_mocks) - self.mocked
+        # Top-level CTE names a `select_cte` may target, in declaration order.
+        # Normalized like every other identifier, so callers compare against
+        # them the same way mocks match tables.
+        self.cte_names: tuple[str, ...] = cte_names
 
-        # Rendered SQL + translation gaps, memoized per target dialect (both
-        # are target-specific and computed together).
-        self._render_cache: dict[str, tuple[str, frozenset[str]]] = {}
+        # Rendered SQL + translation gaps, memoized per (target dialect,
+        # select_cte). Gaps are identical across select_cte — they are computed
+        # before the CTE-selection swap — but caching them per key keeps
+        # `_render` a single memoized unit.
+        self._render_cache: dict[
+            tuple[str, str | None], tuple[str, frozenset[str]]
+        ] = {}
 
-    def to_sql(self, target_dialect: str | None = None) -> str:
+    def to_sql(
+        self, target_dialect: str | None = None, select_cte: str | None = None
+    ) -> str:
         """Render the rewritten, self-contained statement.
 
         Builds the mock CTEs, splices them in, applies translation transforms
@@ -57,20 +75,54 @@ class RewritePlan:
         repeatedly and with different targets — the plan's own tree is left
         untouched. Raises the mock-shape errors from `build_cte` if the
         mock rows can't be rendered.
+
+        With `select_cte`, the outermost query is rewritten to return that
+        top-level CTE's rows (`SELECT * FROM <cte>`) instead of the query's own
+        final SELECT, keeping every CTE definition. Raises `UnknownCTEError` if
+        `select_cte` names no CTE in `cte_names`. This is a pure output rewrite:
+        it does not affect `translation_gaps`, which still cover the whole
+        query.
         """
-        return self._render(target_dialect)[0]
+        return self._render(target_dialect, select_cte)[0]
 
     def translation_gaps(self, target_dialect: str | None = None) -> frozenset[str]:
         """Constructs that translating to `target_dialect` could not render
         faithfully and were left as-is — the failure the `strict_translation`
         policy raises on. Target-specific (empty when source and target share
-        the relevant semantics, e.g. the same dialect)."""
-        return self._render(target_dialect)[1]
+        the relevant semantics, e.g. the same dialect). Independent of any
+        `select_cte`: gaps cover the whole query, including unselected CTEs."""
+        return self._render(target_dialect, None)[1]
 
-    def _render(self, target_dialect: str | None) -> tuple[str, frozenset[str]]:
+    def _resolve_cte(self, select_cte: str) -> str:
+        """Normalize `select_cte` and confirm it names a top-level CTE, or
+        raise `UnknownCTEError` listing the selectable names.
+
+        The name folds through `normalize_key` — the same parse-based path mock
+        keys take — so quoting and case fold identically to how tables match
+        mocks. A `select_cte` that isn't even a valid identifier is treated as
+        simply unknown."""
+        try:
+            target = normalize_key(select_cte, self._source_dialect)
+        except ValueError:
+            target = None
+        if target is None or target not in self.cte_names:
+            available = ", ".join(self.cte_names) or "(none)"
+            raise UnknownCTEError(
+                f"no top-level CTE named {select_cte!r}; available: {available}"
+            )
+        return target
+
+    def _render(
+        self, target_dialect: str | None, select_cte: str | None
+    ) -> tuple[str, frozenset[str]]:
+        # Validate before caching so an unknown CTE always raises, and so the
+        # cache key is the normalized name.
+        target_cte = self._resolve_cte(select_cte) if select_cte is not None else None
+
         target = target_dialect or self._source_dialect
-        if target in self._render_cache:
-            return self._render_cache[target]
+        cache_key = (target, target_cte)
+        if cache_key in self._render_cache:
+            return self._render_cache[cache_key]
 
         if self._mocked_order:
             # `_splice_mock_ctes` returns a fresh copy, safe to transform.
@@ -80,9 +132,13 @@ class RewritePlan:
         else:
             tree = self._tree.copy()
 
+        # Gaps are computed on the whole query, before the CTE-selection swap —
+        # so selecting a CTE never changes which gaps are reported.
         tree, gaps = fix_integer_division(tree, self._source_dialect, target)
+        if target_cte is not None:
+            tree = _select_cte(tree, target_cte, self._source_dialect)
         result = (tree.sql(dialect=target), gaps)
-        self._render_cache[target] = result
+        self._render_cache[cache_key] = result
         return result
 
 
@@ -105,6 +161,7 @@ def analyze(
     norm_schemas = {normalize_key(k, source_dialect): v for k, v in schemas.items()}
 
     tree = cast(exp.Expression, sqlglot.parse_one(sql, read=source_dialect))
+    cte_names = _cte_names(tree, source_dialect)
     real_tables = _find_real_tables(tree)
 
     mocked_order: list[str] = []
@@ -130,4 +187,5 @@ def analyze(
         norm_schemas,
         mocked_order,
         frozenset(passthrough),
+        cte_names,
     )
