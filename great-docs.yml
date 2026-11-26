@@ -79,7 +79,7 @@ reference:
       - analyze
 
   - title: Rewrite plan
-    desc: The lazy result of analysing a query — which tables were mocked, passed through, or left as unused mocks, plus its rendered SQL.
+    desc: The lazy result of analysing a query — which tables were mocked or passed through, which mocks and schemas went unused, plus its rendered SQL.
     contents:
       - RewritePlan
 
@@ -87,6 +87,7 @@ reference:
     desc: Type vocabulary for declaring optional schemas.
     contents:
       - SqlglotType
+      - SchemaType
 
   - title: Exceptions
     desc: Errors raised by querytest.
@@ -96,6 +97,11 @@ reference:
       - UnmockedTableError
       - AmbiguousTypeError
       - MockShapeError
+      - MockKeyError
+      - SchemaTypeError
+      - MultipleStatementsError
+      - UnusedSchemaError
+      - UnknownCTEError
       - UnfaithfulTranslationError
 
 # Site Settings

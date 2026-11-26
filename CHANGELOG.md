@@ -1,0 +1,101 @@
+# Changelog
+
+All notable changes to querytest are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
+uses [Semantic Versioning](https://semver.org/) (pre-1.0: a minor bump may
+break).
+
+## [0.2.0] - Unreleased
+
+### Breaking
+
+These inputs used to be accepted and now raise. Each error message names
+what to change.
+
+- **A mock or schema key that isn't exactly one table name** raises
+  `MockKeyError` from `analyze` (and so from `render_mocked` / `run_mocked`).
+  The key must be `[catalog.][schema.]table`, quoting any part that isn't a
+  plain identifier. Keys that were silently reinterpreted before:
+  `"raw orders"` (read as table `raw`), `"raw.orders AS o"`, `"raw.orders, x"`
+  and `"raw.orders WHERE 1=1"` (all matched `raw.orders`),
+  `"raw.orders.extra.x"` (a part was dropped), `"x()"`. Keys that already
+  failed now fail with `MockKeyError` instead of `ValueError` or sqlglot's
+  `ParseError`: `"raw."`, `""`, `"(SELECT 1)"`, `"1abc"`. `MockKeyError` is
+  a `ValueError`, so existing `except ValueError` handlers still catch it.
+- **Two keys of `mocks`, or two of `schemas`, that normalize to the same
+  name** (`"Orders"` and `"orders"` on Postgres) raise `MockKeyError`. Before,
+  the later key silently replaced the earlier one.
+- **SQL holding more than one statement** (`"SELECT 1 FROM t; SELECT 2 FROM t"`,
+  `"CREATE TEMP TABLE x AS ...; SELECT ..."`) raises `MultipleStatementsError`.
+  Before, it was returned unrewritten and ran against real tables. A trailing
+  `;`, repeated semicolons and trailing comments are not extra statements.
+- **A NaN or infinite float in a mock column without a schema** raises
+  `AmbiguousTypeError`. Before, `render_mocked` returned SQL with a bare
+  `nan` / `inf` token, which the engine read as a column reference.
+- **A NaN float in a schema'd column for a SQLite target** raises
+  `AmbiguousTypeError`: SQLite cannot store NaN.
+- **`strict=True` with a `schemas` key that has no mock of that name** raises
+  the new `UnusedSchemaError`. Before, the schema was silently ignored.
+- **`strict_translation=True` on a construct sqlglot reports it can't
+  translate faithfully** (for example Snowflake `RANDOM(42)` to DuckDB, or
+  `EXTRACT` from a `TIMESTAMPTZ`) raises `UnfaithfulTranslationError`. Before,
+  sqlglot only logged a warning.
+
+### Changed
+
+- An unaliased mocked table reference is now rendered with the table's own
+  name as its alias: `FROM orders` becomes `FROM __qt_mock__orders AS orders`.
+- Columns qualified with a mocked table's schema or catalog
+  (`analytics.orders.id`) are rendered with just the table name (`orders.id`).
+- Mock CTE names that would collide get a `_2`, `_3`, ... suffix, and
+  characters that can't appear in a bare identifier become `_`. Ordinary
+  names keep the `__qt_mock__<schema>__<table>` shape.
+- Mock column names that can't be bare identifiers (a space, a leading digit,
+  a keyword the target rejects) are now quoted. Case is still left to the
+  engine's folding.
+- A schema'd NaN or infinity renders as a string under the CAST, spelled for
+  the target: `'NaN'` / `'Infinity'` / `'-Infinity'`, or `'NaN'` / `'inf'` /
+  `'-inf'` for Snowflake. On SQLite, infinity renders as `9e999` / `-9e999`.
+- Mock error messages name the mock key as you wrote it
+  (`mock table 'analytics.events' ...`) instead of the internal
+  `__qt_mock__analytics__events`. `AmbiguousTypeError` messages now name the
+  mock and the column.
+- For a cross-dialect render, sqlglot's "unsupported" messages are returned as
+  translation gaps instead of being logged to the `sqlglot` logger.
+
+### Fixed
+
+- Rendering a mock was quadratic in its row count. 5,000 rows now render in
+  about 0.1 s instead of more than two minutes. (#5)
+- `SELECT orders.id FROM orders` and joins qualified the same way failed with
+  "Referenced table orders not found". (#11)
+- Distinct tables such as `a.b` and `a__b`, or a table and a CTE the query
+  declares, could share a mock CTE name, which the engine rejected. (#8)
+- Mock column names with spaces, leading digits or reserved words produced
+  invalid SQL. (#6)
+- NaN and infinity rendered as bare tokens with or without a schema. (#1)
+- Mock errors named the internal mock CTE instead of your table. (#3)
+- Duplicate-normalizing keys silently last-won and evaded `strict`. (#2)
+- Malformed mock keys were parsed as SQL. (#9)
+- Multi-statement SQL, and one statement followed by `;;` or a trailing
+  comment, came back unrewritten. (#7)
+
+### Added
+
+- Schema types may be a `SqlglotType` member, a sqlglot `exp.DataType`, or a
+  type string read in the source dialect, so parameterized types work:
+  `"DECIMAL(18, 2)"`, `"VARCHAR(10)"`, `"TIMESTAMP(3)"`, `"INT[]"`. An entry
+  that isn't a SQL type raises the new `SchemaTypeError`. The type alias
+  `querytest.SchemaType` names the accepted forms. (#10)
+- `RewritePlan.unused_schemas`: schema keys with no mock of that name. (#13)
+- `pretty=True` (keyword-only) on `RewritePlan.to_sql`, `render_mocked` and
+  `run_mocked` renders multi-line SQL. The default output is unchanged. (#14)
+- `RewritePlan.translation_gaps()` includes sqlglot's own messages about
+  constructs that may not keep their meaning in the target. (#15)
+- New exceptions, all subclasses of `QuerytestError`: `MockKeyError` (also a
+  `ValueError`), `MultipleStatementsError`, `SchemaTypeError` (also a
+  `ValueError`), `UnusedSchemaError`.
+
+## [0.1.0]
+
+- Initial release.

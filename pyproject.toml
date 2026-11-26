@@ -1,6 +1,6 @@
 [project]
 name = "querytest"
-version = "0.1.0"
+version = "0.2.0"
 description = "Unit-test SQL by replacing real tables with CTEs built from Python-supplied mock data."
 readme = "README.md"
 authors = [
