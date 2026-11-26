@@ -163,13 +163,17 @@ def analyze(
     Parses the query, discovers its real-table references, and matches them
     against the mocks. Does not build the mock CTEs — that happens lazily in
     `RewritePlan.to_sql` — so analysis never fails on malformed mock
-    rows; it raises only if `sql` cannot be parsed.
+    rows; it raises only if `sql` cannot be parsed, or with `MockKeyError` if
+    a key of `mocks` or `schemas` isn't exactly one table name.
     """
     schemas = schemas or {}
 
     norm_mocks = {normalize_key(k, source_dialect): v for k, v in mocks.items()}
     mock_labels = {normalize_key(k, source_dialect): k for k in mocks}
-    norm_schemas = {normalize_key(k, source_dialect): v for k, v in schemas.items()}
+    norm_schemas = {
+        normalize_key(k, source_dialect, argument="schemas"): v
+        for k, v in schemas.items()
+    }
 
     tree = cast(exp.Expression, sqlglot.parse_one(sql, read=source_dialect))
     cte_names = _cte_names(tree, source_dialect)

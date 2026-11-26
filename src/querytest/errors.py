@@ -33,6 +33,15 @@ class MockShapeError(QuerytestError):
     """
 
 
+class MockKeyError(QuerytestError, ValueError):
+    """Raised by `analyze` when a key of `mocks` or `schemas` can't be used.
+
+    Either the key isn't exactly one table name (``[catalog.][schema.]table``,
+    no alias, nothing else), or two keys of the same argument normalize to the
+    same name, so one would silently replace the other. Also a `ValueError`.
+    """
+
+
 class UnknownCTEError(QuerytestError):
     """Raised when `select_cte` names no top-level CTE of the query.
 

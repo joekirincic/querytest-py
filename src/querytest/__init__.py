@@ -2,6 +2,7 @@ from .api import render_mocked, run_mocked
 from .errors import (
     AmbiguousTypeError,
     MissingSchemaError,
+    MockKeyError,
     MockShapeError,
     QuerytestError,
     UnfaithfulTranslationError,
@@ -14,6 +15,7 @@ from .types import SqlglotType
 __all__ = [
     "AmbiguousTypeError",
     "MissingSchemaError",
+    "MockKeyError",
     "MockShapeError",
     "QuerytestError",
     "RewritePlan",

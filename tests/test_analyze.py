@@ -9,7 +9,7 @@ from sqlglot import exp
 
 from querytest import RewritePlan, SqlglotType, analyze, run_mocked
 from querytest._ast import _mangle
-from querytest.errors import MissingSchemaError
+from querytest.errors import MissingSchemaError, MockKeyError
 
 
 def _cte_names(rendered: str, dialect: str = "postgres") -> set[str]:
@@ -131,3 +131,20 @@ def test_partial_mock_assertion_workflow() -> None:
         sql, mocks, source_dialect="duckdb", schemas=schemas, connection=conn
     )
     assert rows == [{"is_weekend": False, "n": 1}, {"is_weekend": True, "n": 1}]
+
+
+def test_analyze_rejects_a_malformed_mock_key() -> None:
+    # Before #9 this reported an unused mock named 'raw', which the user never
+    # wrote.
+    with pytest.raises(MockKeyError, match="mocks key 'raw orders'"):
+        analyze("SELECT * FROM raw.orders", {"raw orders": []}, "postgres")
+
+
+def test_analyze_rejects_a_malformed_schemas_key() -> None:
+    with pytest.raises(MockKeyError, match="schemas key 'raw.orders AS o'"):
+        analyze(
+            "SELECT * FROM raw.orders",
+            {"raw.orders": [{"x": 1}]},
+            "postgres",
+            schemas={"raw.orders AS o": {"x": SqlglotType.INT}},
+        )
