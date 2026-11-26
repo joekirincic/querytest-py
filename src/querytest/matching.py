@@ -58,7 +58,9 @@ def normalize_key(key: str, dialect: str, *, argument: str = "mocks") -> str:
     """
     problem = f"{argument} key {key!r} is not a valid table name"
     if not isinstance(key, str):
-        raise MockKeyError(f"{problem}: keys must be strings.")
+        raise MockKeyError(
+            f"{problem}: keys must be strings.", argument=argument, keys=(key,)
+        )
     try:
         table = sqlglot.parse_one(key, into=exp.Table, read=dialect)
     except sqlglot.errors.SqlglotError:
@@ -77,6 +79,8 @@ def normalize_key(key: str, dialect: str, *, argument: str = "mocks") -> str:
     ):
         raise MockKeyError(
             f"{problem}: expected [catalog.][schema.]table, quoting any part "
-            "that isn't a plain identifier (e.g. '\"my table\"')."
+            "that isn't a plain identifier (e.g. '\"my table\"').",
+            argument=argument,
+            keys=(key,),
         )
     return normalize_table(table, dialect)

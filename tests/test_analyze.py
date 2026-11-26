@@ -272,3 +272,55 @@ def test_parameterized_schema_type_renders_verbatim() -> None:
         schemas={"t": {"x": "NUMERIC(18, 4)"}},
     )
     assert "CAST('0.0001' AS DECIMAL(18, 4))" in plan.to_sql("duckdb")
+
+
+# --- error attributes: which argument, which keys ---------------------------
+
+
+def test_mock_key_error_carries_argument_and_keys() -> None:
+    with pytest.raises(MockKeyError) as bad:
+        analyze("SELECT * FROM t", {"raw orders": []}, source_dialect="postgres")
+    assert (bad.value.argument, bad.value.keys) == ("mocks", ("raw orders",))
+
+    with pytest.raises(MockKeyError) as dup:
+        analyze(
+            "SELECT * FROM t",
+            {"t": [{"x": 1}]},
+            source_dialect="postgres",
+            schemas={"Orders": {}, "orders": {}},
+        )
+    assert (dup.value.argument, dup.value.keys) == ("schemas", ("Orders", "orders"))
+    assert str(dup.value).startswith("schemas keys 'Orders' and 'orders'")
+
+
+def test_schema_type_error_carries_key_column_and_value() -> None:
+    with pytest.raises(SchemaTypeError) as bad:
+        analyze(
+            "SELECT * FROM t",
+            {"t": [{"x": 1}]},
+            source_dialect="postgres",
+            schemas={"T": {"x": "nope"}},
+        )
+    assert (bad.value.key, bad.value.column, bad.value.value) == ("T", "x", "nope")
+
+    with pytest.raises(SchemaTypeError) as not_a_dict:
+        analyze(
+            "SELECT * FROM t",
+            {"t": [{"x": 1}]},
+            source_dialect="postgres",
+            schemas={"t": ["x"]},  # ty: ignore[invalid-argument-type]
+        )
+    assert not_a_dict.value.key == "t"
+    assert not_a_dict.value.column is None
+    assert not_a_dict.value.value == ["x"]
+
+
+def test_error_attributes_survive_pickling() -> None:
+    import pickle
+
+    err = pickle.loads(pickle.dumps(MockKeyError("m", argument="mocks", keys=("k",))))
+    assert (str(err), err.argument, err.keys) == ("m", "mocks", ("k",))
+    err2 = pickle.loads(
+        pickle.dumps(SchemaTypeError("m", key="t", column="c", value=1))
+    )
+    assert (str(err2), err2.key, err2.column, err2.value) == ("m", "t", "c", 1)

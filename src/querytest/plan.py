@@ -264,7 +264,9 @@ def _resolve_schema(label: str, schema: Any, dialect: str) -> dict[str, exp.Data
     if not isinstance(schema, dict):
         raise SchemaTypeError(
             f"schemas key {label!r} must map column names to types; got "
-            f"{type(schema).__name__}."
+            f"{type(schema).__name__}.",
+            key=label,
+            value=schema,
         )
     resolved: dict[str, exp.DataType] = {}
     for column, value in schema.items():
@@ -282,7 +284,10 @@ def _resolve_schema(label: str, schema: Any, dialect: str) -> dict[str, exp.Data
             raise SchemaTypeError(
                 f"schemas key {label!r} column {column!r}: {value!r} is not a SQL "
                 "type. Give a SqlglotType member, a sqlglot DataType, or a type "
-                f"string in the {dialect} dialect such as 'DECIMAL(18, 2)'."
+                f"string in the {dialect} dialect such as 'DECIMAL(18, 2)'.",
+                key=label,
+                column=column,
+                value=value,
             )
         resolved[column] = dtype
     return resolved
@@ -305,7 +310,9 @@ def _normalize_keys[V](
         if name in originals:
             raise MockKeyError(
                 f"{argument} keys {originals[name]!r} and {key!r} both normalize "
-                f"to {name!r}; keep only one of them."
+                f"to {name!r}; keep only one of them.",
+                argument=argument,
+                keys=(originals[name], key),
             )
         normalized[name] = value
         originals[name] = key

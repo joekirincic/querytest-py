@@ -2,6 +2,10 @@ class QuerytestError(Exception):
     """Base class for every error querytest raises."""
 
 
+def _rebuild(cls, message, attrs):
+    return cls(message, **attrs)
+
+
 class MissingSchemaError(QuerytestError):
     """Raised when a column's type can't be inferred and no schema pins it.
 
@@ -47,7 +51,29 @@ class MockKeyError(QuerytestError, ValueError):
     Either the key isn't exactly one table name (``[catalog.][schema.]table``,
     no alias, nothing else), or two keys of the same argument normalize to the
     same name, so one would silently replace the other. Also a `ValueError`.
+
+    Attributes:
+        argument: ``"mocks"`` or ``"schemas"`` — which argument the key is in.
+        keys: the offending keys as the user wrote them — one malformed key,
+            or the two keys that normalize to the same name.
     """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        argument: str | None = None,
+        keys: tuple[object, ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.argument = argument
+        self.keys = keys
+
+    def __reduce__(self):  # keep the attributes through pickling
+        return (
+            _rebuild,
+            (type(self), str(self), {"argument": self.argument, "keys": self.keys}),
+        )
 
 
 class MultipleStatementsError(QuerytestError):
@@ -65,7 +91,37 @@ class SchemaTypeError(QuerytestError, ValueError):
     A schema maps each table to ``{column: type}``, where a type is a
     `SqlglotType` member, a sqlglot ``exp.DataType``, or a type string such as
     ``"DECIMAL(18, 2)"`` read in the source dialect. Also a `ValueError`.
+
+    Attributes:
+        key: the `schemas` key (the table) as the user wrote it.
+        column: the column whose type is invalid, or None when the table's
+            schema itself isn't a mapping.
+        value: the offending type value (or the whole schema, when `column`
+            is None).
     """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        key: str | None = None,
+        column: str | None = None,
+        value: object = None,
+    ) -> None:
+        super().__init__(message)
+        self.key = key
+        self.column = column
+        self.value = value
+
+    def __reduce__(self):  # keep the attributes through pickling
+        return (
+            _rebuild,
+            (
+                type(self),
+                str(self),
+                {"key": self.key, "column": self.column, "value": self.value},
+            ),
+        )
 
 
 class UnknownCTEError(QuerytestError):

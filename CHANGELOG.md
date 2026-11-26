@@ -110,6 +110,9 @@ what to change.
   `run_mocked` renders multi-line SQL. The default output is unchanged. (#14)
 - `RewritePlan.translation_gaps()` includes sqlglot's own messages about
   constructs that may not keep their meaning in the target. (#15)
+- `MockKeyError` carries `argument` (`"mocks"` or `"schemas"`) and `keys` (a
+  tuple of the offending keys as written). `SchemaTypeError` carries `key`,
+  `column` (None when the table's schema isn't a mapping) and `value`.
 - New exceptions, all subclasses of `QuerytestError`: `MockKeyError` (also a
   `ValueError`), `MultipleStatementsError`, `SchemaTypeError` (also a
   `ValueError`), `UnusedSchemaError`.

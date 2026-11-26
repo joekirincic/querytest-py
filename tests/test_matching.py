@@ -86,3 +86,9 @@ def test_schemas_key_error_names_the_schemas_argument() -> None:
 )
 def test_valid_mock_keys_still_normalize(key: str, dialect: str, expected: str) -> None:
     assert normalize_key(key, dialect) == expected
+
+
+def test_normalize_key_error_attributes() -> None:
+    with pytest.raises(MockKeyError) as excinfo:
+        normalize_key("a b", "postgres", argument="schemas")
+    assert (excinfo.value.argument, excinfo.value.keys) == ("schemas", ("a b",))
