@@ -7,7 +7,9 @@ ubiquitous language that code, tests, issues, and design docs should use.
 ## Glossary
 
 **Query** — the SQL statement under test, supplied to `analyze` /
-`render_mocked` / `run_mocked` as a string in a given source dialect.
+`render_mocked` / `run_mocked` as a string in a given source dialect. Exactly
+one statement: stray semicolons and trailing comments are ignored, and a
+second statement raises `MultipleStatementsError`.
 
 **Mock** — Python-supplied rows (and optional schema) standing in for a table.
 Keyed by a table name; the key is normalized before matching.
@@ -36,7 +38,10 @@ on Postgres a mock column `OrderId` is `orderid`, so the query's unquoted
 left as *passthrough*.
 
 **Mocked table** — a real table whose normalized name matched a mock, so it is
-replaced by an injected CTE. Reported by `RewritePlan.mocked`.
+replaced by an injected CTE. Reported by `RewritePlan.mocked`. The reference
+keeps its alias, or takes the table's own name as one (`FROM orders` becomes
+`FROM __qt_mock__orders AS orders`), so columns qualified with the table name
+— or with its schema, `analytics.orders.id` — still resolve.
 
 **Passthrough table** — a real table left untouched because no mock matched it.
 It resolves against whatever connection runs the rewritten SQL. Passing some
@@ -93,8 +98,10 @@ accepts. Computed from the parsed query before mock CTEs are spliced, so it
 lists only the CTEs the user wrote.
 
 **analyze** — the function that produces a `RewritePlan`. Pure: it never raises
-on policy (passthrough, unused mocks), only on genuine errors such as
-unparseable SQL. Policy is the caller's to decide.
+on policy (passthrough, unused mocks, unused schemas), only on genuine errors:
+unparseable SQL, more than one statement (`MultipleStatementsError`), a bad
+mock key (`MockKeyError`) or a bad schema type (`SchemaTypeError`). Policy is
+the caller's to decide.
 
 **Dialect** — a SQL dialect understood by sqlglot. `source_dialect` parses the
 query; `target_dialect` (defaulting to source) renders the output.
