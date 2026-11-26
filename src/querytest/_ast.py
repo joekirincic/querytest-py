@@ -148,12 +148,14 @@ def _splice_mock_ctes(
     norm_mocks: dict[str, list[dict[str, Any]]],
     norm_schemas: dict[str, dict[str, SqlglotType]],
     labels: dict[str, str] | None = None,
+    dialect: str | None = None,
 ) -> exp.Expression:
     """Return a copy of `tree` rewritten so each mocked table is a mock CTE.
 
     `labels` maps a normalized name to the mock key the user wrote, so mock
     errors name the user's key rather than the mangled CTE (defaulting to the
-    normalized name).
+    normalized name). `dialect` is the target dialect the result will be
+    rendered in, passed through to :func:`build_cte`.
 
     Consumes the mock/passthrough decision `analyze` already made: every table
     node it marked (via :func:`_mark_mocked`) carries its resolved mock key, so
@@ -176,6 +178,7 @@ def _splice_mock_ctes(
             norm_mocks[qname],
             norm_schemas.get(qname),
             label=(labels or {}).get(qname, qname),
+            dialect=dialect,
         )
         for qname in mocked_order
     ]

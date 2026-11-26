@@ -135,6 +135,7 @@ class RewritePlan:
                 self._norm_mocks,
                 self._norm_schemas,
                 self._mock_labels,
+                target,
             )
         else:
             tree = self._tree.copy()

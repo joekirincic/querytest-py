@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any, NamedTuple
 
 from sqlglot import exp
@@ -16,7 +17,37 @@ class Column(NamedTuple):
     type: SqlglotType | None
 
 
-def _render(value: Any, *, strict: bool, where: str = "") -> exp.Expression:
+# How each target spells NaN, +infinity and -infinity as the string operand of
+# a CAST to a float type. 'NaN' / 'Infinity' / '-Infinity' are accepted by
+# Postgres, Redshift, DuckDB and BigQuery (case-insensitively); Snowflake
+# documents only 'NaN' / 'inf' / '-inf'.
+_DEFAULT_NON_FINITE = ("NaN", "Infinity", "-Infinity")
+_NON_FINITE_SPELLINGS = {"snowflake": ("NaN", "inf", "-inf")}
+
+
+def _render_non_finite(value: float, dialect: str | None, where: str) -> exp.Expression:
+    """The CAST operand for a NaN or infinite float in the `dialect` target.
+
+    SQLite casts every special-value string to 0.0, so infinity is written as a
+    numeric literal that overflows to it; SQLite has no NaN at all.
+    """
+    if dialect == "sqlite":
+        if math.isnan(value):
+            raise AmbiguousTypeError(
+                f"{where}SQLite has no NaN value (it stores NaN as NULL), so "
+                "this mock cannot be rendered for a SQLite target. Use None if "
+                "you mean NULL."
+            )
+        return exp.Literal.number("9e999" if value > 0 else "-9e999")
+    nan, inf, neg_inf = _NON_FINITE_SPELLINGS.get(dialect or "", _DEFAULT_NON_FINITE)
+    if math.isnan(value):
+        return exp.Literal.string(nan)
+    return exp.Literal.string(inf if value > 0 else neg_inf)
+
+
+def _render(
+    value: Any, *, strict: bool, where: str = "", dialect: str | None = None
+) -> exp.Expression:
     """Render a single Python value as a SQL literal expression.
 
     `strict=True` (no target type is known) rejects anything that can't be
@@ -24,12 +55,18 @@ def _render(value: Any, *, strict: bool, where: str = "") -> exp.Expression:
     wider set of inputs — dates, datetimes, Decimal — emitting them as string
     literals for the CAST to convert. `where` names the mock and column for
     error messages.
+
+    NaN and infinite floats have no bare-literal form, so `strict=True` rejects
+    them; under a CAST they render as the target `dialect`'s string spelling.
     """
     if value is None:
         return exp.Null()
     if isinstance(value, bool):
         return exp.Boolean(this=value)
-    if isinstance(value, (int, float)):
+    if isinstance(value, float) and not math.isfinite(value):
+        if not strict:
+            return _render_non_finite(value, dialect, where)
+    elif isinstance(value, (int, float)):
         return exp.Literal.number(value)
     if isinstance(value, str):
         return exp.Literal.string(value)
@@ -43,7 +80,11 @@ def _render(value: Any, *, strict: bool, where: str = "") -> exp.Expression:
 
 
 def _encode_column(
-    values: list[Any], sql_type: SqlglotType | None, *, where: str = ""
+    values: list[Any],
+    sql_type: SqlglotType | None,
+    *,
+    where: str = "",
+    dialect: str | None = None,
 ) -> list[exp.Expression]:
     """Render one column's values as SQL expressions, one per row.
 
@@ -52,7 +93,9 @@ def _encode_column(
     is wrapped in a CAST to it, so the emitted UNION column carries an
     unambiguous type on every engine. An empty-table cell is just
     ``_encode_column([None], sql_type)[0]``. `where` prefixes error messages
-    with the mock and column the values belong to.
+    with the mock and column the values belong to. `dialect` is the target the
+    SQL will be rendered in, which only matters for values whose spelling
+    varies by engine (NaN and infinity).
 
     Casting only the first row (relying on the engine to propagate its type to
     later branches) was wrong for DuckDB: a ``CAST(... AS DECIMAL)`` UNION'd with
@@ -63,7 +106,7 @@ def _encode_column(
 
     to = exp.DataType(this=sql_type.value)
     return [
-        exp.Cast(this=_render(value, strict=False, where=where), to=to)
+        exp.Cast(this=_render(value, strict=False, where=where, dialect=dialect), to=to)
         for value in values
     ]
 
@@ -130,13 +173,15 @@ def build_cte(
     schema: dict[str, SqlglotType] | None = None,
     *,
     label: str | None = None,
+    dialect: str | None = None,
 ) -> exp.CTE:
     """Build the mock CTE named `name` from `rows` (and optional `schema`).
 
     `name` is the CTE's alias in the emitted SQL. `label` is how errors refer
     to the mock — the mock key as the user wrote it — and defaults to `name`.
     The two differ when splicing: the alias is the mangled mock CTE name, which
-    the user never wrote.
+    the user never wrote. `dialect` is the target the CTE will be rendered
+    in; it picks the spelling of NaN and infinity in a schema'd column.
 
     Resolves the mock's shape via :func:`resolve_mock`, then emits it: one
     ``SELECT`` per row UNION'd together, or — for an empty mock — a single
@@ -152,6 +197,7 @@ def build_cte(
             [row[col.name] for row in rows],
             col.type,
             where=f"mock table {label!r} column {col.name!r}: ",
+            dialect=dialect,
         )
         for col in columns
     }

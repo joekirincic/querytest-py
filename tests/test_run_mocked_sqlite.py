@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import sqlite3
 
 from querytest import SqlglotType, run_mocked
@@ -39,3 +40,15 @@ def test_sqlite_with_schema_cast() -> None:
         connection=conn,
     )
     assert rows == [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
+
+
+def test_sqlite_infinity_with_schema() -> None:
+    conn = sqlite3.connect(":memory:")
+    rows = run_mocked(
+        "SELECT i, x FROM t ORDER BY i",
+        mocks={"t": [{"i": 1, "x": float("inf")}, {"i": 2, "x": float("-inf")}]},
+        schemas={"t": {"x": SqlglotType.DOUBLE}},
+        source_dialect="sqlite",
+        connection=conn,
+    )
+    assert rows == [{"i": 1, "x": math.inf}, {"i": 2, "x": -math.inf}]

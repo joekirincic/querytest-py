@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import math
 from decimal import Decimal
 
 import duckdb
@@ -177,3 +178,22 @@ def test_quoted_table_name_with_a_space_is_mockable() -> None:
         source_dialect="duckdb",
     )
     assert rows == [{"k": 1}]
+
+
+def test_non_finite_floats_round_trip_with_a_schema() -> None:
+    rows = run_mocked(
+        "SELECT i, x FROM t ORDER BY i",
+        mocks={
+            "t": [
+                {"i": 1, "x": float("nan")},
+                {"i": 2, "x": float("inf")},
+                {"i": 3, "x": float("-inf")},
+                {"i": 4, "x": 1.5},
+            ]
+        },
+        schemas={"t": {"x": SqlglotType.DOUBLE}},
+        source_dialect="duckdb",
+    )
+    xs = [r["x"] for r in rows]
+    assert math.isnan(xs[0])
+    assert xs[1:] == [math.inf, -math.inf, 1.5]
