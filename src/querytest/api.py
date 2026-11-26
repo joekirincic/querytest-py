@@ -2,20 +2,33 @@ from __future__ import annotations
 
 from typing import Any
 
-from .errors import UnfaithfulTranslationError, UnmockedTableError
+from .errors import (
+    UnfaithfulTranslationError,
+    UnmockedTableError,
+    UnusedSchemaError,
+)
 from .execute import execute as _execute
 from .plan import RewritePlan, analyze
 from .types import SchemaType
 
 
 def _guard_strict(plan: RewritePlan, strict: bool) -> None:
-    """In strict mode, raise if any mock key matched no table (a dead mock —
-    usually a typo in the mock key). Passthrough tables are allowed: leaving
-    real tables to resolve against the connection is a supported workflow."""
-    if strict and plan.unused_mocks:
+    """In strict mode, raise if anything passed went unused: a mock key that
+    matched no table (a dead mock — usually a typo in the mock key), or a
+    schema key with no mock of that name. Passthrough tables are allowed:
+    leaving real tables to resolve against the connection is a supported
+    workflow."""
+    if not strict:
+        return
+    if plan.unused_mocks:
         raise UnmockedTableError(
             "strict mode: mock keys that matched no table: "
             + ", ".join(sorted(plan.unused_mocks))
+        )
+    if plan.unused_schemas:
+        raise UnusedSchemaError(
+            "strict mode: schema keys with no mock of that name: "
+            + ", ".join(sorted(plan.unused_schemas))
         )
 
 
@@ -51,7 +64,8 @@ def render_mocked(
     Returns a string in `target_dialect` (defaulting to `source_dialect`).
 
     With `strict=True`, raises `UnmockedTableError` if any mock key matched
-    no table in the query. With `strict_translation=True`, raises
+    no table in the query, or `UnusedSchemaError` if any schema key has no
+    mock of that name. With `strict_translation=True`, raises
     `UnfaithfulTranslationError` if translating to `target_dialect` left a
     construct that couldn't be rendered faithfully. With `select_cte`, returns
     the rows of that top-level CTE instead of the query's final SELECT, raising
@@ -85,7 +99,8 @@ def run_mocked(
     row-dicts.
 
     With `strict=True`, raises `UnmockedTableError` if any mock key matched
-    no table in the query. With `strict_translation=True`, raises
+    no table in the query, or `UnusedSchemaError` if any schema key has no
+    mock of that name. With `strict_translation=True`, raises
     `UnfaithfulTranslationError` if translating to `target_dialect` left a
     construct that couldn't be rendered faithfully. With `select_cte`, returns
     the rows of that top-level CTE instead of the query's final SELECT, raising

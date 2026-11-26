@@ -46,17 +46,28 @@ workflow, not an error. Reported by `RewritePlan.passthrough`.
 **Unused mock** (informally, *dead mock*) — a mock key that matched no table in
 the query, usually a typo. Silent by default; it produces confidently-wrong
 results because the intended substitution never happened. Reported by
-`RewritePlan.unused_mocks`. This is the failure `strict` guards against.
+`RewritePlan.unused_mocks`. This is a failure `strict` guards against.
+
+**Unused schema** — a `schemas` key with no mock of that name, usually a typo,
+so the type pin it carries never applies. Silent by default. Reported by
+`RewritePlan.unused_schemas`; `strict` raises `UnusedSchemaError` on it. (A
+schema whose mock exists but matched no table is not unused: the mock is.)
 
 **Normalized name** — the canonical qualified-name string used to match tables
 against mock keys, produced by `matching.normalize_table` /
 `normalize_key`. Folds case per dialect (e.g. Postgres lowercases unquoted
-identifiers) and joins catalog/db/table with dots. All three `RewritePlan`
-sets report names in this form.
+identifiers) and joins catalog/db/table with dots. All four `RewritePlan`
+name sets report names in this form.
+
+**Mock key** — a key of `mocks` (or of `schemas`): exactly one table name,
+`[catalog.][schema.]table`, quoting any part that isn't a plain identifier.
+Anything else — an alias, a second table, a clause, a fourth part — raises
+`MockKeyError` from `analyze`, as do two keys of one argument that normalize
+to the same name.
 
 **Rewrite Plan** (`RewritePlan`) — the result of analysing a query against a
-set of mocks: the three facts above (`mocked` / `passthrough` /
-`unused_mocks`), the query's `cte_names`, plus `to_sql(target_dialect,
+set of mocks: the facts above (`mocked` / `passthrough` / `unused_mocks` /
+`unused_schemas`), the query's `cte_names`, plus `to_sql(target_dialect,
 select_cte)`, which renders the rewritten, self-contained statement. Analysis
 is lazy — the plan matches tables up front but builds the mock CTEs only when
 `to_sql` is called, so inspecting which tables matched never depends on
@@ -114,8 +125,10 @@ so users never need a source engine in their own pipelines.
 
 ## Policy: `strict`
 
-`strict=True` on `render_mocked` / `run_mocked` raises `UnmockedTableError` when
-`unused_mocks` is non-empty — i.e. a mock you supplied matched nothing. It
-does **not** raise on passthrough tables; leaving real tables unmocked is
+`strict=True` on `render_mocked` / `run_mocked` means nothing you passed may go
+unused: it raises `UnmockedTableError` when `unused_mocks` is non-empty (a mock
+you supplied matched nothing), and `UnusedSchemaError` when `unused_schemas` is
+non-empty (a schema you supplied has no mock). It does **not** raise on
+passthrough tables; leaving real tables unmocked is
 intentional. Callers wanting finer policy inspect the `RewritePlan` directly
 (e.g. `assert plan.mocked == {...}`, `assert not plan.passthrough`).

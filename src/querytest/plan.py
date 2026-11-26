@@ -28,12 +28,13 @@ from .types import SchemaType, SqlglotType
 class RewritePlan:
     """The result of analysing a query against a set of mocks.
 
-    Carries the three facts a caller can act on — which tables were
-    `mocked`, which were left as `passthrough` (resolved against the
-    real connection), and which mock keys were `unused` (matched no
-    table) — plus `to_sql`, which renders the rewritten statement.
+    Carries the facts a caller can act on — which tables were `mocked`,
+    which were left as `passthrough` (resolved against the real
+    connection), which mock keys were unused (`unused_mocks`: matched no
+    table) and which schema keys were unused (`unused_schemas`: no mock of
+    that name) — plus `to_sql`, which renders the rewritten statement.
 
-    Names in all three sets are normalized qualified names, matching
+    Names in all four sets are normalized qualified names, matching
     `querytest.matching.normalize_table`.
     """
 
@@ -61,6 +62,10 @@ class RewritePlan:
         self.mocked: frozenset[str] = frozenset(mocked_order)
         self.passthrough: frozenset[str] = passthrough
         self.unused_mocks: frozenset[str] = frozenset(norm_mocks) - self.mocked
+        # Schema keys with no mock of that name: the type pin never applies.
+        self.unused_schemas: frozenset[str] = frozenset(norm_schemas) - frozenset(
+            norm_mocks
+        )
         # Top-level CTE names a `select_cte` may target, in declaration order.
         # Normalized like every other identifier, so callers compare against
         # them the same way mocks match tables.

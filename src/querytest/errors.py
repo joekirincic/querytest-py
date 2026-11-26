@@ -18,6 +18,14 @@ class UnmockedTableError(QuerytestError):
     """
 
 
+class UnusedSchemaError(QuerytestError):
+    """Raised in strict mode when a `schemas` key has no mock of that name.
+
+    Usually a typo in the schema key, so the type pin never applies. Only
+    raised when `strict=True`; `RewritePlan.unused_schemas` reports it always.
+    """
+
+
 class AmbiguousTypeError(QuerytestError):
     """Raised when a mock value can't render as a SQL literal without a schema.
 

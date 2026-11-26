@@ -10,6 +10,7 @@ from .errors import (
     UnfaithfulTranslationError,
     UnknownCTEError,
     UnmockedTableError,
+    UnusedSchemaError,
 )
 from .plan import RewritePlan, analyze
 from .types import SchemaType, SqlglotType
@@ -28,6 +29,7 @@ __all__ = [
     "UnfaithfulTranslationError",
     "UnknownCTEError",
     "UnmockedTableError",
+    "UnusedSchemaError",
     "analyze",
     "render_mocked",
     "run_mocked",

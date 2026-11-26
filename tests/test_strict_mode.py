@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from querytest import render_mocked
-from querytest.errors import UnmockedTableError
+from querytest import SqlglotType, analyze, render_mocked, run_mocked
+from querytest.errors import UnmockedTableError, UnusedSchemaError
 
 
 def test_strict_raises_on_dead_mock() -> None:
@@ -47,3 +47,54 @@ def test_default_does_not_raise_on_dead_mock() -> None:
         source_dialect="postgres",
     )
     assert "__qt_mock__a" in out
+
+
+# --- #13: unused schemas ----------------------------------------------------
+
+
+def test_plan_reports_unused_schemas() -> None:
+    plan = analyze(
+        "SELECT * FROM orders",
+        {"orders": [{"id": 1}]},
+        source_dialect="postgres",
+        schemas={"orders": {"id": SqlglotType.INT}, "Ordrs": {"id": SqlglotType.INT}},
+    )
+    assert plan.unused_schemas == frozenset({"ordrs"})
+    assert plan.unused_mocks == frozenset()
+
+
+def test_schema_for_a_mock_that_matched_no_table_is_not_unused() -> None:
+    # The mock itself is unused (and strict says so); its schema has a mock.
+    plan = analyze(
+        "SELECT * FROM a",
+        {"a": [{"x": 1}], "b": [{"y": 1}]},
+        source_dialect="postgres",
+        schemas={"b": {"y": SqlglotType.INT}},
+    )
+    assert plan.unused_schemas == frozenset()
+    assert plan.unused_mocks == frozenset({"b"})
+
+
+def test_unused_schema_is_allowed_without_strict() -> None:
+    out = render_mocked(
+        "SELECT * FROM a",
+        {"a": [{"x": 1}]},
+        source_dialect="postgres",
+        schemas={"typo": {"x": SqlglotType.INT}},
+    )
+    assert "__qt_mock__a" in out
+
+
+@pytest.mark.parametrize("fn", [render_mocked, run_mocked])
+def test_strict_raises_on_unused_schema(fn) -> None:
+    with pytest.raises(UnusedSchemaError) as excinfo:
+        fn(
+            "SELECT * FROM a",
+            {"a": [{"x": 1}]},
+            source_dialect="duckdb",
+            schemas={"typo": {"x": SqlglotType.INT}, "b": {"x": SqlglotType.INT}},
+            strict=True,
+        )
+    assert str(excinfo.value) == (
+        "strict mode: schema keys with no mock of that name: b, typo"
+    )

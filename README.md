@@ -97,8 +97,10 @@ plan.passthrough   # frozenset({'dim_date'})  — runs against the real connecti
 plan.unused_mocks  # frozenset()              — no dead mock keys
 ```
 
+`plan.unused_schemas` likewise lists schema keys with no mock of that name.
 Pass `strict=True` to `run_mocked` or `render_mocked` to turn an unused mock into an
-`UnmockedTableError` instead of a silently wrong result. Passthrough tables are
+`UnmockedTableError`, and an unused schema into an `UnusedSchemaError`, instead
+of a silently wrong result. Passthrough tables are
 always allowed — leaving real tables to resolve against your connection is a
 supported workflow, not an error.
 
