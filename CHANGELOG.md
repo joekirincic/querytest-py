@@ -45,8 +45,12 @@ what to change.
 
 - An unaliased mocked table reference is now rendered with the table's own
   name as its alias: `FROM orders` becomes `FROM __qt_mock__orders AS orders`.
+  The exception is a reference whose table name another source in the same
+  scope also uses (`FROM a.orders, b.orders`): it stays unaliased, since a
+  repeated alias is an error on Postgres.
 - Columns qualified with a mocked table's schema or catalog
-  (`analytics.orders.id`) are rendered with just the table name (`orders.id`).
+  (`analytics.orders.id`) are rendered with just the table name (`orders.id`),
+  or with the mock CTE name when the reference stayed unaliased.
 - Mock CTE names that would collide get a `_2`, `_3`, ... suffix, and
   characters that can't appear in a bare identifier become `_`. Ordinary
   names keep the `__qt_mock__<schema>__<table>` shape.

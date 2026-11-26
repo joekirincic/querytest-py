@@ -41,7 +41,11 @@ left as *passthrough*.
 replaced by an injected CTE. Reported by `RewritePlan.mocked`. The reference
 keeps its alias, or takes the table's own name as one (`FROM orders` becomes
 `FROM __qt_mock__orders AS orders`), so columns qualified with the table name
-— or with its schema, `analytics.orders.id` — still resolve.
+— or with its schema, `analytics.orders.id` — still resolve. When another
+source in the same scope goes by the same table name (`FROM a.orders,
+b.orders`), the reference stays unaliased and schema-qualified columns are
+pointed at the mock CTE name instead, since a repeated alias is an error on
+Postgres.
 
 **Passthrough table** — a real table left untouched because no mock matched it.
 It resolves against whatever connection runs the rewritten SQL. Passing some

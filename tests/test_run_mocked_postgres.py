@@ -89,3 +89,13 @@ def test_mixed_case_mock_column_folds_like_an_unquoted_name(pg_conn: object) -> 
         connection=pg_conn,
     )
     assert rows == [{"orderid": 1}]
+
+
+def test_two_unaliased_mocks_sharing_a_table_name(pg_conn: object) -> None:
+    rows = run_mocked(
+        "SELECT x, y, a.orders.k AS ka FROM a.orders JOIN b.orders ON true",
+        mocks={"a.orders": [{"x": 1, "k": 1}], "b.orders": [{"y": 2}]},
+        source_dialect="postgres",
+        connection=pg_conn,
+    )
+    assert rows == [{"x": 1, "y": 2, "ka": 1}]

@@ -41,12 +41,22 @@ def _column_qualifier(column: exp.Column) -> exp.Table | None:
     )
 
 
-def _mark_qualified_column(column: exp.Column) -> None:
-    """Record on `column` that its schema-qualified prefix names a mocked table.
+def _mark_qualified_column(column: exp.Column, qname: str) -> None:
+    """Record on `column` that its schema-qualified prefix names mocked table
+    `qname`, so the splice can requalify it with a name the mock CTE reference
+    answers to."""
+    column.meta[_MOCK_KEY] = qname
 
-    The splice strips that prefix down to the bare table name, which the mock
-    CTE reference carries as its alias."""
-    column.meta[_MOCK_KEY] = True
+
+# `.meta` key marking an unaliased mocked reference whose bare table name
+# another source in the same scope also uses (`FROM a.orders, b.orders`).
+# Aliasing both `orders` would repeat an alias, which Postgres rejects, so such
+# a reference keeps its mock CTE name instead.
+_KEEP_CTE_NAME = "qt_keep_cte_name"
+
+
+def _mark_keep_cte_name(table: exp.Table) -> None:
+    table.meta[_KEEP_CTE_NAME] = True
 
 
 _MOCK_PREFIX = "__qt_mock__"
@@ -185,9 +195,11 @@ def _splice_mock_ctes(
     Each marked reference is replaced by one to its mock CTE, named by
     :func:`_mock_cte_names` so it never collides with another name. The
     reference keeps its alias, or takes the table's own name as its alias when
-    it had none, so columns qualified with the table name still resolve; a
+    it had none, so columns qualified with the table name still resolve —
+    unless :func:`_mark_keep_cte_name` marked it, when it stays unaliased. A
     column marked by :func:`_mark_qualified_column` (``analytics.orders.id``)
-    loses its schema and catalog parts. Unmarked nodes — passthrough tables and
+    loses its schema and catalog parts, and names the mock CTE when its table
+    kept the CTE name. Unmarked nodes — passthrough tables and
     existing-CTE references alike — are skipped. The CTEs are prepended to the
     query's ``WITH`` clause in `mocked_order`. Raises the mock-shape errors
     from :func:`build_cte` if the mock rows can't be rendered into a CTE.
@@ -209,25 +221,34 @@ def _splice_mock_ctes(
     # Materialize before mutating: replacing nodes mid-traversal would disturb
     # the walk. Newly inserted CTE references carry no mark, so they are never
     # revisited even if seen.
+    keep_cte_name: set[str] = set()
     for table in list(tree.find_all(exp.Table)):
         qname = _mock_key_of(table)
         if qname is None:
             continue
         new = exp.Table(this=exp.to_identifier(cte_names[qname], quoted=False))
         alias = table.args.get("alias")
-        if alias is None:
+        if alias is not None:
+            new.set("alias", alias.copy())
+        elif table.meta.get(_KEEP_CTE_NAME):
+            keep_cte_name.add(qname)
+        else:
             # Keep the name the rest of the query qualifies columns with:
             # `FROM orders` becomes `FROM __qt_mock__orders AS orders` (#11).
-            alias = exp.TableAlias(this=table.this.copy())
-        new.set("alias", alias.copy())
+            new.set("alias", exp.TableAlias(this=table.this.copy()))
         table.replace(new)
 
-    # `analytics.orders.id` can't name the mock CTE, so cut it to `orders.id`,
-    # which resolves through the alias set above.
+    # `analytics.orders.id` can't name the mock CTE: requalify it with the bare
+    # table name the reference is aliased as (`orders.id`) or, when that name
+    # is shared in its scope, with the mock CTE name itself.
     for column in tree.find_all(exp.Column):
-        if column.meta.get(_MOCK_KEY):
-            column.set("db", None)
-            column.set("catalog", None)
+        qname = column.meta.get(_MOCK_KEY)
+        if qname is None:
+            continue
+        if qname in keep_cte_name:
+            column.set("table", exp.to_identifier(cte_names[qname], quoted=False))
+        column.set("db", None)
+        column.set("catalog", None)
 
     existing_with = tree.args.get("with_")
     if existing_with is None:

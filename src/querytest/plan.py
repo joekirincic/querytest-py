@@ -1,18 +1,22 @@
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any, cast
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.dialects.dialect import Dialect
 from sqlglot.errors import ErrorLevel
+from sqlglot.optimizer.scope import traverse_scope
 
 from ._ast import (
     _column_qualifier,
     _cte_names,
     _find_real_tables,
+    _mark_keep_cte_name,
     _mark_mocked,
     _mark_qualified_column,
+    _mock_key_of,
     _select_cte,
     _splice_mock_ctes,
 )
@@ -200,6 +204,25 @@ def _generate(
     return sql_out, frozenset(generator.unsupported_messages)
 
 
+def _mark_shared_names(tree: exp.Expression) -> None:
+    """Mark each unaliased mocked reference whose bare table name another
+    source in its scope also goes by (`FROM a.orders, b.orders`), so the splice
+    leaves it unaliased rather than repeating an alias."""
+    for scope in traverse_scope(tree):
+        names = Counter(
+            (src.alias_or_name if isinstance(src, exp.Table) else key).casefold()
+            for key, src in scope.sources.items()
+        )
+        for src in scope.sources.values():
+            if (
+                isinstance(src, exp.Table)
+                and _mock_key_of(src) is not None
+                and not src.alias
+                and names[src.name.casefold()] > 1
+            ):
+                _mark_keep_cte_name(src)
+
+
 def _parse_one_statement(sql: str, dialect: str) -> exp.Expression:
     """Parse `sql`, which must hold exactly one statement.
 
@@ -327,7 +350,7 @@ def analyze(
     mocked_order: list[str] = []
     mocked_seen: set[str] = set()
     passthrough: set[str] = set()
-    mocked_parts: set[tuple[str, ...]] = set()
+    mocked_parts: dict[tuple[str, ...], str] = {}
     for table in real_tables:
         qname = normalize_table(table, source_dialect)
         if qname in norm_mocks:
@@ -338,22 +361,25 @@ def analyze(
             # replace them all by reading the mark. The dedup above governs CTE
             # emission (one per key); marking governs node replacement.
             _mark_mocked(table, qname)
-            mocked_parts.add(normalize_table_parts(table, source_dialect))
+            mocked_parts[normalize_table_parts(table, source_dialect)] = qname
         else:
             passthrough.add(qname)
 
+    _mark_shared_names(tree)
+
     # A column qualified with a mocked table's schema (`analytics.orders.id`,
-    # or `wh.analytics.orders.id`) is marked so the splice can shorten it to the
-    # bare name the mock CTE reference is aliased as. The qualifier may name
-    # the table less fully than the FROM clause does, as engines allow, so it
-    # matches any mocked table whose trailing parts it equals.
+    # or `wh.analytics.orders.id`) is marked so the splice can requalify it
+    # with a name the mock CTE reference answers to. The qualifier may name the
+    # table less fully than the FROM clause does, as engines allow, so it
+    # matches the one mocked table whose trailing parts it equals.
     for column in tree.find_all(exp.Column):
         qualifier = _column_qualifier(column)
         if qualifier is None:
             continue
         parts = normalize_table_parts(qualifier, source_dialect)
-        if any(m[-len(parts) :] == parts for m in mocked_parts):
-            _mark_qualified_column(column)
+        matches = {q for m, q in mocked_parts.items() if m[-len(parts) :] == parts}
+        if len(matches) == 1:
+            _mark_qualified_column(column, matches.pop())
 
     return RewritePlan(
         tree,

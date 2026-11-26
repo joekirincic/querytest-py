@@ -352,3 +352,28 @@ def test_schema_data_type_is_not_mutated() -> None:
         source_dialect="duckdb",
     )
     assert dtype.sql() == before and dtype.parent is None
+
+
+def test_two_unaliased_mocks_sharing_a_table_name() -> None:
+    # `a.orders` and `b.orders` in one FROM can't both be aliased `orders`
+    # (Postgres rejects a repeated alias), so they keep their mock CTE names,
+    # and schema-qualified columns are pointed at those.
+    rows = run_mocked(
+        "SELECT x, a.orders.k AS ka, b.orders.k AS kb "
+        "FROM a.orders JOIN b.orders ON a.orders.k < b.orders.k",
+        mocks={"a.orders": [{"x": 1, "k": 1}], "b.orders": [{"y": 2, "k": 2}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"x": 1, "ka": 1, "kb": 2}]
+
+
+def test_unaliased_mock_sharing_a_name_with_a_passthrough_table() -> None:
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE SCHEMA b; CREATE TABLE b.orders AS SELECT 2 AS k")
+    rows = run_mocked(
+        "SELECT a.orders.k AS ka, b.orders.k AS kb FROM a.orders, b.orders",
+        mocks={"a.orders": [{"k": 1}]},
+        source_dialect="duckdb",
+        connection=conn,
+    )
+    assert rows == [{"ka": 1, "kb": 2}]
