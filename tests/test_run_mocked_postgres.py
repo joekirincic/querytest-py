@@ -50,3 +50,17 @@ def test_non_finite_floats_round_trip(pg_conn: object) -> None:
     xs = [r["x"] for r in rows]
     assert math.isnan(xs[0])
     assert xs[1:] == [math.inf, -math.inf]
+
+
+def test_columns_qualified_with_unaliased_mocked_tables(pg_conn: object) -> None:
+    rows = run_mocked(
+        "SELECT orders.id, analytics.customers.name FROM orders "
+        "JOIN analytics.customers ON orders.cid = customers.id",
+        mocks={
+            "orders": [{"id": 1, "cid": 10}],
+            "analytics.customers": [{"id": 10, "name": "a"}],
+        },
+        source_dialect="postgres",
+        connection=pg_conn,
+    )
+    assert rows == [{"id": 1, "name": "a"}]

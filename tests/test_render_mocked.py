@@ -212,5 +212,15 @@ def test_plain_mock_cte_names_are_unchanged() -> None:
     )
     assert out == (
         "WITH __qt_mock__analytics__events AS (SELECT 1 AS x) "
-        "SELECT * FROM __qt_mock__analytics__events"
+        "SELECT * FROM __qt_mock__analytics__events AS events"
     )
+
+
+def test_unaliased_mock_reference_keeps_the_tables_name_as_alias() -> None:
+    # #11: the swap to the mock CTE keeps the name the rest of the query uses.
+    out = render_mocked(
+        'SELECT "Orders".id FROM "Orders"',
+        {'"Orders"': [{"id": 1}]},
+        source_dialect="postgres",
+    )
+    assert out.endswith('SELECT "Orders".id FROM __qt_mock__Orders AS "Orders"')

@@ -6,15 +6,17 @@ import sqlglot
 from sqlglot import exp
 
 from ._ast import (
+    _column_qualifier,
     _cte_names,
     _find_real_tables,
     _mark_mocked,
+    _mark_qualified_column,
     _select_cte,
     _splice_mock_ctes,
 )
 from ._translate import fix_integer_division
 from .errors import UnknownCTEError
-from .matching import normalize_key, normalize_table
+from .matching import normalize_key, normalize_table, normalize_table_parts
 from .types import SqlglotType
 
 
@@ -176,6 +178,7 @@ def analyze(
     mocked_order: list[str] = []
     mocked_seen: set[str] = set()
     passthrough: set[str] = set()
+    mocked_parts: set[tuple[str, ...]] = set()
     for table in real_tables:
         qname = normalize_table(table, source_dialect)
         if qname in norm_mocks:
@@ -186,8 +189,22 @@ def analyze(
             # replace them all by reading the mark. The dedup above governs CTE
             # emission (one per key); marking governs node replacement.
             _mark_mocked(table, qname)
+            mocked_parts.add(normalize_table_parts(table, source_dialect))
         else:
             passthrough.add(qname)
+
+    # A column qualified with a mocked table's schema (`analytics.orders.id`,
+    # or `wh.analytics.orders.id`) is marked so the splice can shorten it to the
+    # bare name the mock CTE reference is aliased as. The qualifier may name
+    # the table less fully than the FROM clause does, as engines allow, so it
+    # matches any mocked table whose trailing parts it equals.
+    for column in tree.find_all(exp.Column):
+        qualifier = _column_qualifier(column)
+        if qualifier is None:
+            continue
+        parts = normalize_table_parts(qualifier, source_dialect)
+        if any(m[-len(parts) :] == parts for m in mocked_parts):
+            _mark_qualified_column(column)
 
     return RewritePlan(
         tree,

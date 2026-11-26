@@ -5,12 +5,9 @@ from sqlglot import exp
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
 
-def normalize_table(table: exp.Table, dialect: str) -> str:
-    """Return a canonical qualified-name string for matching against mocks.
-
-    Uses sqlglot's identifier normalization (handles dialect-specific case
-    folding, e.g. Postgres lowercasing unquoted identifiers).
-    """
+def normalize_table_parts(table: exp.Table, dialect: str) -> tuple[str, ...]:
+    """The normalized catalog/db/table parts of `table`, outermost first,
+    omitting the parts it doesn't name. See :func:`normalize_table`."""
     parts: list[str] = []
     for part in (table.args.get("catalog"), table.args.get("db"), table.this):
         if part is None:
@@ -18,7 +15,16 @@ def normalize_table(table: exp.Table, dialect: str) -> str:
         ident = exp.to_identifier(part.name, quoted=part.args.get("quoted"))
         normalize_identifiers(ident, dialect=dialect)
         parts.append(ident.name)
-    return ".".join(parts)
+    return tuple(parts)
+
+
+def normalize_table(table: exp.Table, dialect: str) -> str:
+    """Return a canonical qualified-name string for matching against mocks.
+
+    Uses sqlglot's identifier normalization (handles dialect-specific case
+    folding, e.g. Postgres lowercasing unquoted identifiers).
+    """
+    return ".".join(normalize_table_parts(table, dialect))
 
 
 def normalize_identifier(name: str, dialect: str, *, quoted: bool | None = None) -> str:

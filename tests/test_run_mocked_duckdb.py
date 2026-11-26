@@ -197,3 +197,81 @@ def test_non_finite_floats_round_trip_with_a_schema() -> None:
     xs = [r["x"] for r in rows]
     assert math.isnan(xs[0])
     assert xs[1:] == [math.inf, -math.inf, 1.5]
+
+
+# --- #11: column references qualified with an unaliased mocked table ---------
+
+
+def test_column_qualified_with_unaliased_mocked_table() -> None:
+    rows = run_mocked(
+        "SELECT orders.id FROM orders",
+        mocks={"orders": [{"id": 1}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"id": 1}]
+
+
+def test_join_qualifies_columns_with_unaliased_table_names() -> None:
+    rows = run_mocked(
+        "SELECT orders.id, customers.name FROM orders "
+        "JOIN customers ON orders.cid = customers.id ORDER BY orders.id",
+        mocks={
+            "orders": [{"id": 1, "cid": 10}, {"id": 2, "cid": 20}],
+            "customers": [{"id": 10, "name": "a"}, {"id": 20, "name": "b"}],
+        },
+        source_dialect="duckdb",
+    )
+    assert rows == [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
+
+
+def test_unaliased_mock_joined_to_passthrough_table() -> None:
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE TABLE customers AS SELECT 10 AS id, 'real' AS name")
+    rows = run_mocked(
+        "SELECT orders.id, customers.name FROM orders "
+        "JOIN customers ON orders.cid = customers.id",
+        mocks={"orders": [{"id": 1, "cid": 10}]},
+        source_dialect="duckdb",
+        connection=conn,
+    )
+    assert rows == [{"id": 1, "name": "real"}]
+
+
+@pytest.mark.parametrize("qualifier", ["orders", "analytics.orders"])
+def test_schema_qualified_mocked_table_columns(qualifier: str) -> None:
+    rows = run_mocked(
+        f"SELECT {qualifier}.id FROM analytics.orders WHERE {qualifier}.id > 1",
+        mocks={"analytics.orders": [{"id": 1}, {"id": 2}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"id": 2}]
+
+
+def test_catalog_qualified_mocked_table_columns() -> None:
+    rows = run_mocked(
+        "SELECT wh.analytics.orders.id AS a, analytics.orders.id AS b, "
+        "orders.id AS c FROM wh.analytics.orders",
+        mocks={"wh.analytics.orders": [{"id": 1}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"a": 1, "b": 1, "c": 1}]
+
+
+def test_same_mocked_table_with_and_without_alias() -> None:
+    rows = run_mocked(
+        "SELECT orders.id AS a, o.id AS b FROM orders, orders AS o "
+        "WHERE orders.id < o.id",
+        mocks={"orders": [{"id": 1}, {"id": 2}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"a": 1, "b": 2}]
+
+
+def test_correlated_subquery_on_unaliased_mocked_table() -> None:
+    rows = run_mocked(
+        "SELECT orders.id FROM orders WHERE EXISTS "
+        "(SELECT 1 FROM items WHERE items.oid = orders.id) ORDER BY orders.id",
+        mocks={"orders": [{"id": 1}, {"id": 2}], "items": [{"oid": 2}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"id": 2}]

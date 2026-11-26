@@ -29,6 +29,27 @@ def _mock_key_of(table: exp.Table) -> str | None:
     return table.meta.get(_MOCK_KEY)
 
 
+def _column_qualifier(column: exp.Column) -> exp.Table | None:
+    """The schema-qualified table a column names (``analytics.orders`` in
+    ``analytics.orders.id``), or None when its qualifier is a bare table name
+    or alias, or absent."""
+    if column.args.get("db") is None or not column.table:
+        return None
+    return exp.Table(
+        this=column.args["table"],
+        db=column.args["db"],
+        catalog=column.args.get("catalog"),
+    )
+
+
+def _mark_qualified_column(column: exp.Column) -> None:
+    """Record on `column` that its schema-qualified prefix names a mocked table.
+
+    The splice strips that prefix down to the bare table name, which the mock
+    CTE reference carries as its alias."""
+    column.meta[_MOCK_KEY] = True
+
+
 _MOCK_PREFIX = "__qt_mock__"
 
 
@@ -163,11 +184,14 @@ def _splice_mock_ctes(
     The marks ride along `tree.copy()`, so `tree` itself is left untouched.
 
     Each marked reference is replaced by one to its mock CTE, named by
-    :func:`_mock_cte_names` so it never collides with another name (preserving
-    any alias); unmarked nodes — passthrough tables and existing-CTE references
-    alike — are skipped. The CTEs are prepended to the query's ``WITH`` clause in
-    `mocked_order`. Raises the mock-shape errors from :func:`build_cte` if the
-    mock rows can't be rendered into a CTE.
+    :func:`_mock_cte_names` so it never collides with another name. The
+    reference keeps its alias, or takes the table's own name as its alias when
+    it had none, so columns qualified with the table name still resolve; a
+    column marked by :func:`_mark_qualified_column` (``analytics.orders.id``)
+    loses its schema and catalog parts. Unmarked nodes — passthrough tables and
+    existing-CTE references alike — are skipped. The CTEs are prepended to the
+    query's ``WITH`` clause in `mocked_order`. Raises the mock-shape errors
+    from :func:`build_cte` if the mock rows can't be rendered into a CTE.
     """
     tree = tree.copy()
     cte_names = _mock_cte_names(tree, mocked_order)
@@ -192,9 +216,19 @@ def _splice_mock_ctes(
             continue
         new = exp.Table(this=exp.to_identifier(cte_names[qname], quoted=False))
         alias = table.args.get("alias")
-        if alias is not None:
-            new.set("alias", alias.copy())
+        if alias is None:
+            # Keep the name the rest of the query qualifies columns with:
+            # `FROM orders` becomes `FROM __qt_mock__orders AS orders` (#11).
+            alias = exp.TableAlias(this=table.this.copy())
+        new.set("alias", alias.copy())
         table.replace(new)
+
+    # `analytics.orders.id` can't name the mock CTE, so cut it to `orders.id`,
+    # which resolves through the alias set above.
+    for column in tree.find_all(exp.Column):
+        if column.meta.get(_MOCK_KEY):
+            column.set("db", None)
+            column.set("catalog", None)
 
     existing_with = tree.args.get("with_")
     if existing_with is None:
