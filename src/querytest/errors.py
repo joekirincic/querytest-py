@@ -42,6 +42,15 @@ class MockKeyError(QuerytestError, ValueError):
     """
 
 
+class MultipleStatementsError(QuerytestError):
+    """Raised by `analyze` when the SQL holds more than one statement.
+
+    querytest rewrites a single statement. Run any setup statements (e.g. a
+    ``CREATE TEMP TABLE``) yourself and pass the query on its own. Stray
+    semicolons and trailing comments don't count as statements.
+    """
+
+
 class UnknownCTEError(QuerytestError):
     """Raised when `select_cte` names no top-level CTE of the query.
 

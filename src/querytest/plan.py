@@ -15,7 +15,7 @@ from ._ast import (
     _splice_mock_ctes,
 )
 from ._translate import fix_integer_division
-from .errors import MockKeyError, UnknownCTEError
+from .errors import MockKeyError, MultipleStatementsError, UnknownCTEError
 from .matching import normalize_key, normalize_table, normalize_table_parts
 from .types import SqlglotType
 
@@ -152,6 +152,33 @@ class RewritePlan:
         return result
 
 
+def _parse_one_statement(sql: str, dialect: str) -> exp.Expression:
+    """Parse `sql`, which must hold exactly one statement.
+
+    Empty statements (stray semicolons) and comment-only fragments are
+    dropped. sqlglot's `parse_one` returns more than one statement as an
+    opaque block, which nothing would rewrite, so the SQL would run unmocked
+    against real tables; more than one statement raises
+    `MultipleStatementsError` instead.
+    """
+    statements = [
+        s
+        for s in sqlglot.parse(sql, read=dialect)
+        if s is not None and not isinstance(s, exp.Semicolon)
+    ]
+    if len(statements) > 1:
+        kinds = ", ".join(s.key.upper() for s in statements)
+        raise MultipleStatementsError(
+            f"querytest rewrites one statement; found {len(statements)} "
+            f"({kinds}). Run setup statements yourself and pass the query on "
+            "its own."
+        )
+    if not statements:
+        # Nothing to rewrite: let sqlglot raise its usual ParseError.
+        return cast(exp.Expression, sqlglot.parse_one(sql, read=dialect))
+    return cast(exp.Expression, statements[0])
+
+
 def _normalize_keys[V](
     mapping: dict[str, V], dialect: str, argument: str
 ) -> tuple[dict[str, V], dict[str, str]]:
@@ -187,7 +214,9 @@ def analyze(
     Parses the query, discovers its real-table references, and matches them
     against the mocks. Does not build the mock CTEs — that happens lazily in
     `RewritePlan.to_sql` — so analysis never fails on malformed mock
-    rows; it raises only if `sql` cannot be parsed, or with `MockKeyError` if
+    rows; it raises only if `sql` cannot be parsed, with
+    `MultipleStatementsError` if it holds more than one statement, or with
+    `MockKeyError` if
     a key of `mocks` or `schemas` isn't exactly one table name or two keys of
     one argument normalize to the same name.
     """
@@ -196,7 +225,7 @@ def analyze(
     norm_mocks, mock_labels = _normalize_keys(mocks, source_dialect, "mocks")
     norm_schemas, _ = _normalize_keys(schemas, source_dialect, "schemas")
 
-    tree = cast(exp.Expression, sqlglot.parse_one(sql, read=source_dialect))
+    tree = _parse_one_statement(sql, source_dialect)
     cte_names = _cte_names(tree, source_dialect)
     real_tables = _find_real_tables(tree)
 

@@ -9,7 +9,11 @@ from sqlglot import exp
 
 from querytest import RewritePlan, SqlglotType, analyze, run_mocked
 from querytest._ast import _mangle
-from querytest.errors import MissingSchemaError, MockKeyError
+from querytest.errors import (
+    MissingSchemaError,
+    MockKeyError,
+    MultipleStatementsError,
+)
 
 
 def _cte_names(rendered: str, dialect: str = "postgres") -> set[str]:
@@ -183,3 +187,44 @@ def test_keys_distinct_after_quoting_are_not_duplicates() -> None:
         source_dialect="postgres",
     )
     assert plan.mocked == frozenset({"Orders", "orders"})
+
+
+# --- #7: one statement only -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("sql", "kinds"),
+    [
+        ("SELECT 1 FROM t; SELECT 2 FROM t", "SELECT, SELECT"),
+        ("CREATE TEMP TABLE x AS SELECT * FROM t; SELECT * FROM x", "CREATE, SELECT"),
+        ("SELECT 1 FROM t;; SELECT 2 FROM t", "SELECT, SELECT"),
+    ],
+)
+def test_multiple_statements_raise(sql: str, kinds: str) -> None:
+    # Before #7 these came back unrewritten, so they ran against real data.
+    with pytest.raises(MultipleStatementsError) as excinfo:
+        analyze(sql, {"t": [{"x": 1}]}, source_dialect="duckdb")
+    assert str(excinfo.value) == (
+        f"querytest rewrites one statement; found 2 ({kinds}). Run setup "
+        "statements yourself and pass the query on its own."
+    )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT x FROM t",
+        "SELECT x FROM t;",
+        "SELECT x FROM t;;",
+        ";SELECT x FROM t",
+        "SELECT x FROM t; -- a trailing comment",
+        "SELECT x FROM t; /* a trailing comment */ ;",
+        "-- a leading comment\nSELECT x FROM t;",
+    ],
+)
+def test_one_statement_with_stray_semicolons_and_comments_is_rewritten(
+    sql: str,
+) -> None:
+    plan = analyze(sql, {"t": [{"x": 1}]}, source_dialect="duckdb")
+    assert plan.mocked == frozenset({"t"})
+    assert duckdb.sql(plan.to_sql()).fetchall() == [(1,)]
