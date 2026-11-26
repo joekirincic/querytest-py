@@ -15,7 +15,7 @@ from ._ast import (
     _splice_mock_ctes,
 )
 from ._translate import fix_integer_division
-from .errors import UnknownCTEError
+from .errors import MockKeyError, UnknownCTEError
 from .matching import normalize_key, normalize_table, normalize_table_parts
 from .types import SqlglotType
 
@@ -152,6 +152,30 @@ class RewritePlan:
         return result
 
 
+def _normalize_keys[V](
+    mapping: dict[str, V], dialect: str, argument: str
+) -> tuple[dict[str, V], dict[str, str]]:
+    """Key `mapping` by normalized name, and map each normalized name back to
+    the key as the user wrote it.
+
+    Raises `MockKeyError` for a key that isn't one table name, or when two
+    keys normalize to the same name — otherwise the later would silently
+    replace the earlier, which would not even be reported as unused.
+    """
+    normalized: dict[str, V] = {}
+    originals: dict[str, str] = {}
+    for key, value in mapping.items():
+        name = normalize_key(key, dialect, argument=argument)
+        if name in originals:
+            raise MockKeyError(
+                f"{argument} keys {originals[name]!r} and {key!r} both normalize "
+                f"to {name!r}; keep only one of them."
+            )
+        normalized[name] = value
+        originals[name] = key
+    return normalized, originals
+
+
 def analyze(
     sql: str,
     mocks: dict[str, list[dict[str, Any]]],
@@ -164,16 +188,13 @@ def analyze(
     against the mocks. Does not build the mock CTEs — that happens lazily in
     `RewritePlan.to_sql` — so analysis never fails on malformed mock
     rows; it raises only if `sql` cannot be parsed, or with `MockKeyError` if
-    a key of `mocks` or `schemas` isn't exactly one table name.
+    a key of `mocks` or `schemas` isn't exactly one table name or two keys of
+    one argument normalize to the same name.
     """
     schemas = schemas or {}
 
-    norm_mocks = {normalize_key(k, source_dialect): v for k, v in mocks.items()}
-    mock_labels = {normalize_key(k, source_dialect): k for k in mocks}
-    norm_schemas = {
-        normalize_key(k, source_dialect, argument="schemas"): v
-        for k, v in schemas.items()
-    }
+    norm_mocks, mock_labels = _normalize_keys(mocks, source_dialect, "mocks")
+    norm_schemas, _ = _normalize_keys(schemas, source_dialect, "schemas")
 
     tree = cast(exp.Expression, sqlglot.parse_one(sql, read=source_dialect))
     cte_names = _cte_names(tree, source_dialect)

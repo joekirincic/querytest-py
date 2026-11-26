@@ -148,3 +148,38 @@ def test_analyze_rejects_a_malformed_schemas_key() -> None:
             "postgres",
             schemas={"raw.orders AS o": {"x": SqlglotType.INT}},
         )
+
+
+# --- #2: keys that normalize to the same name -------------------------------
+
+
+def test_mock_keys_folding_to_one_name_raise() -> None:
+    # Before #2 the later key silently won and the earlier one was not even
+    # reported as unused, so strict could not catch it.
+    mocks = {"Orders": [{"x": 1}], "orders": [{"x": 2}]}
+    with pytest.raises(MockKeyError) as excinfo:
+        analyze("SELECT * FROM orders", mocks, source_dialect="postgres")
+    assert str(excinfo.value) == (
+        "mocks keys 'Orders' and 'orders' both normalize to 'orders'; "
+        "keep only one of them."
+    )
+
+
+def test_schemas_keys_folding_to_one_name_raise() -> None:
+    with pytest.raises(MockKeyError, match="schemas keys 'a.T' and 'A.t'"):
+        analyze(
+            "SELECT * FROM a.t",
+            {"a.t": [{"x": 1}]},
+            source_dialect="duckdb",
+            schemas={"a.T": {"x": SqlglotType.INT}, "A.t": {"x": SqlglotType.INT}},
+        )
+
+
+def test_keys_distinct_after_quoting_are_not_duplicates() -> None:
+    # On postgres a quoted "Orders" and a bare orders are different tables.
+    plan = analyze(
+        'SELECT * FROM "Orders", orders',
+        {'"Orders"': [{"x": 1}], "orders": [{"y": 2}]},
+        source_dialect="postgres",
+    )
+    assert plan.mocked == frozenset({"Orders", "orders"})
