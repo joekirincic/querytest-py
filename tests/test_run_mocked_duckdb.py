@@ -275,3 +275,27 @@ def test_correlated_subquery_on_unaliased_mocked_table() -> None:
         source_dialect="duckdb",
     )
     assert rows == [{"id": 2}]
+
+
+# --- #6: mock column names that need quoting --------------------------------
+
+AWKWARD_COLUMNS = {"order id": 1, "1st": 2, "select": 3, "OrderId": 4}
+
+
+def test_awkward_mock_column_names_run_on_duckdb() -> None:
+    rows = run_mocked(
+        'SELECT "order id", "1st", "select", OrderId FROM t',
+        mocks={"t": [AWKWARD_COLUMNS]},
+        source_dialect="duckdb",
+    )
+    assert rows == [AWKWARD_COLUMNS]
+
+
+def test_awkward_mock_column_names_in_an_empty_mock() -> None:
+    rows = run_mocked(
+        'SELECT COUNT("order id") AS n FROM t',
+        mocks={"t": []},
+        schemas={"t": {"order id": SqlglotType.INT, "select": SqlglotType.INT}},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"n": 0}]

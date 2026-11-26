@@ -224,3 +224,26 @@ def test_unaliased_mock_reference_keeps_the_tables_name_as_alias() -> None:
         source_dialect="postgres",
     )
     assert out.endswith('SELECT "Orders".id FROM __qt_mock__Orders AS "Orders"')
+
+
+@pytest.mark.parametrize(
+    ("dialect", "expected"),
+    [
+        ("duckdb", '1 AS "order id", 2 AS "1st", 3 AS "select", 4 AS OrderId'),
+        ("postgres", '1 AS "order id", 2 AS "1st", 3 AS select, 4 AS OrderId'),
+        ("snowflake", '1 AS "order id", 2 AS "1st", 3 AS select, 4 AS OrderId'),
+        ("sqlite", '1 AS "order id", 2 AS "1st", 3 AS "select", 4 AS OrderId'),
+    ],
+)
+def test_mock_column_names_are_quoted_only_when_required(
+    dialect: str, expected: str
+) -> None:
+    # #6: a name is quoted when it can't be a bare identifier (a space, a
+    # leading digit) or is a keyword the dialect won't take bare. Case is left
+    # to the engine's folding, so `OrderId` stays unquoted.
+    out = render_mocked(
+        "SELECT * FROM t",
+        {"t": [{"order id": 1, "1st": 2, "select": 3, "OrderId": 4}]},
+        source_dialect=dialect,
+    )
+    assert f"(SELECT {expected})" in out

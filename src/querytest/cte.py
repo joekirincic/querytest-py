@@ -25,6 +25,50 @@ _DEFAULT_NON_FINITE = ("NaN", "Infinity", "-Infinity")
 _NON_FINITE_SPELLINGS = {"snowflake": ("NaN", "inf", "-inf")}
 
 
+def _column_identifier(name: str, dialect: str | None) -> exp.Identifier:
+    """The alias for mock column `name`, quoted only when it has to be.
+
+    A mock's column names are data, not SQL, so a name that can't be a bare
+    identifier (a space, a leading digit, punctuation) is quoted, and sqlglot's
+    generator quotes the keywords each dialect reserves. SQLite rejects any
+    keyword as a bare alias (``1 AS select``) yet sqlglot's SQLite generator
+    leaves them bare, so keywords are quoted for a SQLite target here.
+
+    Case is deliberately left alone: a name that can be bare stays bare, so a
+    case-folding engine folds it exactly as it would fold an unquoted name
+    in the query. On Postgres a mock column `OrderId` is therefore `orderid`,
+    matching an unquoted ``OrderId`` in the query but not a quoted
+    ``"OrderId"``.
+    """
+    ident = exp.to_identifier(name)
+    if dialect == "sqlite" and name.upper() in _SQLITE_KEYWORDS:
+        ident.set("quoted", True)
+    return ident
+
+
+# SQLite's keywords (sqlite.org/lang_keywords.html). SQLite rejects many of them
+# as a bare alias; quoting the rest is harmless, since SQLite matches quoted
+# identifiers case-insensitively.
+_SQLITE_KEYWORDS = frozenset(
+    """
+    ABORT ACTION ADD AFTER ALL ALTER ALWAYS ANALYZE AND AS ASC ATTACH
+    AUTOINCREMENT BEFORE BEGIN BETWEEN BY CASCADE CASE CAST CHECK COLLATE COLUMN
+    COMMIT CONFLICT CONSTRAINT CREATE CROSS CURRENT CURRENT_DATE CURRENT_TIME
+    CURRENT_TIMESTAMP DATABASE DEFAULT DEFERRABLE DEFERRED DELETE DESC DETACH
+    DISTINCT DO DROP EACH ELSE END ESCAPE EXCEPT EXCLUDE EXCLUSIVE EXISTS
+    EXPLAIN FAIL FILTER FIRST FOLLOWING FOR FOREIGN FROM FULL GENERATED GLOB
+    GROUP GROUPS HAVING IF IGNORE IMMEDIATE IN INDEX INDEXED INITIALLY INNER
+    INSERT INSTEAD INTERSECT INTO IS ISNULL JOIN KEY LAST LEFT LIKE LIMIT MATCH
+    MATERIALIZED NATURAL NO NOT NOTHING NOTNULL NULL NULLS OF OFFSET ON OR ORDER
+    OTHERS OUTER OVER PARTITION PLAN PRAGMA PRECEDING PRIMARY QUERY RAISE RANGE
+    RECURSIVE REFERENCES REGEXP REINDEX RELEASE RENAME REPLACE RESTRICT
+    RETURNING RIGHT ROLLBACK ROW ROWS SAVEPOINT SELECT SET TABLE TEMP TEMPORARY
+    THEN TIES TO TRANSACTION TRIGGER UNBOUNDED UNION UNIQUE UPDATE USING VACUUM
+    VALUES VIEW VIRTUAL WHEN WHERE WINDOW WITH WITHOUT
+    """.split()
+)
+
+
 def _render_non_finite(value: float, dialect: str | None, where: str) -> exp.Expression:
     """The CAST operand for a NaN or infinite float in the `dialect` target.
 
@@ -205,7 +249,7 @@ def build_cte(
     selects: list[exp.Select] = []
     for i in range(len(rows)):
         projections = [
-            exp.alias_(encoded[col.name][i], exp.to_identifier(col.name, quoted=False))
+            exp.alias_(encoded[col.name][i], _column_identifier(col.name, dialect))
             for col in columns
         ]
         selects.append(exp.Select(expressions=projections))
@@ -218,7 +262,7 @@ def build_cte(
         projections = [
             exp.alias_(
                 _encode_column([None], col.type)[0],
-                exp.to_identifier(col.name, quoted=False),
+                _column_identifier(col.name, dialect),
             )
             for col in columns
         ]

@@ -64,3 +64,28 @@ def test_columns_qualified_with_unaliased_mocked_tables(pg_conn: object) -> None
         connection=pg_conn,
     )
     assert rows == [{"id": 1, "name": "a"}]
+
+
+def test_awkward_mock_column_names(pg_conn: object) -> None:
+    row = {"order id": 1, "1st": 2, "select": 3, "order": 4}
+    rows = run_mocked(
+        'SELECT "order id", "1st", "select", "order" FROM t',
+        mocks={"t": [row]},
+        source_dialect="postgres",
+        connection=pg_conn,
+    )
+    assert rows == [row]
+
+
+def test_mixed_case_mock_column_folds_like_an_unquoted_name(pg_conn: object) -> None:
+    # Known limitation (#6): a mock column name is emitted unquoted when it can
+    # be, so Postgres folds `OrderId` to `orderid`, as it would an unquoted
+    # name in a CREATE TABLE. The unquoted reference works; `"OrderId"` would
+    # not.
+    rows = run_mocked(
+        "SELECT OrderId FROM t",
+        mocks={"t": [{"OrderId": 1}]},
+        source_dialect="postgres",
+        connection=pg_conn,
+    )
+    assert rows == [{"orderid": 1}]

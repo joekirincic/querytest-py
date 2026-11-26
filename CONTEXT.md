@@ -22,6 +22,13 @@ lack) and `MissingSchemaError` (a type can't be inferred — zero rows without a
 schema, or an all-NULL unschema'd column). Distinct from whether the mock's
 *values* can render, which surfaces as `AmbiguousTypeError` at emission time.
 
+**Mock column name** — a key of a mock row, emitted as the mock CTE's column
+alias. Names are data, so one that can't be a bare identifier (a space, a
+leading digit, a keyword the target rejects) is quoted. Otherwise it is
+emitted bare, and a case-folding engine folds it as it would an unquoted name:
+on Postgres a mock column `OrderId` is `orderid`, so the query's unquoted
+`OrderId` matches it but a quoted `"OrderId"` does not (a known limitation).
+
 **Real table** — a table reference in the query. Each is either *mocked* or
 left as *passthrough*.
 
