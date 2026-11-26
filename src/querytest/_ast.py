@@ -29,8 +29,45 @@ def _mock_key_of(table: exp.Table) -> str | None:
     return table.meta.get(_MOCK_KEY)
 
 
+_MOCK_PREFIX = "__qt_mock__"
+
+
 def _mangle(qualified_name: str) -> str:
-    return "__qt_mock__" + qualified_name.replace(".", "__")
+    """The base mock CTE name for a normalized qualified name.
+
+    Dots become ``__`` and any other character that can't appear in a bare
+    identifier becomes ``_``, so the name never needs quoting. This alone is
+    not injective (``a.b`` and ``a__b`` share a base); :func:`_mock_cte_names`
+    makes the final names unique.
+    """
+    body = qualified_name.replace(".", "__")
+    return _MOCK_PREFIX + "".join(
+        c if c.isascii() and (c.isalnum() or c == "_") else "_" for c in body
+    )
+
+
+def _mock_cte_names(tree: exp.Expression, mocked_order: list[str]) -> dict[str, str]:
+    """Assign each mocked name a mock CTE name, unique within the statement.
+
+    Starts from :func:`_mangle` and appends ``_2``, ``_3``, ... on a clash.
+    A name clashes when it equals — case-insensitively, since the names are
+    emitted unquoted and engines fold them — another mock CTE name, a CTE the
+    query declares (at any depth), or a table the query references. That
+    last check keeps a mock CTE from shadowing a passthrough table that happens
+    to carry the same name.
+    """
+    taken = {cte.alias_or_name.casefold() for cte in tree.find_all(exp.CTE)}
+    taken |= {table.name.casefold() for table in tree.find_all(exp.Table)}
+    names: dict[str, str] = {}
+    for qname in mocked_order:
+        base = _mangle(qname)
+        candidate, n = base, 1
+        while candidate.casefold() in taken:
+            n += 1
+            candidate = f"{base}_{n}"
+        taken.add(candidate.casefold())
+        names[qname] = candidate
+    return names
 
 
 def _find_real_tables(tree: exp.Expression) -> list[exp.Table]:
@@ -123,17 +160,19 @@ def _splice_mock_ctes(
     this pass only reads marks — it does not re-discover or re-normalize tables.
     The marks ride along `tree.copy()`, so `tree` itself is left untouched.
 
-    Each marked reference is replaced by one to its mangled mock CTE (preserving
+    Each marked reference is replaced by one to its mock CTE, named by
+    :func:`_mock_cte_names` so it never collides with another name (preserving
     any alias); unmarked nodes — passthrough tables and existing-CTE references
     alike — are skipped. The CTEs are prepended to the query's ``WITH`` clause in
     `mocked_order`. Raises the mock-shape errors from :func:`build_cte` if the
     mock rows can't be rendered into a CTE.
     """
     tree = tree.copy()
+    cte_names = _mock_cte_names(tree, mocked_order)
 
     new_ctes = [
         build_cte(
-            _mangle(qname),
+            cte_names[qname],
             norm_mocks[qname],
             norm_schemas.get(qname),
             label=(labels or {}).get(qname, qname),
@@ -148,7 +187,7 @@ def _splice_mock_ctes(
         qname = _mock_key_of(table)
         if qname is None:
             continue
-        new = exp.to_table(_mangle(qname))
+        new = exp.Table(this=exp.to_identifier(cte_names[qname], quoted=False))
         alias = table.args.get("alias")
         if alias is not None:
             new.set("alias", alias.copy())

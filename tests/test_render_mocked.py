@@ -189,3 +189,28 @@ def test_ambiguous_type_error_names_the_column() -> None:
             {"t": [{"d": datetime.date(2020, 1, 1)}]},
             source_dialect="duckdb",
         )
+
+
+def test_mock_ctes_differing_only_in_case_do_not_collide_on_postgres() -> None:
+    # Postgres folds unquoted names, so `__qt_mock__Orders` and
+    # `__qt_mock__orders` would be the same CTE once the engine reads them.
+    out = render_mocked(
+        'SELECT * FROM "Orders" JOIN orders USING (k)',
+        {'"Orders"': [{"k": 1}], "orders": [{"k": 2}]},
+        source_dialect="postgres",
+    )
+    ctes, _ = _parsed(out)
+    assert len({c.casefold() for c in ctes}) == 2
+
+
+def test_plain_mock_cte_names_are_unchanged() -> None:
+    # The common case keeps the documented `__qt_mock__<schema>__<table>` shape.
+    out = render_mocked(
+        "SELECT * FROM analytics.events",
+        {"analytics.events": [{"x": 1}]},
+        source_dialect="duckdb",
+    )
+    assert out == (
+        "WITH __qt_mock__analytics__events AS (SELECT 1 AS x) "
+        "SELECT * FROM __qt_mock__analytics__events"
+    )

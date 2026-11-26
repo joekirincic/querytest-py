@@ -131,3 +131,49 @@ def test_missing_schema_for_empty_table_errors() -> None:
             mocks={"users": []},
             source_dialect="duckdb",
         )
+
+
+# --- #8: mock CTE names never collide ---------------------------------------
+
+
+def test_dotted_and_underscored_names_get_distinct_mock_ctes() -> None:
+    # `a.b` and `a__b` both mangled to `__qt_mock__a__b` before #8, which the
+    # engine rejected as a duplicate CTE name.
+    rows = run_mocked(
+        "SELECT x.v AS dotted, y.v AS underscored "
+        "FROM a.b AS x JOIN a__b AS y USING (k)",
+        mocks={"a.b": [{"k": 1, "v": "dot"}], "a__b": [{"k": 1, "v": "under"}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"dotted": "dot", "underscored": "under"}]
+
+
+def test_mock_cte_does_not_collide_with_a_user_cte_of_the_same_name() -> None:
+    rows = run_mocked(
+        "WITH __qt_mock__t AS (SELECT 'mine' AS v) "
+        "SELECT m.v AS user_cte, x.v AS mock FROM __qt_mock__t AS m, t AS x",
+        mocks={"t": [{"v": "mocked"}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"user_cte": "mine", "mock": "mocked"}]
+
+
+def test_mock_cte_does_not_shadow_a_passthrough_table_of_the_same_name() -> None:
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE TABLE __qt_mock__t AS SELECT 'real' AS v")
+    rows = run_mocked(
+        "SELECT r.v AS passthrough, x.v AS mock FROM __qt_mock__t AS r, t AS x",
+        mocks={"t": [{"v": "mocked"}]},
+        source_dialect="duckdb",
+        connection=conn,
+    )
+    assert rows == [{"passthrough": "real", "mock": "mocked"}]
+
+
+def test_quoted_table_name_with_a_space_is_mockable() -> None:
+    rows = run_mocked(
+        'SELECT k FROM "my table"',
+        mocks={'"my table"': [{"k": 1}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"k": 1}]

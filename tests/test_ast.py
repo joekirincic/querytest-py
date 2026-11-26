@@ -9,6 +9,7 @@ from querytest._ast import (
     _find_real_tables,
     _mangle,
     _mark_mocked,
+    _mock_cte_names,
     _splice_mock_ctes,
 )
 from querytest.matching import normalize_table
@@ -45,6 +46,28 @@ def _cte_names(tree: exp.Expression) -> list[str]:
 def test_mangle_replaces_dots() -> None:
     assert _mangle("analytics.events") == "__qt_mock__analytics__events"
     assert _mangle("t") == "__qt_mock__t"
+
+
+def test_mangle_yields_a_bare_identifier() -> None:
+    # Characters a bare identifier can't hold become `_`, so the mock CTE name
+    # never needs quoting (it is emitted unquoted, alias and references alike).
+    assert _mangle("my table") == "__qt_mock__my_table"
+    assert _mangle('we"ird.Tbl-1') == "__qt_mock__we_ird__Tbl_1"
+
+
+def test_mock_cte_names_are_unique_case_insensitively() -> None:
+    tree = _parse(
+        "WITH __qt_mock__c AS (SELECT 1) "
+        "SELECT * FROM a.b, a__b, __qt_mock__p, p, c, __qt_mock__c",
+    )
+    names = _mock_cte_names(tree, ["a.b", "a__b", "p", "c", "A.B"])
+    assert names == {
+        "a.b": "__qt_mock__a__b",
+        "a__b": "__qt_mock__a__b_2",
+        "p": "__qt_mock__p_2",  # a passthrough table already has the base name
+        "c": "__qt_mock__c_2",  # the query declares a CTE with the base name
+        "A.B": "__qt_mock__A__B_3",  # folds onto `a.b`'s and `a__b`'s names
+    }
 
 
 # --- _find_real_tables: discovery, tested structurally ----------------------
