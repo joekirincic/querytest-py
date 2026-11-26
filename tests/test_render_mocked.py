@@ -124,3 +124,19 @@ def test_postgres_case_folding_unquoted() -> None:
     )
     ctes, _ = _parsed(out)
     assert _mangle("users") in ctes
+
+
+def test_rendering_is_linear_in_row_count() -> None:
+    # Regression for #5: chaining the per-row SELECTs with sqlglot's copying
+    # `exp.union` deep-copied the accumulated tree on every row, so rendering
+    # was quadratic (1,000 rows took ~2.7 s; 5,000 would take over a minute).
+    # Linear rendering does 5,000 rows in well under a second; the bound is
+    # loose enough not to flake on a slow machine.
+    import time
+
+    rows = [{"a": i, "b": f"s{i}"} for i in range(5_000)]
+    start = time.perf_counter()
+    out = render_mocked("SELECT * FROM t", {"t": rows}, source_dialect="duckdb")
+    elapsed = time.perf_counter() - start
+    assert out.count("UNION ALL") == len(rows) - 1
+    assert elapsed < 10, f"rendering 5,000 rows took {elapsed:.1f}s"

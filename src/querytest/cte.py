@@ -160,9 +160,12 @@ def build_cte(
         ]
         body: exp.Expression = exp.Select(expressions=projections).where(exp.false())
     else:
+        # `copy=False`: the selects are freshly built and owned here. sqlglot's
+        # builders copy by default, and copying the accumulated union on every
+        # row made rendering quadratic in the row count (#5).
         body = selects[0]
         for s in selects[1:]:
-            body = exp.union(body, s, distinct=False)
+            body = exp.union(body, s, distinct=False, copy=False)
 
     return exp.CTE(
         this=body,
