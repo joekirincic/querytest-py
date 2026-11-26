@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from typing import cast
 
 import pytest
@@ -8,7 +9,12 @@ from sqlglot import exp
 
 from querytest import SqlglotType, render_mocked
 from querytest._ast import _find_real_tables, _mangle
-from querytest.errors import UnmockedTableError
+from querytest.errors import (
+    AmbiguousTypeError,
+    MissingSchemaError,
+    MockShapeError,
+    UnmockedTableError,
+)
 from querytest.matching import normalize_table
 
 
@@ -140,3 +146,46 @@ def test_rendering_is_linear_in_row_count() -> None:
     elapsed = time.perf_counter() - start
     assert out.count("UNION ALL") == len(rows) - 1
     assert elapsed < 10, f"rendering 5,000 rows took {elapsed:.1f}s"
+
+
+# --- #3: mock errors name the mock key the user wrote, not the mock CTE ------
+
+
+@pytest.mark.parametrize(
+    ("mocks", "schemas", "error"),
+    [
+        ({"Analytics.Events": [{"x": None}]}, None, MissingSchemaError),
+        ({"Analytics.Events": []}, None, MissingSchemaError),
+        ({"Analytics.Events": [{"x": 1}, {"y": 2}]}, None, MockShapeError),
+        (
+            {"Analytics.Events": [{"x": 1}]},
+            {"Analytics.Events": {"ghost": SqlglotType.INT}},
+            MockShapeError,
+        ),
+        (
+            {"Analytics.Events": [{"x": datetime.date(2020, 1, 1)}]},
+            None,
+            AmbiguousTypeError,
+        ),
+    ],
+)
+def test_mock_errors_name_the_users_mock_key(mocks, schemas, error) -> None:
+    with pytest.raises(error) as excinfo:
+        render_mocked(
+            "SELECT * FROM analytics.events",
+            mocks,
+            source_dialect="postgres",
+            schemas=schemas,
+        )
+    message = str(excinfo.value)
+    assert "'Analytics.Events'" in message
+    assert "__qt_mock__" not in message
+
+
+def test_ambiguous_type_error_names_the_column() -> None:
+    with pytest.raises(AmbiguousTypeError, match="column 'd'"):
+        render_mocked(
+            "SELECT * FROM t",
+            {"t": [{"d": datetime.date(2020, 1, 1)}]},
+            source_dialect="duckdb",
+        )

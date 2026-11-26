@@ -39,8 +39,11 @@ class RewritePlan:
         mocked_order: list[str],
         passthrough: frozenset[str],
         cte_names: tuple[str, ...],
+        mock_labels: dict[str, str] | None = None,
     ) -> None:
         self._tree = tree
+        # Normalized name -> the mock key as the user wrote it, for messages.
+        self._mock_labels = mock_labels or {}
         self._source_dialect = source_dialect
         self._norm_mocks = norm_mocks
         self._norm_schemas = norm_schemas
@@ -127,7 +130,11 @@ class RewritePlan:
         if self._mocked_order:
             # `_splice_mock_ctes` returns a fresh copy, safe to transform.
             tree = _splice_mock_ctes(
-                self._tree, self._mocked_order, self._norm_mocks, self._norm_schemas
+                self._tree,
+                self._mocked_order,
+                self._norm_mocks,
+                self._norm_schemas,
+                self._mock_labels,
             )
         else:
             tree = self._tree.copy()
@@ -158,6 +165,7 @@ def analyze(
     schemas = schemas or {}
 
     norm_mocks = {normalize_key(k, source_dialect): v for k, v in mocks.items()}
+    mock_labels = {normalize_key(k, source_dialect): k for k in mocks}
     norm_schemas = {normalize_key(k, source_dialect): v for k, v in schemas.items()}
 
     tree = cast(exp.Expression, sqlglot.parse_one(sql, read=source_dialect))
@@ -188,4 +196,5 @@ def analyze(
         mocked_order,
         frozenset(passthrough),
         cte_names,
+        mock_labels,
     )

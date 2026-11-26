@@ -16,13 +16,14 @@ class Column(NamedTuple):
     type: SqlglotType | None
 
 
-def _render(value: Any, *, strict: bool) -> exp.Expression:
+def _render(value: Any, *, strict: bool, where: str = "") -> exp.Expression:
     """Render a single Python value as a SQL literal expression.
 
     `strict=True` (no target type is known) rejects anything that can't be
     rendered unambiguously. `strict=False` (a CAST will pin the type) accepts a
     wider set of inputs — dates, datetimes, Decimal — emitting them as string
-    literals for the CAST to convert.
+    literals for the CAST to convert. `where` names the mock and column for
+    error messages.
     """
     if value is None:
         return exp.Null()
@@ -34,14 +35,15 @@ def _render(value: Any, *, strict: bool) -> exp.Expression:
         return exp.Literal.string(value)
     if strict:
         raise AmbiguousTypeError(
-            f"cannot render value {value!r} of type {type(value).__name__} as a "
-            "SQL literal without a schema. Provide a schema entry for this column."
+            f"{where}cannot render value {value!r} of type "
+            f"{type(value).__name__} as a SQL literal without a schema. "
+            "Provide a schema entry for this column."
         )
     return exp.Literal.string(str(value))
 
 
 def _encode_column(
-    values: list[Any], sql_type: SqlglotType | None
+    values: list[Any], sql_type: SqlglotType | None, *, where: str = ""
 ) -> list[exp.Expression]:
     """Render one column's values as SQL expressions, one per row.
 
@@ -49,17 +51,21 @@ def _encode_column(
     value raises :class:`AmbiguousTypeError`). With a target type, *every* value
     is wrapped in a CAST to it, so the emitted UNION column carries an
     unambiguous type on every engine. An empty-table cell is just
-    ``_encode_column([None], sql_type)[0]``.
+    ``_encode_column([None], sql_type)[0]``. `where` prefixes error messages
+    with the mock and column the values belong to.
 
     Casting only the first row (relying on the engine to propagate its type to
     later branches) was wrong for DuckDB: a ``CAST(... AS DECIMAL)`` UNION'd with
     a bare string literal widens to VARCHAR, silently mistyping the column.
     """
     if sql_type is None:
-        return [_render(v, strict=True) for v in values]
+        return [_render(v, strict=True, where=where) for v in values]
 
     to = exp.DataType(this=sql_type.value)
-    return [exp.Cast(this=_render(value, strict=False), to=to) for value in values]
+    return [
+        exp.Cast(this=_render(value, strict=False, where=where), to=to)
+        for value in values
+    ]
 
 
 def resolve_mock(
@@ -122,8 +128,15 @@ def build_cte(
     name: str,
     rows: list[dict[str, Any]],
     schema: dict[str, SqlglotType] | None = None,
+    *,
+    label: str | None = None,
 ) -> exp.CTE:
     """Build the mock CTE named `name` from `rows` (and optional `schema`).
+
+    `name` is the CTE's alias in the emitted SQL. `label` is how errors refer
+    to the mock — the mock key as the user wrote it — and defaults to `name`.
+    The two differ when splicing: the alias is the mangled mock CTE name, which
+    the user never wrote.
 
     Resolves the mock's shape via :func:`resolve_mock`, then emits it: one
     ``SELECT`` per row UNION'd together, or — for an empty mock — a single
@@ -131,10 +144,15 @@ def build_cte(
     rows. May raise :class:`AmbiguousTypeError` from the encoder if a value
     can't be rendered under its resolved type.
     """
-    columns = resolve_mock(name, rows, schema)
+    label = name if label is None else label
+    columns = resolve_mock(label, rows, schema)
 
     encoded = {
-        col.name: _encode_column([row[col.name] for row in rows], col.type)
+        col.name: _encode_column(
+            [row[col.name] for row in rows],
+            col.type,
+            where=f"mock table {label!r} column {col.name!r}: ",
+        )
         for col in columns
     }
 
