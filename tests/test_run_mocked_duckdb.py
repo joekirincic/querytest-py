@@ -6,6 +6,7 @@ from decimal import Decimal
 
 import duckdb
 import pytest
+from sqlglot import exp
 
 from querytest import SqlglotType, run_mocked
 
@@ -299,3 +300,55 @@ def test_awkward_mock_column_names_in_an_empty_mock() -> None:
         source_dialect="duckdb",
     )
     assert rows == [{"n": 0}]
+
+
+# --- #10: parameterized types in schemas ------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("type_", "value", "expected", "typeof"),
+    [
+        ("DECIMAL(18,4)", 0.0001, Decimal("0.0001"), "DECIMAL(18,4)"),
+        ("DECIMAL(18, 2)", Decimal("1.239"), Decimal("1.24"), "DECIMAL(18,2)"),
+        ("numeric(10,3)", "2.5", Decimal("2.500"), "DECIMAL(10,3)"),
+        ("varchar(10)", "abc", "abc", "VARCHAR"),
+        ("timestamp(3)", "2020-01-01 00:00:00.123", None, "TIMESTAMP_MS"),
+        (exp.DataType.build("DECIMAL(18,4)"), 0.0001, Decimal("0.0001"), None),
+        (SqlglotType.BIGINT, 7, 7, "BIGINT"),
+    ],
+)
+def test_schema_type_pins_type_and_parameters(type_, value, expected, typeof) -> None:
+    rows = run_mocked(
+        "SELECT x, typeof(x) AS t FROM t",
+        mocks={"t": [{"x": value}]},
+        schemas={"t": {"x": type_}},
+        source_dialect="duckdb",
+    )
+    if expected is not None:
+        assert rows[0]["x"] == expected
+    if typeof is not None:
+        assert rows[0]["t"] == typeof
+
+
+def test_schema_type_string_is_read_in_the_source_dialect() -> None:
+    # `double precision` is Postgres spelling; the CAST is emitted for DuckDB.
+    rows = run_mocked(
+        "SELECT x FROM t",
+        mocks={"t": [{"x": 1.5}]},
+        schemas={"t": {"x": "double precision"}},
+        source_dialect="postgres",
+        target_dialect="duckdb",
+    )
+    assert rows == [{"x": 1.5}]
+
+
+def test_schema_data_type_is_not_mutated() -> None:
+    dtype = exp.DataType.build("DECIMAL(18,4)")
+    before = dtype.sql()
+    run_mocked(
+        "SELECT x FROM t",
+        mocks={"t": [{"x": 1}, {"x": 2}]},
+        schemas={"t": {"x": dtype}},
+        source_dialect="duckdb",
+    )
+    assert dtype.sql() == before and dtype.parent is None

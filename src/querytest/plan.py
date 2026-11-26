@@ -15,9 +15,14 @@ from ._ast import (
     _splice_mock_ctes,
 )
 from ._translate import fix_integer_division
-from .errors import MockKeyError, MultipleStatementsError, UnknownCTEError
+from .errors import (
+    MockKeyError,
+    MultipleStatementsError,
+    SchemaTypeError,
+    UnknownCTEError,
+)
 from .matching import normalize_key, normalize_table, normalize_table_parts
-from .types import SqlglotType
+from .types import SchemaType, SqlglotType
 
 
 class RewritePlan:
@@ -37,7 +42,7 @@ class RewritePlan:
         tree: exp.Expression,
         source_dialect: str,
         norm_mocks: dict[str, list[dict[str, Any]]],
-        norm_schemas: dict[str, dict[str, SqlglotType]],
+        norm_schemas: dict[str, dict[str, exp.DataType]],
         mocked_order: list[str],
         passthrough: frozenset[str],
         cte_names: tuple[str, ...],
@@ -179,6 +184,41 @@ def _parse_one_statement(sql: str, dialect: str) -> exp.Expression:
     return cast(exp.Expression, statements[0])
 
 
+def _resolve_schema(label: str, schema: Any, dialect: str) -> dict[str, exp.DataType]:
+    """Resolve one table's schema to ``{column: DataType}``.
+
+    A type may be a `SqlglotType` member, an ``exp.DataType`` (copied, so the
+    caller's object is never attached to the rendered tree), or a type string
+    parsed in `dialect`. Anything else raises `SchemaTypeError` naming the
+    table (as the user wrote its key), the column and the value.
+    """
+    if not isinstance(schema, dict):
+        raise SchemaTypeError(
+            f"schemas key {label!r} must map column names to types; got "
+            f"{type(schema).__name__}."
+        )
+    resolved: dict[str, exp.DataType] = {}
+    for column, value in schema.items():
+        dtype: exp.DataType | None = None
+        if isinstance(value, SqlglotType):
+            dtype = exp.DataType(this=value.value)
+        elif isinstance(value, exp.DataType):
+            dtype = value.copy()
+        elif isinstance(value, str) and value.strip():
+            try:
+                dtype = exp.DataType.build(value, dialect=dialect)
+            except sqlglot.errors.SqlglotError, ValueError:
+                dtype = None
+        if dtype is None:
+            raise SchemaTypeError(
+                f"schemas key {label!r} column {column!r}: {value!r} is not a SQL "
+                "type. Give a SqlglotType member, a sqlglot DataType, or a type "
+                f"string in the {dialect} dialect such as 'DECIMAL(18, 2)'."
+            )
+        resolved[column] = dtype
+    return resolved
+
+
 def _normalize_keys[V](
     mapping: dict[str, V], dialect: str, argument: str
 ) -> tuple[dict[str, V], dict[str, str]]:
@@ -207,7 +247,7 @@ def analyze(
     sql: str,
     mocks: dict[str, list[dict[str, Any]]],
     source_dialect: str,
-    schemas: dict[str, dict[str, SqlglotType]] | None = None,
+    schemas: dict[str, dict[str, SchemaType]] | None = None,
 ) -> RewritePlan:
     """Analyse `sql` against `mocks`, returning a `RewritePlan`.
 
@@ -218,12 +258,24 @@ def analyze(
     `MultipleStatementsError` if it holds more than one statement, or with
     `MockKeyError` if
     a key of `mocks` or `schemas` isn't exactly one table name or two keys of
-    one argument normalize to the same name.
+    one argument normalize to the same name, or with `SchemaTypeError` if a
+    `schemas` entry isn't a SQL type.
+
+    A schema type is a `SqlglotType` member, a sqlglot ``exp.DataType``, or a
+    type string read in `source_dialect` — the last two may carry parameters
+    (``"DECIMAL(18, 2)"``, ``"VARCHAR(10)"``, ``"INT[]"``), emitted in the CAST
+    as given.
     """
     schemas = schemas or {}
 
     norm_mocks, mock_labels = _normalize_keys(mocks, source_dialect, "mocks")
-    norm_schemas, _ = _normalize_keys(schemas, source_dialect, "schemas")
+    norm_raw_schemas, schema_labels = _normalize_keys(
+        schemas, source_dialect, "schemas"
+    )
+    norm_schemas = {
+        name: _resolve_schema(schema_labels[name], schema, source_dialect)
+        for name, schema in norm_raw_schemas.items()
+    }
 
     tree = _parse_one_statement(sql, source_dialect)
     cte_names = _cte_names(tree, source_dialect)

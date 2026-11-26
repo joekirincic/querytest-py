@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from typing import Any, NamedTuple
 
 from sqlglot import exp
@@ -8,13 +9,15 @@ from sqlglot import exp
 from .errors import AmbiguousTypeError, MissingSchemaError, MockShapeError
 from .types import SqlglotType
 
+ColumnType = SqlglotType | exp.DataType
+
 
 class Column(NamedTuple):
     """One column of a resolved Mock shape: its name and its type, where the
     type is ``None`` when the column is to be inferred as a bare literal."""
 
     name: str
-    type: SqlglotType | None
+    type: ColumnType | None
 
 
 # How each target spells NaN, +infinity and -infinity as the string operand of
@@ -125,7 +128,7 @@ def _render(
 
 def _encode_column(
     values: list[Any],
-    sql_type: SqlglotType | None,
+    sql_type: ColumnType | None,
     *,
     where: str = "",
     dialect: str | None = None,
@@ -148,9 +151,16 @@ def _encode_column(
     if sql_type is None:
         return [_render(v, strict=True, where=where) for v in values]
 
-    to = exp.DataType(this=sql_type.value)
+    to = (
+        sql_type
+        if isinstance(sql_type, exp.DataType)
+        else exp.DataType(this=sql_type.value)
+    )
     return [
-        exp.Cast(this=_render(value, strict=False, where=where, dialect=dialect), to=to)
+        exp.Cast(
+            this=_render(value, strict=False, where=where, dialect=dialect),
+            to=to.copy(),
+        )
         for value in values
     ]
 
@@ -158,7 +168,7 @@ def _encode_column(
 def resolve_mock(
     name: str,
     rows: list[dict[str, Any]],
-    schema: dict[str, SqlglotType] | None = None,
+    schema: Mapping[str, ColumnType] | None = None,
 ) -> list[Column]:
     """Resolve a Mock's *shape*: its ordered columns and their types.
 
@@ -214,7 +224,7 @@ def resolve_mock(
 def build_cte(
     name: str,
     rows: list[dict[str, Any]],
-    schema: dict[str, SqlglotType] | None = None,
+    schema: Mapping[str, ColumnType] | None = None,
     *,
     label: str | None = None,
     dialect: str | None = None,

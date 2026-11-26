@@ -7,7 +7,6 @@ from sqlglot.optimizer.scope import traverse_scope
 
 from .cte import build_cte
 from .matching import normalize_identifier
-from .types import SqlglotType
 
 # The `.meta` key under which `analyze` records a mocked table's resolved mock
 # key on its AST node. Marking during analysis lets `_splice_mock_ctes` replace
@@ -167,7 +166,7 @@ def _splice_mock_ctes(
     tree: exp.Expression,
     mocked_order: list[str],
     norm_mocks: dict[str, list[dict[str, Any]]],
-    norm_schemas: dict[str, dict[str, SqlglotType]],
+    norm_schemas: dict[str, dict[str, exp.DataType]],
     labels: dict[str, str] | None = None,
     dialect: str | None = None,
 ) -> exp.Expression:

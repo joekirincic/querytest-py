@@ -13,6 +13,7 @@ from querytest.errors import (
     MissingSchemaError,
     MockKeyError,
     MultipleStatementsError,
+    SchemaTypeError,
 )
 
 
@@ -228,3 +229,46 @@ def test_one_statement_with_stray_semicolons_and_comments_is_rewritten(
     plan = analyze(sql, {"t": [{"x": 1}]}, source_dialect="duckdb")
     assert plan.mocked == frozenset({"t"})
     assert duckdb.sql(plan.to_sql()).fetchall() == [(1,)]
+
+
+# --- #10: schema values are validated eagerly -------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [("not a type", "'not a type'"), ("", "''"), (42, "42"), (None, "None")],
+)
+def test_invalid_schema_type_raises_naming_table_column_and_value(
+    value: object, shown: str
+) -> None:
+    with pytest.raises(SchemaTypeError) as excinfo:
+        analyze(
+            "SELECT * FROM t",
+            {"t": [{"x": 1}]},
+            source_dialect="postgres",
+            schemas={"T": {"x": value}},  # ty: ignore[invalid-argument-type]
+        )
+    assert str(excinfo.value).startswith(
+        f"schemas key 'T' column 'x': {shown} is not a SQL type"
+    )
+    assert issubclass(SchemaTypeError, ValueError)
+
+
+def test_schema_that_is_not_a_mapping_raises() -> None:
+    with pytest.raises(SchemaTypeError, match="schemas key 't' must map"):
+        analyze(
+            "SELECT * FROM t",
+            {"t": [{"x": 1}]},
+            source_dialect="postgres",
+            schemas={"t": ["x"]},  # ty: ignore[invalid-argument-type]
+        )
+
+
+def test_parameterized_schema_type_renders_verbatim() -> None:
+    plan = analyze(
+        "SELECT * FROM t",
+        {"t": [{"x": "0.0001"}]},
+        source_dialect="postgres",
+        schemas={"t": {"x": "NUMERIC(18, 4)"}},
+    )
+    assert "CAST('0.0001' AS DECIMAL(18, 4))" in plan.to_sql("duckdb")

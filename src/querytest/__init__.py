@@ -6,12 +6,13 @@ from .errors import (
     MockShapeError,
     MultipleStatementsError,
     QuerytestError,
+    SchemaTypeError,
     UnfaithfulTranslationError,
     UnknownCTEError,
     UnmockedTableError,
 )
 from .plan import RewritePlan, analyze
-from .types import SqlglotType
+from .types import SchemaType, SqlglotType
 
 __all__ = [
     "AmbiguousTypeError",
@@ -21,6 +22,8 @@ __all__ = [
     "MultipleStatementsError",
     "QuerytestError",
     "RewritePlan",
+    "SchemaType",
+    "SchemaTypeError",
     "SqlglotType",
     "UnfaithfulTranslationError",
     "UnknownCTEError",

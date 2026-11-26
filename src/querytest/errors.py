@@ -51,6 +51,15 @@ class MultipleStatementsError(QuerytestError):
     """
 
 
+class SchemaTypeError(QuerytestError, ValueError):
+    """Raised by `analyze` when a `schemas` entry isn't a usable SQL type.
+
+    A schema maps each table to ``{column: type}``, where a type is a
+    `SqlglotType` member, a sqlglot ``exp.DataType``, or a type string such as
+    ``"DECIMAL(18, 2)"`` read in the source dialect. Also a `ValueError`.
+    """
+
+
 class UnknownCTEError(QuerytestError):
     """Raised when `select_cte` names no top-level CTE of the query.
 

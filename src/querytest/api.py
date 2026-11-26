@@ -5,7 +5,7 @@ from typing import Any
 from .errors import UnfaithfulTranslationError, UnmockedTableError
 from .execute import execute as _execute
 from .plan import RewritePlan, analyze
-from .types import SqlglotType
+from .types import SchemaType
 
 
 def _guard_strict(plan: RewritePlan, strict: bool) -> None:
@@ -40,7 +40,7 @@ def render_mocked(
     mocks: dict[str, list[dict[str, Any]]],
     source_dialect: str,
     target_dialect: str | None = None,
-    schemas: dict[str, dict[str, SqlglotType]] | None = None,
+    schemas: dict[str, dict[str, SchemaType]] | None = None,
     strict: bool = False,
     strict_translation: bool = False,
     select_cte: str | None = None,
@@ -71,7 +71,7 @@ def run_mocked(
     mocks: dict[str, list[dict[str, Any]]],
     source_dialect: str,
     target_dialect: str | None = None,
-    schemas: dict[str, dict[str, SqlglotType]] | None = None,
+    schemas: dict[str, dict[str, SchemaType]] | None = None,
     strict: bool = False,
     strict_translation: bool = False,
     select_cte: str | None = None,

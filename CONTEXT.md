@@ -15,7 +15,10 @@ Keyed by a table name; the key is normalized before matching.
 **Mock shape** — the ordered columns and resolved types a Mock resolves to,
 after coherence checks. Columns come from the first row (or the schema, when
 there are no rows); a column's type is its schema entry, or *inferred* (a bare
-literal, no CAST) when unschema'd. Produced by `cte.resolve_mock` and consumed
+literal, no CAST) when unschema'd. A schema entry is a `SqlglotType` member, a
+sqlglot `exp.DataType`, or a type string read in the source dialect; the last
+two may carry parameters (`DECIMAL(18, 2)`), emitted in the CAST as given. A
+schema entry that isn't a SQL type raises `SchemaTypeError` from `analyze`. Produced by `cte.resolve_mock` and consumed
 by `cte.build_cte`. Its failure modes are `MockShapeError` (rows and schema are
 incoherent — a row's keys don't match, or the schema names a column the rows
 lack) and `MissingSchemaError` (a type can't be inferred — zero rows without a
