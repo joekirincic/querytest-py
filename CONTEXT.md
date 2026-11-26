@@ -113,6 +113,15 @@ translated SQL executes yet is semantically divergent from the source. T3 is
 silent and the highest priority: a test that passes against a T3-mistranslated
 query is worse than one that errors.
 
+`RewritePlan.translation_gaps(target)` reports the gaps querytest can detect,
+and `strict_translation` raises `UnfaithfulTranslationError` on them: integer
+divisions it can't prove integer, and every construct sqlglot's generator says
+may not keep its meaning in the target (e.g. "RANDOM with seed is not supported
+in DuckDB"; "EXTRACT from TIMESTAMPTZ / TIMESTAMPLTZ may produce different
+results …"), returned verbatim and deduplicated instead of being logged. When
+source and target are the same dialect nothing is translated, so there are no
+gaps.
+
 **Remediation class** — how a Translation gap is resolved. **R0** faithful (no
 gap). **R1** a sqlglot bug, fixable upstream. **R2** a sqlglot gap querytest can
 close with its own rewrite. **R3** irreconcilable — the target has no faithful

@@ -4,6 +4,8 @@ from typing import Any, cast
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.dialects.dialect import Dialect
+from sqlglot.errors import ErrorLevel
 
 from ._ast import (
     _column_qualifier,
@@ -110,10 +112,15 @@ class RewritePlan:
 
     def translation_gaps(self, target_dialect: str | None = None) -> frozenset[str]:
         """Constructs that translating to `target_dialect` could not render
-        faithfully and were left as-is — the failure the `strict_translation`
-        policy raises on. Target-specific (empty when source and target share
-        the relevant semantics, e.g. the same dialect). Independent of any
-        `select_cte`: gaps cover the whole query, including unselected CTEs."""
+        faithfully — the failure the `strict_translation` policy raises on.
+
+        Two kinds: integer divisions querytest could not prove integer (left
+        as-is), and the messages sqlglot's generator gives for constructs it
+        says may not keep their meaning in the target (e.g. "RANDOM with seed
+        is not supported in DuckDB"), which are returned here instead of being
+        logged. Target-specific: empty when source and target are the same
+        dialect. Independent of any `select_cte`: gaps cover the whole query,
+        including unselected CTEs."""
         return self._render(target_dialect, None, False)[1]
 
     def _resolve_cte(self, select_cte: str) -> str:
@@ -165,9 +172,32 @@ class RewritePlan:
         tree, gaps = fix_integer_division(tree, self._source_dialect, target)
         if target_cte is not None:
             tree = _select_cte(tree, target_cte, self._source_dialect)
-        result = (tree.sql(dialect=target, pretty=pretty), gaps)
+        sql_out, sqlglot_gaps = _generate(tree, self._source_dialect, target, pretty)
+        result = (sql_out, gaps | sqlglot_gaps)
         self._render_cache[cache_key] = result
         return result
+
+
+def _generate(
+    tree: exp.Expression, source_dialect: str, target_dialect: str, pretty: bool
+) -> tuple[str, frozenset[str]]:
+    """Render `tree` in `target_dialect`, returning the SQL and the messages
+    sqlglot's generator raised about constructs it could not render faithfully
+    (e.g. "RANDOM with seed is not supported in DuckDB").
+
+    When translating to a different dialect those messages are Translation
+    gaps: they are collected from the generator, deduplicated, and not logged.
+    When source and target are the same dialect nothing is translated, so the
+    generator runs with sqlglot's default behaviour (it logs any message) and
+    no gaps are reported.
+    """
+    source = Dialect.get_or_raise(source_dialect)
+    target = Dialect.get_or_raise(target_dialect)
+    if source == target:
+        return tree.sql(dialect=target, pretty=pretty), frozenset()
+    generator = target.generator(pretty=pretty, unsupported_level=ErrorLevel.IGNORE)
+    sql_out = generator.generate(tree)
+    return sql_out, frozenset(generator.unsupported_messages)
 
 
 def _parse_one_statement(sql: str, dialect: str) -> exp.Expression:

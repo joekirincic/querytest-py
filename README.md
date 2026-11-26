@@ -125,7 +125,10 @@ silently becomes true division (`3.5`) on DuckDB; querytest rewrites it to `//`
 when it can prove the operands are integers (from your mock schemas or rows).
 
 Where faithfulness can't be guaranteed — say a division on a passthrough table
-whose column types are unknown — the construct is left as-is. Pass
+whose column types are unknown, or a construct sqlglot itself reports it can't
+translate faithfully (such as Snowflake's seeded `RANDOM(42)` on DuckDB) — the
+construct is left as rendered and reported as a translation gap, instead of
+sqlglot logging a warning. Pass
 `strict_translation=True` to raise `UnfaithfulTranslationError` rather than
 translate such a construct silently, or inspect
 `analyze(...).translation_gaps(target)` to see them.
