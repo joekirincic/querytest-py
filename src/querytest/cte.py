@@ -12,6 +12,11 @@ from .types import SqlglotType
 ColumnType = SqlglotType | exp.DataType
 
 
+# `.meta` key marking a CTE that `build_cte` built, so type inference can find
+# mock bodies without re-deriving them (see `_translate._typing_copy`).
+MOCK_CTE = "qt_mock_cte"
+
+
 class Column(NamedTuple):
     """One column of a resolved Mock shape: its name and its type, where the
     type is ``None`` when the column is to be inferred as a bare literal."""
@@ -285,7 +290,9 @@ def build_cte(
         for s in selects[1:]:
             body = exp.union(body, s, distinct=False, copy=False)
 
-    return exp.CTE(
+    cte = exp.CTE(
         this=body,
         alias=exp.TableAlias(this=exp.to_identifier(name, quoted=False)),
     )
+    cte.meta[MOCK_CTE] = True
+    return cte

@@ -20,7 +20,7 @@ from ._ast import (
     _select_cte,
     _splice_mock_ctes,
 )
-from ._translate import fix_integer_division
+from ._translate import annotate_column_types, fix_integer_division
 from .errors import (
     MockKeyError,
     MultipleStatementsError,
@@ -199,6 +199,9 @@ def _generate(
     target = Dialect.get_or_raise(target_dialect)
     if source == target:
         return tree.sql(dialect=target, pretty=pretty), frozenset()
+    # Let the generator see mock columns' types, so it flags a construct on a
+    # mocked column exactly as it would on a typed literal (#17).
+    annotate_column_types(tree, target_dialect)
     generator = target.generator(pretty=pretty, unsupported_level=ErrorLevel.IGNORE)
     sql_out = generator.generate(tree)
     return sql_out, frozenset(generator.unsupported_messages)

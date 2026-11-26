@@ -66,6 +66,14 @@ what to change.
   mock and the column.
 - For a cross-dialect render, sqlglot's "unsupported" messages are returned as
   translation gaps instead of being logged to the `sqlglot` logger.
+- For a cross-dialect render, sqlglot now sees the types of mock columns (from
+  the schema's CAST or the literal values), as it already did for typed
+  literals. Where sqlglot's translation depends on an operand's type, the
+  rendered SQL can differ accordingly. For example, Snowflake
+  `DATE_TRUNC('month', ts)` on a `TIMESTAMP_TZ` mock column becomes
+  `CAST(DATE_TRUNC('MONTH', ts) AS TIMESTAMPTZ)` on DuckDB, and BigQuery
+  `FORMAT_DATE('%Y', d)` on a `DATE` mock column drops a redundant
+  `CAST(d AS DATE)`.
 
 ### Fixed
 
@@ -83,6 +91,12 @@ what to change.
 - Malformed mock keys were parsed as SQL. (#9)
 - Multi-statement SQL, and one statement followed by `;;` or a trailing
   comment, came back unrewritten. (#7)
+- sqlglot's translation messages were missed for constructs on mocked columns
+  (`EXTRACT(epoch FROM ts)` with a `TIMESTAMPTZ` schema entry), because sqlglot
+  couldn't see the mock column's type. (#17)
+- Typing a large mock for translation (integer division, #17) ran sqlglot's
+  superlinear qualify/annotate over every UNION branch. A cross-dialect
+  render of 10,000 rows took about 46 s and now takes under a second.
 
 ### Added
 

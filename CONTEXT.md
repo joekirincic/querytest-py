@@ -129,7 +129,10 @@ and `strict_translation` raises `UnfaithfulTranslationError` on them: integer
 divisions it can't prove integer, and every construct sqlglot's generator says
 may not keep its meaning in the target (e.g. "RANDOM with seed is not supported
 in DuckDB"; "EXTRACT from TIMESTAMPTZ / TIMESTAMPLTZ may produce different
-results …"), returned verbatim and deduplicated instead of being logged. When
+results …"), returned verbatim and deduplicated instead of being logged.
+sqlglot sees mock columns' types (from the schema's CAST or the literal values)
+for this, so a construct on a mocked column is flagged as it would be on a
+typed literal. When
 source and target are the same dialect nothing is translated, so there are no
 gaps.
 

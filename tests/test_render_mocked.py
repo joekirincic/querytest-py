@@ -304,3 +304,23 @@ def test_run_mocked_accepts_pretty() -> None:
         PRETTY_SQL + " ORDER BY a", PRETTY_MOCKS, source_dialect="duckdb", pretty=True
     )
     assert rows == [{"a": 1, "n": 1}, {"a": 2, "n": 1}]
+
+
+def test_cross_dialect_rendering_stays_fast_for_large_mocks() -> None:
+    # Typing the columns for translation (#17, and integer division) runs
+    # sqlglot's qualify/annotate, which is superlinear in a mock's UNION
+    # branches. It types a stand-in with one branch per distinct row shape,
+    # so 10,000 rows stay well inside the bound (the full union took ~20 s).
+    import time
+
+    rows = [{"a": i, "b": f"s{i}", "c": None if i % 2 else 1.5} for i in range(10_000)]
+    start = time.perf_counter()
+    plan = analyze(
+        "SELECT a / 2 AS h, b, c FROM t WHERE a > 1",
+        {"t": rows},
+        source_dialect="postgres",
+    )
+    out = plan.to_sql("duckdb")
+    elapsed = time.perf_counter() - start
+    assert "a // 2" in out  # integer division still proven from the rows
+    assert elapsed < 5, f"cross-dialect render of 10,000 rows took {elapsed:.1f}s"

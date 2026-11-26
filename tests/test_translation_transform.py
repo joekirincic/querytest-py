@@ -192,3 +192,66 @@ def test_same_dialect_render_has_no_sqlglot_gaps() -> None:
     plan = analyze(EXTRACT_SQL, {"t": [{"ts": "x"}]}, source_dialect="duckdb")
     assert plan.translation_gaps("duckdb") == frozenset()
     assert plan.translation_gaps() == frozenset()
+
+
+# --- #17: sqlglot sees the mock columns' types ------------------------------
+
+
+def test_sqlglot_gap_is_reported_for_a_schema_typed_mock_column() -> None:
+    plan = analyze(
+        "SELECT EXTRACT(epoch FROM ts) AS e FROM t",
+        {"t": [{"ts": "2024-01-01 00:00:00+00"}]},
+        source_dialect="postgres",
+        schemas={"t": {"ts": "TIMESTAMPTZ"}},
+    )
+    assert plan.translation_gaps("duckdb") == frozenset({EXTRACT_GAP})
+
+
+def test_mock_column_gap_matches_the_literal_gap() -> None:
+    literal = analyze(
+        "SELECT EXTRACT(epoch FROM TIMESTAMPTZ '2024-01-01 00:00:00+00') AS e",
+        {},
+        source_dialect="postgres",
+    )
+    mocked = analyze(
+        "SELECT EXTRACT(epoch FROM o.ts) AS e FROM (SELECT ts FROM t) AS o",
+        {"t": [{"ts": "2024-01-01 00:00:00+00"}]},
+        source_dialect="postgres",
+        schemas={"t": {"ts": SqlglotType.TIMESTAMPTZ}},
+    )
+    assert mocked.translation_gaps("duckdb") == literal.translation_gaps("duckdb")
+
+
+def test_mock_column_without_a_timezone_type_has_no_gap() -> None:
+    plan = analyze(
+        "SELECT EXTRACT(epoch FROM ts) AS e FROM t",
+        {"t": [{"ts": "2024-01-01 00:00:00"}]},
+        source_dialect="postgres",
+        schemas={"t": {"ts": "TIMESTAMP"}},
+    )
+    assert plan.translation_gaps("duckdb") == frozenset()
+
+
+def test_column_typing_does_not_change_the_rendered_sql() -> None:
+    plan = analyze(
+        "SELECT EXTRACT(epoch FROM ts) AS e FROM t",
+        {"t": [{"ts": "2024-01-01 00:00:00+00"}]},
+        source_dialect="postgres",
+        schemas={"t": {"ts": "TIMESTAMPTZ"}},
+    )
+    assert plan.to_sql("duckdb") == (
+        "WITH __qt_mock__t AS (SELECT CAST('2024-01-01 00:00:00+00' AS TIMESTAMPTZ)"
+        " AS ts) SELECT EXTRACT(EPOCH FROM ts) AS e FROM __qt_mock__t AS t"
+    )
+
+
+def test_reduced_typing_keeps_mixed_row_types() -> None:
+    # Typing uses one UNION branch per distinct row shape; a later float row
+    # must still widen the column, so the division is not proven integer.
+    rows = [{"a": i} for i in range(50)] + [{"a": 2.5}]
+    plan = analyze("SELECT a / 2 AS h FROM t", {"t": rows}, source_dialect="postgres")
+    assert "//" not in plan.to_sql("duckdb")
+    ints = analyze(
+        "SELECT a / 2 AS h FROM t", {"t": rows[:-1]}, source_dialect="postgres"
+    )
+    assert "a // 2" in ints.to_sql("duckdb")
