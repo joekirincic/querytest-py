@@ -7,7 +7,7 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from querytest import SqlglotType, render_mocked
+from querytest import SqlglotType, analyze, render_mocked
 from querytest._ast import _find_real_tables, _mangle
 from querytest.errors import (
     AmbiguousTypeError,
@@ -247,3 +247,60 @@ def test_mock_column_names_are_quoted_only_when_required(
         source_dialect=dialect,
     )
     assert f"(SELECT {expected})" in out
+
+
+# --- #14: pretty ------------------------------------------------------------
+
+PRETTY_SQL = "SELECT a, COUNT(*) AS n FROM t WHERE a > 0 GROUP BY a"
+PRETTY_MOCKS = {"t": [{"a": 1}, {"a": 2}]}
+
+
+def test_pretty_renders_multi_line_sql() -> None:
+    out = render_mocked(PRETTY_SQL, PRETTY_MOCKS, source_dialect="duckdb", pretty=True)
+    assert out == (
+        "WITH __qt_mock__t AS (\n"
+        "  SELECT\n"
+        "    1 AS a\n"
+        "  UNION ALL\n"
+        "  SELECT\n"
+        "    2 AS a\n"
+        ")\n"
+        "SELECT\n"
+        "  a,\n"
+        "  COUNT(*) AS n\n"
+        "FROM __qt_mock__t AS t\n"
+        "WHERE\n"
+        "  a > 0\n"
+        "GROUP BY\n"
+        "  a"
+    )
+
+
+def test_default_output_is_single_line_and_cache_keys_on_pretty() -> None:
+    plan = analyze(PRETTY_SQL, PRETTY_MOCKS, source_dialect="duckdb")
+    flat = plan.to_sql()
+    assert "\n" not in flat
+    assert plan.to_sql(pretty=True) != flat
+    assert plan.to_sql() == flat  # the pretty render did not poison the cache
+    assert flat == render_mocked(PRETTY_SQL, PRETTY_MOCKS, source_dialect="duckdb")
+
+
+def test_pretty_is_keyword_only() -> None:
+    import inspect
+
+    from querytest import RewritePlan, run_mocked
+
+    for fn in (render_mocked, run_mocked, RewritePlan.to_sql):
+        params = list(inspect.signature(fn).parameters.values())
+        assert params[-1].name == "pretty"
+        assert params[-1].kind is inspect.Parameter.KEYWORD_ONLY
+        assert params[-1].default is False
+
+
+def test_run_mocked_accepts_pretty() -> None:
+    from querytest import run_mocked
+
+    rows = run_mocked(
+        PRETTY_SQL + " ORDER BY a", PRETTY_MOCKS, source_dialect="duckdb", pretty=True
+    )
+    assert rows == [{"a": 1, "n": 1}, {"a": 2, "n": 1}]

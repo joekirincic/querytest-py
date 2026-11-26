@@ -57,6 +57,8 @@ def render_mocked(
     strict: bool = False,
     strict_translation: bool = False,
     select_cte: str | None = None,
+    *,
+    pretty: bool = False,
 ) -> str:
     """Rewrite `sql`, replacing each mocked table with a CTE built from its rows.
 
@@ -72,10 +74,11 @@ def render_mocked(
     `UnknownCTEError` if no such CTE exists. For richer introspection — which
     tables were mocked vs passed through, which CTEs are selectable, or which
     translation gaps remain — use `analyze` and inspect the `RewritePlan`.
+    With `pretty=True`, the SQL is formatted over multiple lines.
     """
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
     _guard_strict(plan, strict)
-    sql_out = plan.to_sql(target_dialect, select_cte=select_cte)
+    sql_out = plan.to_sql(target_dialect, select_cte=select_cte, pretty=pretty)
     _guard_translation(plan, target_dialect, strict_translation)
     return sql_out
 
@@ -90,6 +93,8 @@ def run_mocked(
     strict_translation: bool = False,
     select_cte: str | None = None,
     connection: Any | None = None,
+    *,
+    pretty: bool = False,
 ) -> list[dict]:
     """Rewrite `sql` against `mocks`, execute it, and return the result rows.
 
@@ -105,10 +110,11 @@ def run_mocked(
     construct that couldn't be rendered faithfully. With `select_cte`, returns
     the rows of that top-level CTE instead of the query's final SELECT, raising
     `UnknownCTEError` if no such CTE exists. Tables you deliberately leave
-    unmocked pass through to `connection` unchanged.
+    unmocked pass through to `connection` unchanged. With `pretty=True`, the
+    executed SQL is formatted over multiple lines (useful in driver logs).
     """
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
     _guard_strict(plan, strict)
-    sql_out = plan.to_sql(target_dialect, select_cte=select_cte)
+    sql_out = plan.to_sql(target_dialect, select_cte=select_cte, pretty=pretty)
     _guard_translation(plan, target_dialect, strict_translation)
     return _execute(sql_out, connection)

@@ -75,6 +75,8 @@ sql = render_mocked(
 )
 ```
 
+Pass `pretty=True` for multi-line SQL, handy for reading or for snapshot tests.
+
 ## Inspect what happened
 
 `analyze` returns a `RewritePlan` describing the rewrite *without* running it:

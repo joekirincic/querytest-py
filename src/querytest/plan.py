@@ -72,15 +72,19 @@ class RewritePlan:
         self.cte_names: tuple[str, ...] = cte_names
 
         # Rendered SQL + translation gaps, memoized per (target dialect,
-        # select_cte). Gaps are identical across select_cte — they are computed
-        # before the CTE-selection swap — but caching them per key keeps
-        # `_render` a single memoized unit.
+        # select_cte, pretty). Gaps are identical across select_cte and pretty —
+        # they are computed before the CTE-selection swap and the generator —
+        # but caching them per key keeps `_render` a single memoized unit.
         self._render_cache: dict[
-            tuple[str, str | None], tuple[str, frozenset[str]]
+            tuple[str, str | None, bool], tuple[str, frozenset[str]]
         ] = {}
 
     def to_sql(
-        self, target_dialect: str | None = None, select_cte: str | None = None
+        self,
+        target_dialect: str | None = None,
+        select_cte: str | None = None,
+        *,
+        pretty: bool = False,
     ) -> str:
         """Render the rewritten, self-contained statement.
 
@@ -97,8 +101,12 @@ class RewritePlan:
         `select_cte` names no CTE in `cte_names`. This is a pure output rewrite:
         it does not affect `translation_gaps`, which still cover the whole
         query.
+
+        With `pretty=True`, the SQL is formatted over multiple lines (sqlglot's
+        pretty generator), for reading and for snapshot diffs. The default is
+        a single line.
         """
-        return self._render(target_dialect, select_cte)[0]
+        return self._render(target_dialect, select_cte, pretty)[0]
 
     def translation_gaps(self, target_dialect: str | None = None) -> frozenset[str]:
         """Constructs that translating to `target_dialect` could not render
@@ -106,7 +114,7 @@ class RewritePlan:
         policy raises on. Target-specific (empty when source and target share
         the relevant semantics, e.g. the same dialect). Independent of any
         `select_cte`: gaps cover the whole query, including unselected CTEs."""
-        return self._render(target_dialect, None)[1]
+        return self._render(target_dialect, None, False)[1]
 
     def _resolve_cte(self, select_cte: str) -> str:
         """Normalize `select_cte` and confirm it names a top-level CTE, or
@@ -128,14 +136,14 @@ class RewritePlan:
         return target
 
     def _render(
-        self, target_dialect: str | None, select_cte: str | None
+        self, target_dialect: str | None, select_cte: str | None, pretty: bool
     ) -> tuple[str, frozenset[str]]:
         # Validate before caching so an unknown CTE always raises, and so the
         # cache key is the normalized name.
         target_cte = self._resolve_cte(select_cte) if select_cte is not None else None
 
         target = target_dialect or self._source_dialect
-        cache_key = (target, target_cte)
+        cache_key = (target, target_cte, pretty)
         if cache_key in self._render_cache:
             return self._render_cache[cache_key]
 
@@ -157,7 +165,7 @@ class RewritePlan:
         tree, gaps = fix_integer_division(tree, self._source_dialect, target)
         if target_cte is not None:
             tree = _select_cte(tree, target_cte, self._source_dialect)
-        result = (tree.sql(dialect=target), gaps)
+        result = (tree.sql(dialect=target, pretty=pretty), gaps)
         self._render_cache[cache_key] = result
         return result
 
