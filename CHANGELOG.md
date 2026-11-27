@@ -12,6 +12,13 @@ break).
 These inputs used to be accepted and now raise. Each error message names
 what to change.
 
+- **DuckDB is now an optional extra, `querytest[duckdb]`.** Plain `querytest`
+  installs sqlglot only. `run_mocked` with no `connection` still runs on an
+  in-memory DuckDB database, so it needs the extra: without it, it raises a
+  `ModuleNotFoundError` that names the extra and the `connection=`
+  alternative. `analyze`, `render_mocked`, `RewritePlan` and `run_mocked`
+  with your own connection never needed DuckDB and are unaffected. To keep
+  the old behaviour, install `querytest[duckdb]`. (#4)
 - **A mock or schema key that isn't exactly one table name** raises
   `MockKeyError` from `analyze` (and so from `render_mocked` / `run_mocked`).
   The key must be `[catalog.][schema.]table`, quoting any part that isn't a

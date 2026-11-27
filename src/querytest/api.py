@@ -100,8 +100,9 @@ def run_mocked(
 
     Rewrites `sql` so each mocked table becomes an injected CTE, then executes
     the self-contained statement via DB-API on `connection`. If `connection`
-    is None, a fresh in-memory DuckDB connection is used. Returns a list of
-    row-dicts.
+    is None, a fresh in-memory DuckDB connection is used, which needs the
+    `querytest[duckdb]` extra: without it, a `ModuleNotFoundError` names the
+    extra. Returns a list of row-dicts.
 
     With `strict=True`, raises `UnmockedTableError` if any mock key matched
     no table in the query, or `UnusedSchemaError` if any schema key has no

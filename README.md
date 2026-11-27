@@ -8,8 +8,13 @@ own engine as a string.
 ## Install
 
 ```bash
-uv add querytest
+uv add "querytest[duckdb]"
 ```
+
+The `duckdb` extra brings in DuckDB, which `run_mocked` uses when you don't
+pass a connection. If you only render SQL (`render_mocked`, `analyze`), or
+always pass your own `connection=`, plain `querytest` is enough: its one
+dependency is sqlglot.
 
 ## Quick start
 
@@ -32,10 +37,10 @@ rows = run_mocked(
 ```
 
 By default, `run_mocked` executes the rewritten query against a fresh in-memory
-DuckDB connection. Pass `connection=` to run against your own DB-API 2.0
-connection (Postgres via `psycopg`, SQLite via the standard library, etc.)
-so dialect-specific functions and types behave as they would in
-production.
+DuckDB connection, which is what the `duckdb` extra is for. Pass `connection=`
+to run against your own DB-API 2.0 connection (Postgres via `psycopg`, SQLite
+via the standard library, etc.) so dialect-specific functions and types behave
+as they would in production.
 
 ## Pinning column types with a schema
 

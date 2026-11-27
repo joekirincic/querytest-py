@@ -1307,8 +1307,12 @@ name = "querytest"
 version = "0.2.0"
 source = { editable = "." }
 dependencies = [
-    { name = "duckdb" },
     { name = "sqlglot" },
+]
+
+[package.optional-dependencies]
+duckdb = [
+    { name = "duckdb" },
 ]
 
 [package.dev-dependencies]
@@ -1316,6 +1320,7 @@ dev = [
     { name = "great-docs" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pytest" },
+    { name = "querytest", extra = ["duckdb"] },
     { name = "ruff" },
     { name = "testcontainers" },
     { name = "ty" },
@@ -1323,15 +1328,17 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "duckdb", specifier = ">=1.5.2" },
+    { name = "duckdb", marker = "extra == 'duckdb'", specifier = ">=1.5.2" },
     { name = "sqlglot", specifier = ">=30.7.0" },
 ]
+provides-extras = ["duckdb"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "great-docs", specifier = ">=0.10.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.4" },
     { name = "pytest", specifier = ">=9.0.3" },
+    { name = "querytest", extras = ["duckdb"] },
     { name = "ruff", specifier = ">=0.15.12" },
     { name = "testcontainers", specifier = ">=4.14.2" },
     { name = "ty", specifier = ">=0.0.34" },
