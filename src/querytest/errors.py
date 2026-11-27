@@ -2,6 +2,10 @@ class QuerytestError(Exception):
     """Base class for every error querytest raises."""
 
 
+def _rebuild(cls, message, attrs):
+    return cls(message, **attrs)
+
+
 class MissingSchemaError(QuerytestError):
     """Raised when a column's type can't be inferred and no schema pins it.
 
@@ -18,6 +22,14 @@ class UnmockedTableError(QuerytestError):
     """
 
 
+class UnusedSchemaError(QuerytestError):
+    """Raised in strict mode when a `schemas` key has no mock of that name.
+
+    Usually a typo in the schema key, so the type pin never applies. Only
+    raised when `strict=True`; `RewritePlan.unused_schemas` reports it always.
+    """
+
+
 class AmbiguousTypeError(QuerytestError):
     """Raised when a mock value can't render as a SQL literal without a schema.
 
@@ -31,6 +43,85 @@ class MockShapeError(QuerytestError):
 
     Rows with mismatched keys, or a schema naming a column the rows don't have.
     """
+
+
+class MockKeyError(QuerytestError, ValueError):
+    """Raised by `analyze` when a key of `mocks` or `schemas` can't be used.
+
+    Either the key isn't exactly one table name (``[catalog.][schema.]table``,
+    no alias, nothing else), or two keys of the same argument normalize to the
+    same name, so one would silently replace the other. Also a `ValueError`.
+
+    Attributes:
+        argument: ``"mocks"`` or ``"schemas"`` — which argument the key is in.
+        keys: the offending keys as the user wrote them — one malformed key,
+            or the two keys that normalize to the same name.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        argument: str | None = None,
+        keys: tuple[object, ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.argument = argument
+        self.keys = keys
+
+    def __reduce__(self):  # keep the attributes through pickling
+        return (
+            _rebuild,
+            (type(self), str(self), {"argument": self.argument, "keys": self.keys}),
+        )
+
+
+class MultipleStatementsError(QuerytestError):
+    """Raised by `analyze` when the SQL holds more than one statement.
+
+    querytest rewrites a single statement. Run any setup statements (e.g. a
+    ``CREATE TEMP TABLE``) yourself and pass the query on its own. Stray
+    semicolons and trailing comments don't count as statements.
+    """
+
+
+class SchemaTypeError(QuerytestError, ValueError):
+    """Raised by `analyze` when a `schemas` entry isn't a usable SQL type.
+
+    A schema maps each table to ``{column: type}``, where a type is a
+    `SqlglotType` member, a sqlglot ``exp.DataType``, or a type string such as
+    ``"DECIMAL(18, 2)"`` read in the source dialect. Also a `ValueError`.
+
+    Attributes:
+        key: the `schemas` key (the table) as the user wrote it.
+        column: the column whose type is invalid, or None when the table's
+            schema itself isn't a mapping.
+        value: the offending type value (or the whole schema, when `column`
+            is None).
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        key: str | None = None,
+        column: str | None = None,
+        value: object = None,
+    ) -> None:
+        super().__init__(message)
+        self.key = key
+        self.column = column
+        self.value = value
+
+    def __reduce__(self):  # keep the attributes through pickling
+        return (
+            _rebuild,
+            (
+                type(self),
+                str(self),
+                {"key": self.key, "column": self.column, "value": self.value},
+            ),
+        )
 
 
 class UnknownCTEError(QuerytestError):

@@ -1,32 +1,46 @@
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any, cast
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.dialects.dialect import Dialect
+from sqlglot.errors import ErrorLevel
+from sqlglot.optimizer.scope import traverse_scope
 
 from ._ast import (
+    _column_qualifier,
     _cte_names,
     _find_real_tables,
+    _mark_keep_cte_name,
     _mark_mocked,
+    _mark_qualified_column,
+    _mock_key_of,
     _select_cte,
     _splice_mock_ctes,
 )
-from ._translate import fix_integer_division
-from .errors import UnknownCTEError
-from .matching import normalize_key, normalize_table
-from .types import SqlglotType
+from ._translate import annotate_column_types, fix_integer_division
+from .errors import (
+    MockKeyError,
+    MultipleStatementsError,
+    SchemaTypeError,
+    UnknownCTEError,
+)
+from .matching import normalize_key, normalize_table, normalize_table_parts
+from .types import SchemaType, SqlglotType
 
 
 class RewritePlan:
     """The result of analysing a query against a set of mocks.
 
-    Carries the three facts a caller can act on — which tables were
-    `mocked`, which were left as `passthrough` (resolved against the
-    real connection), and which mock keys were `unused` (matched no
-    table) — plus `to_sql`, which renders the rewritten statement.
+    Carries the facts a caller can act on — which tables were `mocked`,
+    which were left as `passthrough` (resolved against the real
+    connection), which mock keys were unused (`unused_mocks`: matched no
+    table) and which schema keys were unused (`unused_schemas`: no mock of
+    that name) — plus `to_sql`, which renders the rewritten statement.
 
-    Names in all three sets are normalized qualified names, matching
+    Names in all four sets are normalized qualified names, matching
     `querytest.matching.normalize_table`.
     """
 
@@ -35,12 +49,15 @@ class RewritePlan:
         tree: exp.Expression,
         source_dialect: str,
         norm_mocks: dict[str, list[dict[str, Any]]],
-        norm_schemas: dict[str, dict[str, SqlglotType]],
+        norm_schemas: dict[str, dict[str, exp.DataType]],
         mocked_order: list[str],
         passthrough: frozenset[str],
         cte_names: tuple[str, ...],
+        mock_labels: dict[str, str] | None = None,
     ) -> None:
         self._tree = tree
+        # Normalized name -> the mock key as the user wrote it, for messages.
+        self._mock_labels = mock_labels or {}
         self._source_dialect = source_dialect
         self._norm_mocks = norm_mocks
         self._norm_schemas = norm_schemas
@@ -51,21 +68,29 @@ class RewritePlan:
         self.mocked: frozenset[str] = frozenset(mocked_order)
         self.passthrough: frozenset[str] = passthrough
         self.unused_mocks: frozenset[str] = frozenset(norm_mocks) - self.mocked
+        # Schema keys with no mock of that name: the type pin never applies.
+        self.unused_schemas: frozenset[str] = frozenset(norm_schemas) - frozenset(
+            norm_mocks
+        )
         # Top-level CTE names a `select_cte` may target, in declaration order.
         # Normalized like every other identifier, so callers compare against
         # them the same way mocks match tables.
         self.cte_names: tuple[str, ...] = cte_names
 
         # Rendered SQL + translation gaps, memoized per (target dialect,
-        # select_cte). Gaps are identical across select_cte — they are computed
-        # before the CTE-selection swap — but caching them per key keeps
-        # `_render` a single memoized unit.
+        # select_cte, pretty). Gaps are identical across select_cte and pretty —
+        # they are computed before the CTE-selection swap and the generator —
+        # but caching them per key keeps `_render` a single memoized unit.
         self._render_cache: dict[
-            tuple[str, str | None], tuple[str, frozenset[str]]
+            tuple[str, str | None, bool], tuple[str, frozenset[str]]
         ] = {}
 
     def to_sql(
-        self, target_dialect: str | None = None, select_cte: str | None = None
+        self,
+        target_dialect: str | None = None,
+        select_cte: str | None = None,
+        *,
+        pretty: bool = False,
     ) -> str:
         """Render the rewritten, self-contained statement.
 
@@ -82,16 +107,25 @@ class RewritePlan:
         `select_cte` names no CTE in `cte_names`. This is a pure output rewrite:
         it does not affect `translation_gaps`, which still cover the whole
         query.
+
+        With `pretty=True`, the SQL is formatted over multiple lines (sqlglot's
+        pretty generator), for reading and for snapshot diffs. The default is
+        a single line.
         """
-        return self._render(target_dialect, select_cte)[0]
+        return self._render(target_dialect, select_cte, pretty)[0]
 
     def translation_gaps(self, target_dialect: str | None = None) -> frozenset[str]:
         """Constructs that translating to `target_dialect` could not render
-        faithfully and were left as-is — the failure the `strict_translation`
-        policy raises on. Target-specific (empty when source and target share
-        the relevant semantics, e.g. the same dialect). Independent of any
-        `select_cte`: gaps cover the whole query, including unselected CTEs."""
-        return self._render(target_dialect, None)[1]
+        faithfully — the failure the `strict_translation` policy raises on.
+
+        Two kinds: integer divisions querytest could not prove integer (left
+        as-is), and the messages sqlglot's generator gives for constructs it
+        says may not keep their meaning in the target (e.g. "RANDOM with seed
+        is not supported in DuckDB"), which are returned here instead of being
+        logged. Target-specific: empty when source and target are the same
+        dialect. Independent of any `select_cte`: gaps cover the whole query,
+        including unselected CTEs."""
+        return self._render(target_dialect, None, False)[1]
 
     def _resolve_cte(self, select_cte: str) -> str:
         """Normalize `select_cte` and confirm it names a top-level CTE, or
@@ -113,21 +147,26 @@ class RewritePlan:
         return target
 
     def _render(
-        self, target_dialect: str | None, select_cte: str | None
+        self, target_dialect: str | None, select_cte: str | None, pretty: bool
     ) -> tuple[str, frozenset[str]]:
         # Validate before caching so an unknown CTE always raises, and so the
         # cache key is the normalized name.
         target_cte = self._resolve_cte(select_cte) if select_cte is not None else None
 
         target = target_dialect or self._source_dialect
-        cache_key = (target, target_cte)
+        cache_key = (target, target_cte, pretty)
         if cache_key in self._render_cache:
             return self._render_cache[cache_key]
 
         if self._mocked_order:
             # `_splice_mock_ctes` returns a fresh copy, safe to transform.
             tree = _splice_mock_ctes(
-                self._tree, self._mocked_order, self._norm_mocks, self._norm_schemas
+                self._tree,
+                self._mocked_order,
+                self._norm_mocks,
+                self._norm_schemas,
+                self._mock_labels,
+                target,
             )
         else:
             tree = self._tree.copy()
@@ -137,36 +176,191 @@ class RewritePlan:
         tree, gaps = fix_integer_division(tree, self._source_dialect, target)
         if target_cte is not None:
             tree = _select_cte(tree, target_cte, self._source_dialect)
-        result = (tree.sql(dialect=target), gaps)
+        sql_out, sqlglot_gaps = _generate(tree, self._source_dialect, target, pretty)
+        result = (sql_out, gaps | sqlglot_gaps)
         self._render_cache[cache_key] = result
         return result
+
+
+def _generate(
+    tree: exp.Expression, source_dialect: str, target_dialect: str, pretty: bool
+) -> tuple[str, frozenset[str]]:
+    """Render `tree` in `target_dialect`, returning the SQL and the messages
+    sqlglot's generator raised about constructs it could not render faithfully
+    (e.g. "RANDOM with seed is not supported in DuckDB").
+
+    When translating to a different dialect those messages are Translation
+    gaps: they are collected from the generator, deduplicated, and not logged.
+    When source and target are the same dialect nothing is translated, so the
+    generator runs with sqlglot's default behaviour (it logs any message) and
+    no gaps are reported.
+    """
+    source = Dialect.get_or_raise(source_dialect)
+    target = Dialect.get_or_raise(target_dialect)
+    if source == target:
+        return tree.sql(dialect=target, pretty=pretty), frozenset()
+    # Let the generator see mock columns' types, so it flags a construct on a
+    # mocked column exactly as it would on a typed literal (#17).
+    annotate_column_types(tree, target_dialect)
+    generator = target.generator(pretty=pretty, unsupported_level=ErrorLevel.IGNORE)
+    sql_out = generator.generate(tree)
+    return sql_out, frozenset(generator.unsupported_messages)
+
+
+def _mark_shared_names(tree: exp.Expression) -> None:
+    """Mark each unaliased mocked reference whose bare table name another
+    source in its scope also goes by (`FROM a.orders, b.orders`), so the splice
+    leaves it unaliased rather than repeating an alias."""
+    for scope in traverse_scope(tree):
+        names = Counter(
+            (src.alias_or_name if isinstance(src, exp.Table) else key).casefold()
+            for key, src in scope.sources.items()
+        )
+        for src in scope.sources.values():
+            if (
+                isinstance(src, exp.Table)
+                and _mock_key_of(src) is not None
+                and not src.alias
+                and names[src.name.casefold()] > 1
+            ):
+                _mark_keep_cte_name(src)
+
+
+def _parse_one_statement(sql: str, dialect: str) -> exp.Expression:
+    """Parse `sql`, which must hold exactly one statement.
+
+    Empty statements (stray semicolons) and comment-only fragments are
+    dropped. sqlglot's `parse_one` returns more than one statement as an
+    opaque block, which nothing would rewrite, so the SQL would run unmocked
+    against real tables; more than one statement raises
+    `MultipleStatementsError` instead.
+    """
+    statements = [
+        s
+        for s in sqlglot.parse(sql, read=dialect)
+        if s is not None and not isinstance(s, exp.Semicolon)
+    ]
+    if len(statements) > 1:
+        kinds = ", ".join(s.key.upper() for s in statements)
+        raise MultipleStatementsError(
+            f"querytest rewrites one statement; found {len(statements)} "
+            f"({kinds}). Run setup statements yourself and pass the query on "
+            "its own."
+        )
+    if not statements:
+        # Nothing to rewrite: let sqlglot raise its usual ParseError.
+        return cast(exp.Expression, sqlglot.parse_one(sql, read=dialect))
+    return cast(exp.Expression, statements[0])
+
+
+def _resolve_schema(label: str, schema: Any, dialect: str) -> dict[str, exp.DataType]:
+    """Resolve one table's schema to ``{column: DataType}``.
+
+    A type may be a `SqlglotType` member, an ``exp.DataType`` (copied, so the
+    caller's object is never attached to the rendered tree), or a type string
+    parsed in `dialect`. Anything else raises `SchemaTypeError` naming the
+    table (as the user wrote its key), the column and the value.
+    """
+    if not isinstance(schema, dict):
+        raise SchemaTypeError(
+            f"schemas key {label!r} must map column names to types; got "
+            f"{type(schema).__name__}.",
+            key=label,
+            value=schema,
+        )
+    resolved: dict[str, exp.DataType] = {}
+    for column, value in schema.items():
+        dtype: exp.DataType | None = None
+        if isinstance(value, SqlglotType):
+            dtype = exp.DataType(this=value.value)
+        elif isinstance(value, exp.DataType):
+            dtype = value.copy()
+        elif isinstance(value, str) and value.strip():
+            try:
+                dtype = exp.DataType.build(value, dialect=dialect)
+            except sqlglot.errors.SqlglotError, ValueError:
+                dtype = None
+        if dtype is None:
+            raise SchemaTypeError(
+                f"schemas key {label!r} column {column!r}: {value!r} is not a SQL "
+                "type. Give a SqlglotType member, a sqlglot DataType, or a type "
+                f"string in the {dialect} dialect such as 'DECIMAL(18, 2)'.",
+                key=label,
+                column=column,
+                value=value,
+            )
+        resolved[column] = dtype
+    return resolved
+
+
+def _normalize_keys[V](
+    mapping: dict[str, V], dialect: str, argument: str
+) -> tuple[dict[str, V], dict[str, str]]:
+    """Key `mapping` by normalized name, and map each normalized name back to
+    the key as the user wrote it.
+
+    Raises `MockKeyError` for a key that isn't one table name, or when two
+    keys normalize to the same name — otherwise the later would silently
+    replace the earlier, which would not even be reported as unused.
+    """
+    normalized: dict[str, V] = {}
+    originals: dict[str, str] = {}
+    for key, value in mapping.items():
+        name = normalize_key(key, dialect, argument=argument)
+        if name in originals:
+            raise MockKeyError(
+                f"{argument} keys {originals[name]!r} and {key!r} both normalize "
+                f"to {name!r}; keep only one of them.",
+                argument=argument,
+                keys=(originals[name], key),
+            )
+        normalized[name] = value
+        originals[name] = key
+    return normalized, originals
 
 
 def analyze(
     sql: str,
     mocks: dict[str, list[dict[str, Any]]],
     source_dialect: str,
-    schemas: dict[str, dict[str, SqlglotType]] | None = None,
+    schemas: dict[str, dict[str, SchemaType]] | None = None,
 ) -> RewritePlan:
     """Analyse `sql` against `mocks`, returning a `RewritePlan`.
 
     Parses the query, discovers its real-table references, and matches them
     against the mocks. Does not build the mock CTEs — that happens lazily in
     `RewritePlan.to_sql` — so analysis never fails on malformed mock
-    rows; it raises only if `sql` cannot be parsed.
+    rows; it raises only if `sql` cannot be parsed, with
+    `MultipleStatementsError` if it holds more than one statement, or with
+    `MockKeyError` if
+    a key of `mocks` or `schemas` isn't exactly one table name or two keys of
+    one argument normalize to the same name, or with `SchemaTypeError` if a
+    `schemas` entry isn't a SQL type.
+
+    A schema type is a `SqlglotType` member, a sqlglot ``exp.DataType``, or a
+    type string read in `source_dialect` — the last two may carry parameters
+    (``"DECIMAL(18, 2)"``, ``"VARCHAR(10)"``, ``"INT[]"``), emitted in the CAST
+    as given.
     """
     schemas = schemas or {}
 
-    norm_mocks = {normalize_key(k, source_dialect): v for k, v in mocks.items()}
-    norm_schemas = {normalize_key(k, source_dialect): v for k, v in schemas.items()}
+    norm_mocks, mock_labels = _normalize_keys(mocks, source_dialect, "mocks")
+    norm_raw_schemas, schema_labels = _normalize_keys(
+        schemas, source_dialect, "schemas"
+    )
+    norm_schemas = {
+        name: _resolve_schema(schema_labels[name], schema, source_dialect)
+        for name, schema in norm_raw_schemas.items()
+    }
 
-    tree = cast(exp.Expression, sqlglot.parse_one(sql, read=source_dialect))
+    tree = _parse_one_statement(sql, source_dialect)
     cte_names = _cte_names(tree, source_dialect)
     real_tables = _find_real_tables(tree)
 
     mocked_order: list[str] = []
     mocked_seen: set[str] = set()
     passthrough: set[str] = set()
+    mocked_parts: dict[tuple[str, ...], str] = {}
     for table in real_tables:
         qname = normalize_table(table, source_dialect)
         if qname in norm_mocks:
@@ -177,8 +371,25 @@ def analyze(
             # replace them all by reading the mark. The dedup above governs CTE
             # emission (one per key); marking governs node replacement.
             _mark_mocked(table, qname)
+            mocked_parts[normalize_table_parts(table, source_dialect)] = qname
         else:
             passthrough.add(qname)
+
+    _mark_shared_names(tree)
+
+    # A column qualified with a mocked table's schema (`analytics.orders.id`,
+    # or `wh.analytics.orders.id`) is marked so the splice can requalify it
+    # with a name the mock CTE reference answers to. The qualifier may name the
+    # table less fully than the FROM clause does, as engines allow, so it
+    # matches the one mocked table whose trailing parts it equals.
+    for column in tree.find_all(exp.Column):
+        qualifier = _column_qualifier(column)
+        if qualifier is None:
+            continue
+        parts = normalize_table_parts(qualifier, source_dialect)
+        matches = {q for m, q in mocked_parts.items() if m[-len(parts) :] == parts}
+        if len(matches) == 1:
+            _mark_qualified_column(column, matches.pop())
 
     return RewritePlan(
         tree,
@@ -188,4 +399,5 @@ def analyze(
         mocked_order,
         frozenset(passthrough),
         cte_names,
+        mock_labels,
     )

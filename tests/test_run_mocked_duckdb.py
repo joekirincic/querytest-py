@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import datetime
+import math
 from decimal import Decimal
 
 import duckdb
 import pytest
+from sqlglot import exp
 
 from querytest import SqlglotType, run_mocked
 
@@ -131,3 +133,247 @@ def test_missing_schema_for_empty_table_errors() -> None:
             mocks={"users": []},
             source_dialect="duckdb",
         )
+
+
+# --- #8: mock CTE names never collide ---------------------------------------
+
+
+def test_dotted_and_underscored_names_get_distinct_mock_ctes() -> None:
+    # `a.b` and `a__b` both mangled to `__qt_mock__a__b` before #8, which the
+    # engine rejected as a duplicate CTE name.
+    rows = run_mocked(
+        "SELECT x.v AS dotted, y.v AS underscored "
+        "FROM a.b AS x JOIN a__b AS y USING (k)",
+        mocks={"a.b": [{"k": 1, "v": "dot"}], "a__b": [{"k": 1, "v": "under"}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"dotted": "dot", "underscored": "under"}]
+
+
+def test_mock_cte_does_not_collide_with_a_user_cte_of_the_same_name() -> None:
+    rows = run_mocked(
+        "WITH __qt_mock__t AS (SELECT 'mine' AS v) "
+        "SELECT m.v AS user_cte, x.v AS mock FROM __qt_mock__t AS m, t AS x",
+        mocks={"t": [{"v": "mocked"}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"user_cte": "mine", "mock": "mocked"}]
+
+
+def test_mock_cte_does_not_shadow_a_passthrough_table_of_the_same_name() -> None:
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE TABLE __qt_mock__t AS SELECT 'real' AS v")
+    rows = run_mocked(
+        "SELECT r.v AS passthrough, x.v AS mock FROM __qt_mock__t AS r, t AS x",
+        mocks={"t": [{"v": "mocked"}]},
+        source_dialect="duckdb",
+        connection=conn,
+    )
+    assert rows == [{"passthrough": "real", "mock": "mocked"}]
+
+
+def test_quoted_table_name_with_a_space_is_mockable() -> None:
+    rows = run_mocked(
+        'SELECT k FROM "my table"',
+        mocks={'"my table"': [{"k": 1}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"k": 1}]
+
+
+def test_non_finite_floats_round_trip_with_a_schema() -> None:
+    rows = run_mocked(
+        "SELECT i, x FROM t ORDER BY i",
+        mocks={
+            "t": [
+                {"i": 1, "x": float("nan")},
+                {"i": 2, "x": float("inf")},
+                {"i": 3, "x": float("-inf")},
+                {"i": 4, "x": 1.5},
+            ]
+        },
+        schemas={"t": {"x": SqlglotType.DOUBLE}},
+        source_dialect="duckdb",
+    )
+    xs = [r["x"] for r in rows]
+    assert math.isnan(xs[0])
+    assert xs[1:] == [math.inf, -math.inf, 1.5]
+
+
+# --- #11: column references qualified with an unaliased mocked table ---------
+
+
+def test_column_qualified_with_unaliased_mocked_table() -> None:
+    rows = run_mocked(
+        "SELECT orders.id FROM orders",
+        mocks={"orders": [{"id": 1}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"id": 1}]
+
+
+def test_join_qualifies_columns_with_unaliased_table_names() -> None:
+    rows = run_mocked(
+        "SELECT orders.id, customers.name FROM orders "
+        "JOIN customers ON orders.cid = customers.id ORDER BY orders.id",
+        mocks={
+            "orders": [{"id": 1, "cid": 10}, {"id": 2, "cid": 20}],
+            "customers": [{"id": 10, "name": "a"}, {"id": 20, "name": "b"}],
+        },
+        source_dialect="duckdb",
+    )
+    assert rows == [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
+
+
+def test_unaliased_mock_joined_to_passthrough_table() -> None:
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE TABLE customers AS SELECT 10 AS id, 'real' AS name")
+    rows = run_mocked(
+        "SELECT orders.id, customers.name FROM orders "
+        "JOIN customers ON orders.cid = customers.id",
+        mocks={"orders": [{"id": 1, "cid": 10}]},
+        source_dialect="duckdb",
+        connection=conn,
+    )
+    assert rows == [{"id": 1, "name": "real"}]
+
+
+@pytest.mark.parametrize("qualifier", ["orders", "analytics.orders"])
+def test_schema_qualified_mocked_table_columns(qualifier: str) -> None:
+    rows = run_mocked(
+        f"SELECT {qualifier}.id FROM analytics.orders WHERE {qualifier}.id > 1",
+        mocks={"analytics.orders": [{"id": 1}, {"id": 2}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"id": 2}]
+
+
+def test_catalog_qualified_mocked_table_columns() -> None:
+    rows = run_mocked(
+        "SELECT wh.analytics.orders.id AS a, analytics.orders.id AS b, "
+        "orders.id AS c FROM wh.analytics.orders",
+        mocks={"wh.analytics.orders": [{"id": 1}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"a": 1, "b": 1, "c": 1}]
+
+
+def test_same_mocked_table_with_and_without_alias() -> None:
+    rows = run_mocked(
+        "SELECT orders.id AS a, o.id AS b FROM orders, orders AS o "
+        "WHERE orders.id < o.id",
+        mocks={"orders": [{"id": 1}, {"id": 2}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"a": 1, "b": 2}]
+
+
+def test_correlated_subquery_on_unaliased_mocked_table() -> None:
+    rows = run_mocked(
+        "SELECT orders.id FROM orders WHERE EXISTS "
+        "(SELECT 1 FROM items WHERE items.oid = orders.id) ORDER BY orders.id",
+        mocks={"orders": [{"id": 1}, {"id": 2}], "items": [{"oid": 2}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"id": 2}]
+
+
+# --- #6: mock column names that need quoting --------------------------------
+
+AWKWARD_COLUMNS = {"order id": 1, "1st": 2, "select": 3, "OrderId": 4}
+
+
+def test_awkward_mock_column_names_run_on_duckdb() -> None:
+    rows = run_mocked(
+        'SELECT "order id", "1st", "select", OrderId FROM t',
+        mocks={"t": [AWKWARD_COLUMNS]},
+        source_dialect="duckdb",
+    )
+    assert rows == [AWKWARD_COLUMNS]
+
+
+def test_awkward_mock_column_names_in_an_empty_mock() -> None:
+    rows = run_mocked(
+        'SELECT COUNT("order id") AS n FROM t',
+        mocks={"t": []},
+        schemas={"t": {"order id": SqlglotType.INT, "select": SqlglotType.INT}},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"n": 0}]
+
+
+# --- #10: parameterized types in schemas ------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("type_", "value", "expected", "typeof"),
+    [
+        ("DECIMAL(18,4)", 0.0001, Decimal("0.0001"), "DECIMAL(18,4)"),
+        ("DECIMAL(18, 2)", Decimal("1.239"), Decimal("1.24"), "DECIMAL(18,2)"),
+        ("numeric(10,3)", "2.5", Decimal("2.500"), "DECIMAL(10,3)"),
+        ("varchar(10)", "abc", "abc", "VARCHAR"),
+        ("timestamp(3)", "2020-01-01 00:00:00.123", None, "TIMESTAMP_MS"),
+        (exp.DataType.build("DECIMAL(18,4)"), 0.0001, Decimal("0.0001"), None),
+        (SqlglotType.BIGINT, 7, 7, "BIGINT"),
+    ],
+)
+def test_schema_type_pins_type_and_parameters(type_, value, expected, typeof) -> None:
+    rows = run_mocked(
+        "SELECT x, typeof(x) AS t FROM t",
+        mocks={"t": [{"x": value}]},
+        schemas={"t": {"x": type_}},
+        source_dialect="duckdb",
+    )
+    if expected is not None:
+        assert rows[0]["x"] == expected
+    if typeof is not None:
+        assert rows[0]["t"] == typeof
+
+
+def test_schema_type_string_is_read_in_the_source_dialect() -> None:
+    # `double precision` is Postgres spelling; the CAST is emitted for DuckDB.
+    rows = run_mocked(
+        "SELECT x FROM t",
+        mocks={"t": [{"x": 1.5}]},
+        schemas={"t": {"x": "double precision"}},
+        source_dialect="postgres",
+        target_dialect="duckdb",
+    )
+    assert rows == [{"x": 1.5}]
+
+
+def test_schema_data_type_is_not_mutated() -> None:
+    dtype = exp.DataType.build("DECIMAL(18,4)")
+    before = dtype.sql()
+    run_mocked(
+        "SELECT x FROM t",
+        mocks={"t": [{"x": 1}, {"x": 2}]},
+        schemas={"t": {"x": dtype}},
+        source_dialect="duckdb",
+    )
+    assert dtype.sql() == before and dtype.parent is None
+
+
+def test_two_unaliased_mocks_sharing_a_table_name() -> None:
+    # `a.orders` and `b.orders` in one FROM can't both be aliased `orders`
+    # (Postgres rejects a repeated alias), so they keep their mock CTE names,
+    # and schema-qualified columns are pointed at those.
+    rows = run_mocked(
+        "SELECT x, a.orders.k AS ka, b.orders.k AS kb "
+        "FROM a.orders JOIN b.orders ON a.orders.k < b.orders.k",
+        mocks={"a.orders": [{"x": 1, "k": 1}], "b.orders": [{"y": 2, "k": 2}]},
+        source_dialect="duckdb",
+    )
+    assert rows == [{"x": 1, "ka": 1, "kb": 2}]
+
+
+def test_unaliased_mock_sharing_a_name_with_a_passthrough_table() -> None:
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE SCHEMA b; CREATE TABLE b.orders AS SELECT 2 AS k")
+    rows = run_mocked(
+        "SELECT a.orders.k AS ka, b.orders.k AS kb FROM a.orders, b.orders",
+        mocks={"a.orders": [{"k": 1}]},
+        source_dialect="duckdb",
+        connection=conn,
+    )
+    assert rows == [{"ka": 1, "kb": 2}]

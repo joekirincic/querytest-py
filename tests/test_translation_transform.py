@@ -126,3 +126,132 @@ def test_strict_translation_passes_when_provable() -> None:
         strict_translation=True,
     )
     assert "//" in out
+
+
+# --- #15: sqlglot's own "may not keep its meaning" messages are gaps --------
+
+RANDOM_GAP = "RANDOM with seed is not supported in DuckDB"
+EXTRACT_GAP = (
+    "EXTRACT from TIMESTAMPTZ / TIMESTAMPLTZ may produce different results due "
+    "to timezone handling differences"
+)
+EXTRACT_SQL = (
+    "SELECT EXTRACT(hour FROM CAST(ts AS TIMESTAMPTZ)) AS h, "
+    "EXTRACT(minute FROM CAST(ts AS TIMESTAMPTZ)) AS m FROM t"
+)
+
+
+def test_sqlglot_unsupported_message_is_a_gap() -> None:
+    plan = analyze("SELECT RANDOM(42) AS r", {}, source_dialect="snowflake")
+    assert plan.translation_gaps("duckdb") == frozenset({RANDOM_GAP})
+
+
+def test_sqlglot_messages_and_integer_division_gaps_combine_sorted() -> None:
+    plan = analyze(
+        "SELECT a / b AS q, RANDOM(42) AS r FROM real_t",
+        {},
+        source_dialect="snowflake",
+    )
+    # Snowflake `/` is not integer division, so only sqlglot's message here.
+    assert plan.translation_gaps("duckdb") == frozenset({RANDOM_GAP})
+    with pytest.raises(UnfaithfulTranslationError) as excinfo:
+        render_mocked(
+            EXTRACT_SQL + " CROSS JOIN (SELECT RANDOM(42) AS r) AS z",
+            {"t": [{"ts": "2024-01-01 10:30:00+00"}]},
+            source_dialect="snowflake",
+            target_dialect="duckdb",
+            strict_translation=True,
+        )
+    assert str(excinfo.value) == (
+        "strict translation: constructs not provably faithful to duckdb: "
+        f"{EXTRACT_GAP}; {RANDOM_GAP}"
+    )
+
+
+def test_a_repeated_sqlglot_message_is_one_gap() -> None:
+    plan = analyze(EXTRACT_SQL, {"t": [{"ts": "x"}]}, source_dialect="snowflake")
+    assert plan.translation_gaps("duckdb") == frozenset({EXTRACT_GAP})
+
+
+def test_sqlglot_messages_returned_as_gaps_are_not_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING", logger="sqlglot"):
+        render_mocked(
+            "SELECT RANDOM(42) AS r",
+            {},
+            source_dialect="snowflake",
+            target_dialect="duckdb",
+        )
+    assert [r.getMessage() for r in caplog.records] == []
+
+
+def test_same_dialect_render_has_no_sqlglot_gaps() -> None:
+    # Nothing is translated, so sqlglot's DuckDB-generator caveat about EXTRACT
+    # is not a Translation gap when DuckDB SQL is rendered as DuckDB.
+    plan = analyze(EXTRACT_SQL, {"t": [{"ts": "x"}]}, source_dialect="duckdb")
+    assert plan.translation_gaps("duckdb") == frozenset()
+    assert plan.translation_gaps() == frozenset()
+
+
+# --- #17: sqlglot sees the mock columns' types ------------------------------
+
+
+def test_sqlglot_gap_is_reported_for_a_schema_typed_mock_column() -> None:
+    plan = analyze(
+        "SELECT EXTRACT(epoch FROM ts) AS e FROM t",
+        {"t": [{"ts": "2024-01-01 00:00:00+00"}]},
+        source_dialect="postgres",
+        schemas={"t": {"ts": "TIMESTAMPTZ"}},
+    )
+    assert plan.translation_gaps("duckdb") == frozenset({EXTRACT_GAP})
+
+
+def test_mock_column_gap_matches_the_literal_gap() -> None:
+    literal = analyze(
+        "SELECT EXTRACT(epoch FROM TIMESTAMPTZ '2024-01-01 00:00:00+00') AS e",
+        {},
+        source_dialect="postgres",
+    )
+    mocked = analyze(
+        "SELECT EXTRACT(epoch FROM o.ts) AS e FROM (SELECT ts FROM t) AS o",
+        {"t": [{"ts": "2024-01-01 00:00:00+00"}]},
+        source_dialect="postgres",
+        schemas={"t": {"ts": SqlglotType.TIMESTAMPTZ}},
+    )
+    assert mocked.translation_gaps("duckdb") == literal.translation_gaps("duckdb")
+
+
+def test_mock_column_without_a_timezone_type_has_no_gap() -> None:
+    plan = analyze(
+        "SELECT EXTRACT(epoch FROM ts) AS e FROM t",
+        {"t": [{"ts": "2024-01-01 00:00:00"}]},
+        source_dialect="postgres",
+        schemas={"t": {"ts": "TIMESTAMP"}},
+    )
+    assert plan.translation_gaps("duckdb") == frozenset()
+
+
+def test_column_typing_does_not_change_the_rendered_sql() -> None:
+    plan = analyze(
+        "SELECT EXTRACT(epoch FROM ts) AS e FROM t",
+        {"t": [{"ts": "2024-01-01 00:00:00+00"}]},
+        source_dialect="postgres",
+        schemas={"t": {"ts": "TIMESTAMPTZ"}},
+    )
+    assert plan.to_sql("duckdb") == (
+        "WITH __qt_mock__t AS (SELECT CAST('2024-01-01 00:00:00+00' AS TIMESTAMPTZ)"
+        " AS ts) SELECT EXTRACT(EPOCH FROM ts) AS e FROM __qt_mock__t AS t"
+    )
+
+
+def test_reduced_typing_keeps_mixed_row_types() -> None:
+    # Typing uses one UNION branch per distinct row shape; a later float row
+    # must still widen the column, so the division is not proven integer.
+    rows = [{"a": i} for i in range(50)] + [{"a": 2.5}]
+    plan = analyze("SELECT a / 2 AS h FROM t", {"t": rows}, source_dialect="postgres")
+    assert "//" not in plan.to_sql("duckdb")
+    ints = analyze(
+        "SELECT a / 2 AS h FROM t", {"t": rows[:-1]}, source_dialect="postgres"
+    )
+    assert "a // 2" in ints.to_sql("duckdb")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import math
 
 import pytest
 from sqlglot import exp
@@ -127,3 +128,64 @@ def test_encode_column_single_none_is_typed_null() -> None:
 def test_encode_column_empty_values_is_empty() -> None:
     assert _encode_column([], SqlglotType.BIGINT) == []
     assert _encode_column([], None) == []
+
+
+# --- #1: non-finite floats --------------------------------------------------
+
+NON_FINITE = [float("nan"), float("inf"), float("-inf")]
+
+
+@pytest.mark.parametrize("value", NON_FINITE)
+def test_non_finite_float_without_schema_raises(value: float) -> None:
+    # No bare literal spells NaN or infinity; emitting `nan` made the engine
+    # read a column reference.
+    with pytest.raises(AmbiguousTypeError, match="Provide a schema entry"):
+        build_cte("t", [{"x": 1.5}, {"x": value}])
+
+
+@pytest.mark.parametrize(
+    ("dialect", "spellings"),
+    [
+        ("duckdb", ["'NaN'", "'Infinity'", "'-Infinity'"]),
+        ("postgres", ["'NaN'", "'Infinity'", "'-Infinity'"]),
+        ("redshift", ["'NaN'", "'Infinity'", "'-Infinity'"]),
+        ("bigquery", ["'NaN'", "'Infinity'", "'-Infinity'"]),
+        ("snowflake", ["'NaN'", "'inf'", "'-inf'"]),
+    ],
+)
+def test_non_finite_float_with_schema_casts_a_string(
+    dialect: str, spellings: list[str]
+) -> None:
+    cte = build_cte(
+        "t",
+        [{"x": v} for v in NON_FINITE],
+        schema={"x": SqlglotType.DOUBLE},
+        dialect=dialect,
+    )
+    casts = [c.this.sql(dialect) for c in cte.find_all(exp.Cast)]
+    assert sorted(casts) == sorted(spellings)
+
+
+def test_infinity_on_sqlite_overflows_a_numeric_literal() -> None:
+    # SQLite casts every infinity spelling to 0.0; an overflowing literal is the
+    # only way to write infinity.
+    cte = build_cte(
+        "t",
+        [{"x": float("inf")}, {"x": float("-inf")}],
+        schema={"x": SqlglotType.DOUBLE},
+        dialect="sqlite",
+    )
+    casts = [c.this.sql("sqlite") for c in cte.find_all(exp.Cast)]
+    # A bare numeric literal (no quotes) that overflows to +/-infinity.
+    assert sorted(float(c) for c in casts) == [-math.inf, math.inf]
+
+
+def test_nan_on_sqlite_raises() -> None:
+    # SQLite has no NaN: it stores NaN as NULL, and casts 'NaN' to 0.0.
+    with pytest.raises(AmbiguousTypeError, match="SQLite has no NaN"):
+        build_cte(
+            "t",
+            [{"x": float("nan")}],
+            schema={"x": SqlglotType.DOUBLE},
+            dialect="sqlite",
+        )

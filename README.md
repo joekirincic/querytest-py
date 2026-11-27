@@ -8,8 +8,13 @@ own engine as a string.
 ## Install
 
 ```bash
-uv add querytest
+uv add "querytest[duckdb]"
 ```
+
+The `duckdb` extra brings in DuckDB, which `run_mocked` uses when you don't
+pass a connection. If you only render SQL (`render_mocked`, `analyze`), or
+always pass your own `connection=`, plain `querytest` is enough: its one
+dependency is sqlglot.
 
 ## Quick start
 
@@ -32,10 +37,33 @@ rows = run_mocked(
 ```
 
 By default, `run_mocked` executes the rewritten query against a fresh in-memory
-DuckDB connection. Pass `connection=` to run against your own DB-API 2.0
-connection (Postgres via `psycopg`, SQLite via the standard library, etc.)
-so dialect-specific functions and types behave as they would in
-production.
+DuckDB connection, which is what the `duckdb` extra is for. Pass `connection=`
+to run against your own DB-API 2.0 connection (Postgres via `psycopg`, SQLite
+via the standard library, etc.) so dialect-specific functions and types behave
+as they would in production.
+
+## Pinning column types with a schema
+
+Without a schema, each mock value is emitted as a bare literal and the engine
+infers its type. Pass `schemas` to pin a column's type: every value is then
+wrapped in a `CAST`. A type is a `SqlglotType` member, a sqlglot
+`exp.DataType`, or a type string read in `source_dialect`, so parameterized
+types copied from `information_schema` work as written:
+
+```python
+from querytest import SqlglotType, run_mocked
+
+run_mocked(
+    "SELECT amount, placed_on FROM orders",
+    mocks={"orders": [{"amount": "19.99", "placed_on": "2024-01-31"}]},
+    schemas={"orders": {"amount": "NUMERIC(18, 2)", "placed_on": SqlglotType.DATE}},
+    source_dialect="postgres",
+    target_dialect="duckdb",
+)
+```
+
+A schema is required for a mock with zero rows, and for a column whose values
+are all `None`, a `date`, a `Decimal`, or a NaN or infinite float.
 
 ## Just the rewritten SQL
 
@@ -51,6 +79,8 @@ sql = render_mocked(
     source_dialect="postgres",
 )
 ```
+
+Pass `pretty=True` for multi-line SQL, handy for reading or for snapshot tests.
 
 ## Inspect what happened
 
@@ -74,8 +104,10 @@ plan.passthrough   # frozenset({'dim_date'})  — runs against the real connecti
 plan.unused_mocks  # frozenset()              — no dead mock keys
 ```
 
+`plan.unused_schemas` likewise lists schema keys with no mock of that name.
 Pass `strict=True` to `run_mocked` or `render_mocked` to turn an unused mock into an
-`UnmockedTableError` instead of a silently wrong result. Passthrough tables are
+`UnmockedTableError`, and an unused schema into an `UnusedSchemaError`, instead
+of a silently wrong result. Passthrough tables are
 always allowed — leaving real tables to resolve against your connection is a
 supported workflow, not an error.
 
@@ -98,7 +130,10 @@ silently becomes true division (`3.5`) on DuckDB; querytest rewrites it to `//`
 when it can prove the operands are integers (from your mock schemas or rows).
 
 Where faithfulness can't be guaranteed — say a division on a passthrough table
-whose column types are unknown — the construct is left as-is. Pass
+whose column types are unknown, or a construct sqlglot itself reports it can't
+translate faithfully (such as Snowflake's seeded `RANDOM(42)` on DuckDB) — the
+construct is left as rendered and reported as a translation gap, instead of
+sqlglot logging a warning. Pass
 `strict_translation=True` to raise `UnfaithfulTranslationError` rather than
 translate such a construct silently, or inspect
 `analyze(...).translation_gaps(target)` to see them.

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+from collections.abc import Mapping
 from typing import Any, NamedTuple
 
 from sqlglot import exp
@@ -7,41 +9,134 @@ from sqlglot import exp
 from .errors import AmbiguousTypeError, MissingSchemaError, MockShapeError
 from .types import SqlglotType
 
+ColumnType = SqlglotType | exp.DataType
+
+
+# `.meta` key marking a CTE that `build_cte` built, so type inference can find
+# mock bodies without re-deriving them (see `_translate._typing_copy`).
+MOCK_CTE = "qt_mock_cte"
+
 
 class Column(NamedTuple):
     """One column of a resolved Mock shape: its name and its type, where the
     type is ``None`` when the column is to be inferred as a bare literal."""
 
     name: str
-    type: SqlglotType | None
+    type: ColumnType | None
 
 
-def _render(value: Any, *, strict: bool) -> exp.Expression:
+# How each target spells NaN, +infinity and -infinity as the string operand of
+# a CAST to a float type. 'NaN' / 'Infinity' / '-Infinity' are accepted by
+# Postgres, Redshift, DuckDB and BigQuery (case-insensitively); Snowflake
+# documents only 'NaN' / 'inf' / '-inf'.
+_DEFAULT_NON_FINITE = ("NaN", "Infinity", "-Infinity")
+_NON_FINITE_SPELLINGS = {"snowflake": ("NaN", "inf", "-inf")}
+
+
+def _column_identifier(name: str, dialect: str | None) -> exp.Identifier:
+    """The alias for mock column `name`, quoted only when it has to be.
+
+    A mock's column names are data, not SQL, so a name that can't be a bare
+    identifier (a space, a leading digit, punctuation) is quoted, and sqlglot's
+    generator quotes the keywords each dialect reserves. SQLite rejects any
+    keyword as a bare alias (``1 AS select``) yet sqlglot's SQLite generator
+    leaves them bare, so keywords are quoted for a SQLite target here.
+
+    Case is deliberately left alone: a name that can be bare stays bare, so a
+    case-folding engine folds it exactly as it would fold an unquoted name
+    in the query. On Postgres a mock column `OrderId` is therefore `orderid`,
+    matching an unquoted ``OrderId`` in the query but not a quoted
+    ``"OrderId"``.
+    """
+    ident = exp.to_identifier(name)
+    if dialect == "sqlite" and name.upper() in _SQLITE_KEYWORDS:
+        ident.set("quoted", True)
+    return ident
+
+
+# SQLite's keywords (sqlite.org/lang_keywords.html). SQLite rejects many of them
+# as a bare alias; quoting the rest is harmless, since SQLite matches quoted
+# identifiers case-insensitively.
+_SQLITE_KEYWORDS = frozenset(
+    """
+    ABORT ACTION ADD AFTER ALL ALTER ALWAYS ANALYZE AND AS ASC ATTACH
+    AUTOINCREMENT BEFORE BEGIN BETWEEN BY CASCADE CASE CAST CHECK COLLATE COLUMN
+    COMMIT CONFLICT CONSTRAINT CREATE CROSS CURRENT CURRENT_DATE CURRENT_TIME
+    CURRENT_TIMESTAMP DATABASE DEFAULT DEFERRABLE DEFERRED DELETE DESC DETACH
+    DISTINCT DO DROP EACH ELSE END ESCAPE EXCEPT EXCLUDE EXCLUSIVE EXISTS
+    EXPLAIN FAIL FILTER FIRST FOLLOWING FOR FOREIGN FROM FULL GENERATED GLOB
+    GROUP GROUPS HAVING IF IGNORE IMMEDIATE IN INDEX INDEXED INITIALLY INNER
+    INSERT INSTEAD INTERSECT INTO IS ISNULL JOIN KEY LAST LEFT LIKE LIMIT MATCH
+    MATERIALIZED NATURAL NO NOT NOTHING NOTNULL NULL NULLS OF OFFSET ON OR ORDER
+    OTHERS OUTER OVER PARTITION PLAN PRAGMA PRECEDING PRIMARY QUERY RAISE RANGE
+    RECURSIVE REFERENCES REGEXP REINDEX RELEASE RENAME REPLACE RESTRICT
+    RETURNING RIGHT ROLLBACK ROW ROWS SAVEPOINT SELECT SET TABLE TEMP TEMPORARY
+    THEN TIES TO TRANSACTION TRIGGER UNBOUNDED UNION UNIQUE UPDATE USING VACUUM
+    VALUES VIEW VIRTUAL WHEN WHERE WINDOW WITH WITHOUT
+    """.split()
+)
+
+
+def _render_non_finite(value: float, dialect: str | None, where: str) -> exp.Expression:
+    """The CAST operand for a NaN or infinite float in the `dialect` target.
+
+    SQLite casts every special-value string to 0.0, so infinity is written as a
+    numeric literal that overflows to it; SQLite has no NaN at all.
+    """
+    if dialect == "sqlite":
+        if math.isnan(value):
+            raise AmbiguousTypeError(
+                f"{where}SQLite has no NaN value (it stores NaN as NULL), so "
+                "this mock cannot be rendered for a SQLite target. Use None if "
+                "you mean NULL."
+            )
+        return exp.Literal.number("9e999" if value > 0 else "-9e999")
+    nan, inf, neg_inf = _NON_FINITE_SPELLINGS.get(dialect or "", _DEFAULT_NON_FINITE)
+    if math.isnan(value):
+        return exp.Literal.string(nan)
+    return exp.Literal.string(inf if value > 0 else neg_inf)
+
+
+def _render(
+    value: Any, *, strict: bool, where: str = "", dialect: str | None = None
+) -> exp.Expression:
     """Render a single Python value as a SQL literal expression.
 
     `strict=True` (no target type is known) rejects anything that can't be
     rendered unambiguously. `strict=False` (a CAST will pin the type) accepts a
     wider set of inputs — dates, datetimes, Decimal — emitting them as string
-    literals for the CAST to convert.
+    literals for the CAST to convert. `where` names the mock and column for
+    error messages.
+
+    NaN and infinite floats have no bare-literal form, so `strict=True` rejects
+    them; under a CAST they render as the target `dialect`'s string spelling.
     """
     if value is None:
         return exp.Null()
     if isinstance(value, bool):
         return exp.Boolean(this=value)
-    if isinstance(value, (int, float)):
+    if isinstance(value, float) and not math.isfinite(value):
+        if not strict:
+            return _render_non_finite(value, dialect, where)
+    elif isinstance(value, (int, float)):
         return exp.Literal.number(value)
     if isinstance(value, str):
         return exp.Literal.string(value)
     if strict:
         raise AmbiguousTypeError(
-            f"cannot render value {value!r} of type {type(value).__name__} as a "
-            "SQL literal without a schema. Provide a schema entry for this column."
+            f"{where}cannot render value {value!r} of type "
+            f"{type(value).__name__} as a SQL literal without a schema. "
+            "Provide a schema entry for this column."
         )
     return exp.Literal.string(str(value))
 
 
 def _encode_column(
-    values: list[Any], sql_type: SqlglotType | None
+    values: list[Any],
+    sql_type: ColumnType | None,
+    *,
+    where: str = "",
+    dialect: str | None = None,
 ) -> list[exp.Expression]:
     """Render one column's values as SQL expressions, one per row.
 
@@ -49,23 +144,36 @@ def _encode_column(
     value raises :class:`AmbiguousTypeError`). With a target type, *every* value
     is wrapped in a CAST to it, so the emitted UNION column carries an
     unambiguous type on every engine. An empty-table cell is just
-    ``_encode_column([None], sql_type)[0]``.
+    ``_encode_column([None], sql_type)[0]``. `where` prefixes error messages
+    with the mock and column the values belong to. `dialect` is the target the
+    SQL will be rendered in, which only matters for values whose spelling
+    varies by engine (NaN and infinity).
 
     Casting only the first row (relying on the engine to propagate its type to
     later branches) was wrong for DuckDB: a ``CAST(... AS DECIMAL)`` UNION'd with
     a bare string literal widens to VARCHAR, silently mistyping the column.
     """
     if sql_type is None:
-        return [_render(v, strict=True) for v in values]
+        return [_render(v, strict=True, where=where) for v in values]
 
-    to = exp.DataType(this=sql_type.value)
-    return [exp.Cast(this=_render(value, strict=False), to=to) for value in values]
+    to = (
+        sql_type
+        if isinstance(sql_type, exp.DataType)
+        else exp.DataType(this=sql_type.value)
+    )
+    return [
+        exp.Cast(
+            this=_render(value, strict=False, where=where, dialect=dialect),
+            to=to.copy(),
+        )
+        for value in values
+    ]
 
 
 def resolve_mock(
     name: str,
     rows: list[dict[str, Any]],
-    schema: dict[str, SqlglotType] | None = None,
+    schema: Mapping[str, ColumnType] | None = None,
 ) -> list[Column]:
     """Resolve a Mock's *shape*: its ordered columns and their types.
 
@@ -121,9 +229,18 @@ def resolve_mock(
 def build_cte(
     name: str,
     rows: list[dict[str, Any]],
-    schema: dict[str, SqlglotType] | None = None,
+    schema: Mapping[str, ColumnType] | None = None,
+    *,
+    label: str | None = None,
+    dialect: str | None = None,
 ) -> exp.CTE:
     """Build the mock CTE named `name` from `rows` (and optional `schema`).
+
+    `name` is the CTE's alias in the emitted SQL. `label` is how errors refer
+    to the mock — the mock key as the user wrote it — and defaults to `name`.
+    The two differ when splicing: the alias is the mangled mock CTE name, which
+    the user never wrote. `dialect` is the target the CTE will be rendered
+    in; it picks the spelling of NaN and infinity in a schema'd column.
 
     Resolves the mock's shape via :func:`resolve_mock`, then emits it: one
     ``SELECT`` per row UNION'd together, or — for an empty mock — a single
@@ -131,17 +248,23 @@ def build_cte(
     rows. May raise :class:`AmbiguousTypeError` from the encoder if a value
     can't be rendered under its resolved type.
     """
-    columns = resolve_mock(name, rows, schema)
+    label = name if label is None else label
+    columns = resolve_mock(label, rows, schema)
 
     encoded = {
-        col.name: _encode_column([row[col.name] for row in rows], col.type)
+        col.name: _encode_column(
+            [row[col.name] for row in rows],
+            col.type,
+            where=f"mock table {label!r} column {col.name!r}: ",
+            dialect=dialect,
+        )
         for col in columns
     }
 
     selects: list[exp.Select] = []
     for i in range(len(rows)):
         projections = [
-            exp.alias_(encoded[col.name][i], exp.to_identifier(col.name, quoted=False))
+            exp.alias_(encoded[col.name][i], _column_identifier(col.name, dialect))
             for col in columns
         ]
         selects.append(exp.Select(expressions=projections))
@@ -154,17 +277,22 @@ def build_cte(
         projections = [
             exp.alias_(
                 _encode_column([None], col.type)[0],
-                exp.to_identifier(col.name, quoted=False),
+                _column_identifier(col.name, dialect),
             )
             for col in columns
         ]
         body: exp.Expression = exp.Select(expressions=projections).where(exp.false())
     else:
+        # `copy=False`: the selects are freshly built and owned here. sqlglot's
+        # builders copy by default, and copying the accumulated union on every
+        # row made rendering quadratic in the row count (#5).
         body = selects[0]
         for s in selects[1:]:
-            body = exp.union(body, s, distinct=False)
+            body = exp.union(body, s, distinct=False, copy=False)
 
-    return exp.CTE(
+    cte = exp.CTE(
         this=body,
         alias=exp.TableAlias(this=exp.to_identifier(name, quoted=False)),
     )
+    cte.meta[MOCK_CTE] = True
+    return cte

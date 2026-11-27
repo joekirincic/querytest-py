@@ -7,7 +7,9 @@ ubiquitous language that code, tests, issues, and design docs should use.
 ## Glossary
 
 **Query** — the SQL statement under test, supplied to `analyze` /
-`render_mocked` / `run_mocked` as a string in a given source dialect.
+`render_mocked` / `run_mocked` as a string in a given source dialect. Exactly
+one statement: stray semicolons and trailing comments are ignored, and a
+second statement raises `MultipleStatementsError`.
 
 **Mock** — Python-supplied rows (and optional schema) standing in for a table.
 Keyed by a table name; the key is normalized before matching.
@@ -15,18 +17,35 @@ Keyed by a table name; the key is normalized before matching.
 **Mock shape** — the ordered columns and resolved types a Mock resolves to,
 after coherence checks. Columns come from the first row (or the schema, when
 there are no rows); a column's type is its schema entry, or *inferred* (a bare
-literal, no CAST) when unschema'd. Produced by `cte.resolve_mock` and consumed
+literal, no CAST) when unschema'd. A schema entry is a `SqlglotType` member, a
+sqlglot `exp.DataType`, or a type string read in the source dialect; the last
+two may carry parameters (`DECIMAL(18, 2)`), emitted in the CAST as given. A
+schema entry that isn't a SQL type raises `SchemaTypeError` from `analyze`. Produced by `cte.resolve_mock` and consumed
 by `cte.build_cte`. Its failure modes are `MockShapeError` (rows and schema are
 incoherent — a row's keys don't match, or the schema names a column the rows
 lack) and `MissingSchemaError` (a type can't be inferred — zero rows without a
 schema, or an all-NULL unschema'd column). Distinct from whether the mock's
 *values* can render, which surfaces as `AmbiguousTypeError` at emission time.
 
+**Mock column name** — a key of a mock row, emitted as the mock CTE's column
+alias. Names are data, so one that can't be a bare identifier (a space, a
+leading digit, a keyword the target rejects) is quoted. Otherwise it is
+emitted bare, and a case-folding engine folds it as it would an unquoted name:
+on Postgres a mock column `OrderId` is `orderid`, so the query's unquoted
+`OrderId` matches it but a quoted `"OrderId"` does not (a known limitation).
+
 **Real table** — a table reference in the query. Each is either *mocked* or
 left as *passthrough*.
 
 **Mocked table** — a real table whose normalized name matched a mock, so it is
-replaced by an injected CTE. Reported by `RewritePlan.mocked`.
+replaced by an injected CTE. Reported by `RewritePlan.mocked`. The reference
+keeps its alias, or takes the table's own name as one (`FROM orders` becomes
+`FROM __qt_mock__orders AS orders`), so columns qualified with the table name
+— or with its schema, `analytics.orders.id` — still resolve. When another
+source in the same scope goes by the same table name (`FROM a.orders,
+b.orders`), the reference stays unaliased and schema-qualified columns are
+pointed at the mock CTE name instead, since a repeated alias is an error on
+Postgres.
 
 **Passthrough table** — a real table left untouched because no mock matched it.
 It resolves against whatever connection runs the rewritten SQL. Passing some
@@ -36,17 +55,28 @@ workflow, not an error. Reported by `RewritePlan.passthrough`.
 **Unused mock** (informally, *dead mock*) — a mock key that matched no table in
 the query, usually a typo. Silent by default; it produces confidently-wrong
 results because the intended substitution never happened. Reported by
-`RewritePlan.unused_mocks`. This is the failure `strict` guards against.
+`RewritePlan.unused_mocks`. This is a failure `strict` guards against.
+
+**Unused schema** — a `schemas` key with no mock of that name, usually a typo,
+so the type pin it carries never applies. Silent by default. Reported by
+`RewritePlan.unused_schemas`; `strict` raises `UnusedSchemaError` on it. (A
+schema whose mock exists but matched no table is not unused: the mock is.)
 
 **Normalized name** — the canonical qualified-name string used to match tables
 against mock keys, produced by `matching.normalize_table` /
 `normalize_key`. Folds case per dialect (e.g. Postgres lowercases unquoted
-identifiers) and joins catalog/db/table with dots. All three `RewritePlan`
-sets report names in this form.
+identifiers) and joins catalog/db/table with dots. All four `RewritePlan`
+name sets report names in this form.
+
+**Mock key** — a key of `mocks` (or of `schemas`): exactly one table name,
+`[catalog.][schema.]table`, quoting any part that isn't a plain identifier.
+Anything else — an alias, a second table, a clause, a fourth part — raises
+`MockKeyError` from `analyze`, as do two keys of one argument that normalize
+to the same name.
 
 **Rewrite Plan** (`RewritePlan`) — the result of analysing a query against a
-set of mocks: the three facts above (`mocked` / `passthrough` /
-`unused_mocks`), the query's `cte_names`, plus `to_sql(target_dialect,
+set of mocks: the facts above (`mocked` / `passthrough` / `unused_mocks` /
+`unused_schemas`), the query's `cte_names`, plus `to_sql(target_dialect,
 select_cte)`, which renders the rewritten, self-contained statement. Analysis
 is lazy — the plan matches tables up front but builds the mock CTEs only when
 `to_sql` is called, so inspecting which tables matched never depends on
@@ -72,8 +102,10 @@ accepts. Computed from the parsed query before mock CTEs are spliced, so it
 lists only the CTEs the user wrote.
 
 **analyze** — the function that produces a `RewritePlan`. Pure: it never raises
-on policy (passthrough, unused mocks), only on genuine errors such as
-unparseable SQL. Policy is the caller's to decide.
+on policy (passthrough, unused mocks, unused schemas), only on genuine errors:
+unparseable SQL, more than one statement (`MultipleStatementsError`), a bad
+mock key (`MockKeyError`) or a bad schema type (`SchemaTypeError`). Policy is
+the caller's to decide.
 
 **Dialect** — a SQL dialect understood by sqlglot. `source_dialect` parses the
 query; `target_dialect` (defaulting to source) renders the output.
@@ -92,6 +124,18 @@ translated SQL executes yet is semantically divergent from the source. T3 is
 silent and the highest priority: a test that passes against a T3-mistranslated
 query is worse than one that errors.
 
+`RewritePlan.translation_gaps(target)` reports the gaps querytest can detect,
+and `strict_translation` raises `UnfaithfulTranslationError` on them: integer
+divisions it can't prove integer, and every construct sqlglot's generator says
+may not keep its meaning in the target (e.g. "RANDOM with seed is not supported
+in DuckDB"; "EXTRACT from TIMESTAMPTZ / TIMESTAMPLTZ may produce different
+results …"), returned verbatim and deduplicated instead of being logged.
+sqlglot sees mock columns' types (from the schema's CAST or the literal values)
+for this, so a construct on a mocked column is flagged as it would be on a
+typed literal. When
+source and target are the same dialect nothing is translated, so there are no
+gaps.
+
 **Remediation class** — how a Translation gap is resolved. **R0** faithful (no
 gap). **R1** a sqlglot bug, fixable upstream. **R2** a sqlglot gap querytest can
 close with its own rewrite. **R3** irreconcilable — the target has no faithful
@@ -104,8 +148,10 @@ so users never need a source engine in their own pipelines.
 
 ## Policy: `strict`
 
-`strict=True` on `render_mocked` / `run_mocked` raises `UnmockedTableError` when
-`unused_mocks` is non-empty — i.e. a mock you supplied matched nothing. It
-does **not** raise on passthrough tables; leaving real tables unmocked is
+`strict=True` on `render_mocked` / `run_mocked` means nothing you passed may go
+unused: it raises `UnmockedTableError` when `unused_mocks` is non-empty (a mock
+you supplied matched nothing), and `UnusedSchemaError` when `unused_schemas` is
+non-empty (a schema you supplied has no mock). It does **not** raise on
+passthrough tables; leaving real tables unmocked is
 intentional. Callers wanting finer policy inspect the `RewritePlan` directly
 (e.g. `assert plan.mocked == {...}`, `assert not plan.passthrough`).

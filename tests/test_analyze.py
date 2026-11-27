@@ -9,7 +9,12 @@ from sqlglot import exp
 
 from querytest import RewritePlan, SqlglotType, analyze, run_mocked
 from querytest._ast import _mangle
-from querytest.errors import MissingSchemaError
+from querytest.errors import (
+    MissingSchemaError,
+    MockKeyError,
+    MultipleStatementsError,
+    SchemaTypeError,
+)
 
 
 def _cte_names(rendered: str, dialect: str = "postgres") -> set[str]:
@@ -131,3 +136,191 @@ def test_partial_mock_assertion_workflow() -> None:
         sql, mocks, source_dialect="duckdb", schemas=schemas, connection=conn
     )
     assert rows == [{"is_weekend": False, "n": 1}, {"is_weekend": True, "n": 1}]
+
+
+def test_analyze_rejects_a_malformed_mock_key() -> None:
+    # Before #9 this reported an unused mock named 'raw', which the user never
+    # wrote.
+    with pytest.raises(MockKeyError, match="mocks key 'raw orders'"):
+        analyze("SELECT * FROM raw.orders", {"raw orders": []}, "postgres")
+
+
+def test_analyze_rejects_a_malformed_schemas_key() -> None:
+    with pytest.raises(MockKeyError, match="schemas key 'raw.orders AS o'"):
+        analyze(
+            "SELECT * FROM raw.orders",
+            {"raw.orders": [{"x": 1}]},
+            "postgres",
+            schemas={"raw.orders AS o": {"x": SqlglotType.INT}},
+        )
+
+
+# --- #2: keys that normalize to the same name -------------------------------
+
+
+def test_mock_keys_folding_to_one_name_raise() -> None:
+    # Before #2 the later key silently won and the earlier one was not even
+    # reported as unused, so strict could not catch it.
+    mocks = {"Orders": [{"x": 1}], "orders": [{"x": 2}]}
+    with pytest.raises(MockKeyError) as excinfo:
+        analyze("SELECT * FROM orders", mocks, source_dialect="postgres")
+    assert str(excinfo.value) == (
+        "mocks keys 'Orders' and 'orders' both normalize to 'orders'; "
+        "keep only one of them."
+    )
+
+
+def test_schemas_keys_folding_to_one_name_raise() -> None:
+    with pytest.raises(MockKeyError, match="schemas keys 'a.T' and 'A.t'"):
+        analyze(
+            "SELECT * FROM a.t",
+            {"a.t": [{"x": 1}]},
+            source_dialect="duckdb",
+            schemas={"a.T": {"x": SqlglotType.INT}, "A.t": {"x": SqlglotType.INT}},
+        )
+
+
+def test_keys_distinct_after_quoting_are_not_duplicates() -> None:
+    # On postgres a quoted "Orders" and a bare orders are different tables.
+    plan = analyze(
+        'SELECT * FROM "Orders", orders',
+        {'"Orders"': [{"x": 1}], "orders": [{"y": 2}]},
+        source_dialect="postgres",
+    )
+    assert plan.mocked == frozenset({"Orders", "orders"})
+
+
+# --- #7: one statement only -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("sql", "kinds"),
+    [
+        ("SELECT 1 FROM t; SELECT 2 FROM t", "SELECT, SELECT"),
+        ("CREATE TEMP TABLE x AS SELECT * FROM t; SELECT * FROM x", "CREATE, SELECT"),
+        ("SELECT 1 FROM t;; SELECT 2 FROM t", "SELECT, SELECT"),
+    ],
+)
+def test_multiple_statements_raise(sql: str, kinds: str) -> None:
+    # Before #7 these came back unrewritten, so they ran against real data.
+    with pytest.raises(MultipleStatementsError) as excinfo:
+        analyze(sql, {"t": [{"x": 1}]}, source_dialect="duckdb")
+    assert str(excinfo.value) == (
+        f"querytest rewrites one statement; found 2 ({kinds}). Run setup "
+        "statements yourself and pass the query on its own."
+    )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT x FROM t",
+        "SELECT x FROM t;",
+        "SELECT x FROM t;;",
+        ";SELECT x FROM t",
+        "SELECT x FROM t; -- a trailing comment",
+        "SELECT x FROM t; /* a trailing comment */ ;",
+        "-- a leading comment\nSELECT x FROM t;",
+    ],
+)
+def test_one_statement_with_stray_semicolons_and_comments_is_rewritten(
+    sql: str,
+) -> None:
+    plan = analyze(sql, {"t": [{"x": 1}]}, source_dialect="duckdb")
+    assert plan.mocked == frozenset({"t"})
+    assert duckdb.sql(plan.to_sql()).fetchall() == [(1,)]
+
+
+# --- #10: schema values are validated eagerly -------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [("not a type", "'not a type'"), ("", "''"), (42, "42"), (None, "None")],
+)
+def test_invalid_schema_type_raises_naming_table_column_and_value(
+    value: object, shown: str
+) -> None:
+    with pytest.raises(SchemaTypeError) as excinfo:
+        analyze(
+            "SELECT * FROM t",
+            {"t": [{"x": 1}]},
+            source_dialect="postgres",
+            schemas={"T": {"x": value}},  # ty: ignore[invalid-argument-type]
+        )
+    assert str(excinfo.value).startswith(
+        f"schemas key 'T' column 'x': {shown} is not a SQL type"
+    )
+    assert issubclass(SchemaTypeError, ValueError)
+
+
+def test_schema_that_is_not_a_mapping_raises() -> None:
+    with pytest.raises(SchemaTypeError, match="schemas key 't' must map"):
+        analyze(
+            "SELECT * FROM t",
+            {"t": [{"x": 1}]},
+            source_dialect="postgres",
+            schemas={"t": ["x"]},  # ty: ignore[invalid-argument-type]
+        )
+
+
+def test_parameterized_schema_type_renders_verbatim() -> None:
+    plan = analyze(
+        "SELECT * FROM t",
+        {"t": [{"x": "0.0001"}]},
+        source_dialect="postgres",
+        schemas={"t": {"x": "NUMERIC(18, 4)"}},
+    )
+    assert "CAST('0.0001' AS DECIMAL(18, 4))" in plan.to_sql("duckdb")
+
+
+# --- error attributes: which argument, which keys ---------------------------
+
+
+def test_mock_key_error_carries_argument_and_keys() -> None:
+    with pytest.raises(MockKeyError) as bad:
+        analyze("SELECT * FROM t", {"raw orders": []}, source_dialect="postgres")
+    assert (bad.value.argument, bad.value.keys) == ("mocks", ("raw orders",))
+
+    with pytest.raises(MockKeyError) as dup:
+        analyze(
+            "SELECT * FROM t",
+            {"t": [{"x": 1}]},
+            source_dialect="postgres",
+            schemas={"Orders": {}, "orders": {}},
+        )
+    assert (dup.value.argument, dup.value.keys) == ("schemas", ("Orders", "orders"))
+    assert str(dup.value).startswith("schemas keys 'Orders' and 'orders'")
+
+
+def test_schema_type_error_carries_key_column_and_value() -> None:
+    with pytest.raises(SchemaTypeError) as bad:
+        analyze(
+            "SELECT * FROM t",
+            {"t": [{"x": 1}]},
+            source_dialect="postgres",
+            schemas={"T": {"x": "nope"}},
+        )
+    assert (bad.value.key, bad.value.column, bad.value.value) == ("T", "x", "nope")
+
+    with pytest.raises(SchemaTypeError) as not_a_dict:
+        analyze(
+            "SELECT * FROM t",
+            {"t": [{"x": 1}]},
+            source_dialect="postgres",
+            schemas={"t": ["x"]},  # ty: ignore[invalid-argument-type]
+        )
+    assert not_a_dict.value.key == "t"
+    assert not_a_dict.value.column is None
+    assert not_a_dict.value.value == ["x"]
+
+
+def test_error_attributes_survive_pickling() -> None:
+    import pickle
+
+    err = pickle.loads(pickle.dumps(MockKeyError("m", argument="mocks", keys=("k",))))
+    assert (str(err), err.argument, err.keys) == ("m", "mocks", ("k",))
+    err2 = pickle.loads(
+        pickle.dumps(SchemaTypeError("m", key="t", column="c", value=1))
+    )
+    assert (str(err2), err2.key, err2.column, err2.value) == ("m", "t", "c", 1)

@@ -20,6 +20,8 @@ from sqlglot.dialects.dialect import Dialect
 from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.optimizer.qualify import qualify
 
+from .cte import MOCK_CTE
+
 _INTEGER_TYPES = exp.DataType.INTEGER_TYPES
 _NONINTEGER_NUMERIC = exp.DataType.NUMERIC_TYPES - exp.DataType.INTEGER_TYPES
 
@@ -44,6 +46,54 @@ def _is_noninteger_numeric(t: exp.DataType | None) -> bool:
     return t is not None and t.this in _NONINTEGER_NUMERIC
 
 
+def _cell_kind(cell: exp.Expression) -> str:
+    """What `annotate_types` types a mock cell by: a CAST's target type, or the
+    literal's kind (string -> VARCHAR, integer -> INT, other number -> DOUBLE,
+    NULL, boolean). Two cells of the same kind get the same type."""
+    if isinstance(cell, exp.Alias):
+        cell = cell.this
+    if isinstance(cell, exp.Cast):
+        return "cast:" + cell.to.sql()
+    if isinstance(cell, exp.Neg):
+        cell = cell.this
+    if isinstance(cell, exp.Literal):
+        return "str" if cell.is_string else "int" if cell.is_int else "num"
+    return type(cell).__name__
+
+
+def _typing_copy(tree: exp.Expression) -> exp.Expression:
+    """A copy of `tree` for type inference, with each mock CTE's UNION cut to
+    one branch per distinct row shape.
+
+    sqlglot's qualify/annotate passes are superlinear in the number of UNION
+    branches, so typing a large mock's full body is slow. The type of a UNION
+    column is the coercion of its branches' types, and a mock branch's types
+    depend only on each cell's kind (:func:`_cell_kind`), so keeping one
+    branch per distinct tuple of kinds yields exactly the same column types.
+    Branches carry no columns or divisions, so ids and counts elsewhere in the
+    tree are unaffected.
+    """
+    copy = tree.copy()
+    for cte in copy.find_all(exp.CTE):
+        if not cte.meta.get(MOCK_CTE) or not isinstance(cte.this, exp.Union):
+            continue
+        branches: list[exp.Expression] = []
+        node: exp.Expression = cte.this
+        while isinstance(node, exp.Union):
+            branches.append(node.expression)
+            node = node.this
+        branches.append(node)
+        kept: dict[tuple[str, ...], exp.Expression] = {}
+        for branch in reversed(branches):
+            kept.setdefault(tuple(_cell_kind(e) for e in branch.expressions), branch)
+        reps = list(kept.values())
+        body = reps[0]
+        for rep in reps[1:]:
+            body = exp.union(body, rep, distinct=False, copy=False)
+        cte.set("this", body)
+    return copy
+
+
 def _operand_types(
     tree: exp.Expression, dialect: str, expected: int
 ) -> list[tuple[exp.DataType | None, exp.DataType | None]] | None:
@@ -53,7 +103,9 @@ def _operand_types(
     the caller treats every division conservatively as unprovable)."""
     try:
         annotated = annotate_types(
-            qualify(tree.copy(), dialect=dialect, validate_qualify_columns=False),
+            qualify(
+                _typing_copy(tree), dialect=dialect, validate_qualify_columns=False
+            ),
             dialect=dialect,
         )
     except Exception:  # optimizer passes can fail on exotic SQL — stay safe
@@ -62,6 +114,44 @@ def _operand_types(
     if len(divs) != expected:
         return None
     return [(d.left.type, d.right.type) for d in divs]
+
+
+_COLUMN_ID = "qt_column_id"
+
+
+def annotate_column_types(tree: exp.Expression, dialect: str) -> None:
+    """Give every column in `tree` the type its source resolves to, in place.
+
+    sqlglot's generator flags constructs that may not keep their meaning in
+    the target (EXTRACT from a TIMESTAMPTZ, say) only when it can see the
+    operand's type. A column of a mock CTE has a known type — its schema's
+    CAST, or its literal — but the generator can't see it on the unqualified
+    tree it renders. So the types are resolved on a *qualified copy* (as
+    :func:`fix_integer_division` does, cut down by :func:`_typing_copy`), and
+    carried back to the rendered
+    tree's columns through an id in ``.meta``: the rendered SQL is unchanged,
+    only the column nodes' types are set. Columns whose type stays unknown,
+    and every column when inference fails on exotic SQL, are left untyped.
+    """
+    columns = list(tree.find_all(exp.Column))
+    if not columns:
+        return
+    for i, column in enumerate(columns):
+        column.meta[_COLUMN_ID] = i
+    try:
+        annotated = annotate_types(
+            qualify(
+                _typing_copy(tree), dialect=dialect, validate_qualify_columns=False
+            ),
+            dialect=dialect,
+        )
+    except Exception:  # optimizer passes can fail on exotic SQL — stay safe
+        return
+    for typed in annotated.find_all(exp.Column):
+        i = typed.meta.get(_COLUMN_ID)
+        if i is None or typed.type is None or typed.type.is_type(exp.DType.UNKNOWN):
+            continue
+        columns[i].type = typed.type.copy()
 
 
 def _gap(div: exp.Div) -> str:
