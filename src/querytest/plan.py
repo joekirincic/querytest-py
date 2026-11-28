@@ -20,6 +20,7 @@ from ._ast import (
     _select_cte,
     _splice_mock_ctes,
 )
+from ._body import has_text_bodies, render_text_bodies
 from ._translate import annotate_column_types, fix_integer_division
 from .errors import (
     MockKeyError,
@@ -166,6 +167,23 @@ class RewritePlan:
         if cache_key in self._render_cache:
             return self._render_cache[cache_key]
 
+        # Large mocks are written as text, which is checked against sqlglot's
+        # own output on every render; if the two ever differ, the statement
+        # is rendered again as a tree.
+        result = self._render_once(target, target_cte, pretty, text_bodies=True)
+        if result is None:
+            result = self._render_once(target, target_cte, pretty, text_bodies=False)
+        assert result is not None
+        self._render_cache[cache_key] = result
+        if target_cte is None:
+            self._gaps_cache.setdefault(target, result[1])
+        return result
+
+    def _render_once(
+        self, target: str, target_cte: str | None, pretty: bool, text_bodies: bool
+    ) -> tuple[str, frozenset[str]] | None:
+        """One render. None when `text_bodies` was asked for and the text path
+        could not reproduce sqlglot's output."""
         if self._mocked_order:
             # `_splice_mock_ctes` returns a fresh copy, safe to transform.
             tree = _splice_mock_ctes(
@@ -175,6 +193,7 @@ class RewritePlan:
                 self._norm_schemas,
                 self._mock_labels,
                 target,
+                text_bodies=text_bodies,
             )
         else:
             tree = self._tree.copy()
@@ -186,17 +205,16 @@ class RewritePlan:
         tree, gaps = fix_integer_division(tree, self._source_dialect, target)
         if target_cte is not None:
             tree = _select_cte(tree, target_cte, self._source_dialect)
-        sql_out, sqlglot_gaps = _generate(tree, self._source_dialect, target, pretty)
-        result = (sql_out, gaps | sqlglot_gaps)
-        self._render_cache[cache_key] = result
-        if target_cte is None:
-            self._gaps_cache.setdefault(target, result[1])
-        return result
+        generated = _generate(tree, self._source_dialect, target, pretty)
+        if generated is None:
+            return None
+        sql_out, sqlglot_gaps = generated
+        return sql_out, gaps | sqlglot_gaps
 
 
 def _generate(
     tree: exp.Expression, source_dialect: str, target_dialect: str, pretty: bool
-) -> tuple[str, frozenset[str]]:
+) -> tuple[str, frozenset[str]] | None:
     """Render `tree` in `target_dialect`, returning the SQL and the messages
     sqlglot's generator raised about constructs it could not render faithfully
     (e.g. "RANDOM with seed is not supported in DuckDB").
@@ -206,17 +224,29 @@ def _generate(
     When source and target are the same dialect nothing is translated, so the
     generator runs with sqlglot's default behaviour (it logs any message) and
     no gaps are reported.
+
+    Mock bodies left as text (`build_cte(text_body=True)`) are written by
+    `_body.render_text_bodies`. Returns None when that path could not
+    reproduce sqlglot's output, and the caller must render without it.
     """
     source = Dialect.get_or_raise(source_dialect)
     target = Dialect.get_or_raise(target_dialect)
     if source == target:
-        return tree.sql(dialect=target, pretty=pretty, copy=False), frozenset()
-    # Let the generator see mock columns' types, so it flags a construct on a
-    # mocked column exactly as it would on a typed literal (#17).
-    annotate_column_types(tree, target_dialect)
-    generator = target.generator(pretty=pretty, unsupported_level=ErrorLevel.IGNORE)
-    sql_out = generator.generate(tree, copy=False)
-    return sql_out, frozenset(generator.unsupported_messages)
+        generator = target.generator(pretty=pretty)
+    else:
+        # Let the generator see mock columns' types, so it flags a construct
+        # on a mocked column exactly as it would on a typed literal (#17).
+        annotate_column_types(tree, target_dialect)
+        generator = target.generator(pretty=pretty, unsupported_level=ErrorLevel.IGNORE)
+    if has_text_bodies(tree):
+        rendered = render_text_bodies(tree, generator)
+        if rendered is None:
+            return None
+        sql_out, messages = rendered
+    else:
+        sql_out = generator.generate(tree, copy=False)
+        messages = generator.unsupported_messages
+    return sql_out, frozenset() if source == target else frozenset(messages)
 
 
 def _mark_shared_names(tree: exp.Expression) -> None:

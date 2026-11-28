@@ -6,6 +6,7 @@ from typing import Any, NamedTuple
 
 from sqlglot import exp
 
+from ._body import MOCK_BODY, TEXT_BODY_MIN_ROWS, encode_body
 from .errors import AmbiguousTypeError, MissingSchemaError, MockShapeError
 from .types import SqlglotType
 
@@ -156,11 +157,7 @@ def _encode_column(
     if sql_type is None:
         return [_render(v, strict=True, where=where) for v in values]
 
-    to = (
-        sql_type
-        if isinstance(sql_type, exp.DataType)
-        else exp.DataType(this=sql_type.value)
-    )
+    to = _data_type(sql_type)
     return [
         exp.Cast(
             this=_render(value, strict=False, where=where, dialect=dialect),
@@ -168,6 +165,32 @@ def _encode_column(
         )
         for value in values
     ]
+
+
+def _data_type(sql_type: ColumnType) -> exp.DataType:
+    if isinstance(sql_type, exp.DataType):
+        return sql_type
+    return exp.DataType(this=sql_type.value)
+
+
+def _encode_text_body(
+    columns: list[Column], rows: list[dict[str, Any]], label: str, dialect: str | None
+) -> Any:
+    """Encode `rows` for text rendering (see `_body`): the same cells
+    :func:`_encode_column` builds, but one per distinct value."""
+
+    def renderer(col: Column):
+        where = f"mock table {label!r} column {col.name!r}: "
+        if col.type is None:
+            return (lambda value: _render(value, strict=True, where=where)), None
+        return (
+            lambda value: _render(value, strict=False, where=where, dialect=dialect)
+        ), _data_type(col.type)
+
+    return encode_body(
+        [_column_identifier(col.name, dialect) for col in columns],
+        [([row[col.name] for row in rows], *renderer(col)) for col in columns],
+    )
 
 
 def resolve_mock(
@@ -233,6 +256,7 @@ def build_cte(
     *,
     label: str | None = None,
     dialect: str | None = None,
+    text_body: bool = False,
 ) -> exp.CTE:
     """Build the mock CTE named `name` from `rows` (and optional `schema`).
 
@@ -247,9 +271,25 @@ def build_cte(
     ``SELECT ... WHERE FALSE`` carrying the resolved columns and types but no
     rows. May raise :class:`AmbiguousTypeError` from the encoder if a value
     can't be rendered under its resolved type.
+
+    With `text_body`, a mock of :data:`TEXT_BODY_MIN_ROWS` rows or more is not
+    built out in full. The CTE holds only the rows type inference needs, and
+    carries the encoded mock in ``.meta`` for `_body.render_text_bodies` to
+    write as text. The caller must then generate the tree through that
+    function.
     """
     label = name if label is None else label
     columns = resolve_mock(label, rows, schema)
+
+    if text_body and columns and len(rows) >= TEXT_BODY_MIN_ROWS:
+        mock_body = _encode_text_body(columns, rows, label, dialect)
+        cte = exp.CTE(
+            this=mock_body.union(mock_body.type_rows),
+            alias=exp.TableAlias(this=exp.to_identifier(name, quoted=False)),
+        )
+        cte.meta[MOCK_CTE] = True
+        cte.meta[MOCK_BODY] = mock_body
+        return cte
 
     encoded = {
         col.name: _encode_column(
