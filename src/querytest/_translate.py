@@ -15,6 +15,8 @@ types), the division is left as-is and reported as a gap for the
 
 from __future__ import annotations
 
+from collections.abc import Hashable
+
 from sqlglot import exp
 from sqlglot.dialects.dialect import Dialect
 from sqlglot.optimizer.annotate_types import annotate_types
@@ -46,14 +48,16 @@ def _is_noninteger_numeric(t: exp.DataType | None) -> bool:
     return t is not None and t.this in _NONINTEGER_NUMERIC
 
 
-def _cell_kind(cell: exp.Expression) -> str:
+def _cell_kind(cell: exp.Expression) -> Hashable:
     """What `annotate_types` types a mock cell by: a CAST's target type, or the
     literal's kind (string -> VARCHAR, integer -> INT, other number -> DOUBLE,
     NULL, boolean). Two cells of the same kind get the same type."""
     if isinstance(cell, exp.Alias):
         cell = cell.this
     if isinstance(cell, exp.Cast):
-        return "cast:" + cell.to.sql()
+        # The DataType itself (structural equality and hash), not its SQL:
+        # generating each cell's type was most of the cost of typing a mock.
+        return ("cast", cell.to)
     if isinstance(cell, exp.Neg):
         cell = cell.this
     if isinstance(cell, exp.Literal):
@@ -72,9 +76,13 @@ def _typing_copy(tree: exp.Expression) -> exp.Expression:
     branch per distinct tuple of kinds yields exactly the same column types.
     Branches carry no columns or divisions, so ids and counts elsewhere in the
     tree are unaffected.
+
+    The cut is made before copying: each full body is swapped out of `tree`
+    for the copy and then restored, so `tree` ends unchanged and the full
+    bodies are never deep-copied.
     """
-    copy = tree.copy()
-    for cte in copy.find_all(exp.CTE):
+    swapped: list[tuple[exp.CTE, exp.Expression]] = []
+    for cte in tree.find_all(exp.CTE):
         if not cte.meta.get(MOCK_CTE) or not isinstance(cte.this, exp.Union):
             continue
         branches: list[exp.Expression] = []
@@ -83,15 +91,20 @@ def _typing_copy(tree: exp.Expression) -> exp.Expression:
             branches.append(node.expression)
             node = node.this
         branches.append(node)
-        kept: dict[tuple[str, ...], exp.Expression] = {}
+        kept: dict[tuple[Hashable, ...], exp.Expression] = {}
         for branch in reversed(branches):
             kept.setdefault(tuple(_cell_kind(e) for e in branch.expressions), branch)
-        reps = list(kept.values())
+        reps = [rep.copy() for rep in kept.values()]
         body = reps[0]
         for rep in reps[1:]:
             body = exp.union(body, rep, distinct=False, copy=False)
+        swapped.append((cte, cte.this))
         cte.set("this", body)
-    return copy
+    try:
+        return tree.copy()
+    finally:
+        for cte, full in swapped:
+            cte.set("this", full)
 
 
 def _operand_types(

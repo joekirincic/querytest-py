@@ -261,11 +261,15 @@ def build_cte(
         for col in columns
     }
 
+    # Built with the node constructors rather than `exp.alias_`, which copies
+    # the cell and its alias: every node here is freshly built and owned.
+    idents = [_column_identifier(col.name, dialect) for col in columns]
+    cols = [encoded[col.name] for col in columns]
     selects: list[exp.Select] = []
     for i in range(len(rows)):
         projections = [
-            exp.alias_(encoded[col.name][i], _column_identifier(col.name, dialect))
-            for col in columns
+            exp.Alias(this=cells[i], alias=ident.copy())
+            for cells, ident in zip(cols, idents)
         ]
         selects.append(exp.Select(expressions=projections))
 

@@ -170,6 +170,8 @@ class RewritePlan:
             )
         else:
             tree = self._tree.copy()
+        # `tree` is a fresh copy owned by this call, so the generator below
+        # may mutate it (`copy=False`) instead of deep-copying it again.
 
         # Gaps are computed on the whole query, before the CTE-selection swap —
         # so selecting a CTE never changes which gaps are reported.
@@ -198,12 +200,12 @@ def _generate(
     source = Dialect.get_or_raise(source_dialect)
     target = Dialect.get_or_raise(target_dialect)
     if source == target:
-        return tree.sql(dialect=target, pretty=pretty), frozenset()
+        return tree.sql(dialect=target, pretty=pretty, copy=False), frozenset()
     # Let the generator see mock columns' types, so it flags a construct on a
     # mocked column exactly as it would on a typed literal (#17).
     annotate_column_types(tree, target_dialect)
     generator = target.generator(pretty=pretty, unsupported_level=ErrorLevel.IGNORE)
-    sql_out = generator.generate(tree)
+    sql_out = generator.generate(tree, copy=False)
     return sql_out, frozenset(generator.unsupported_messages)
 
 
