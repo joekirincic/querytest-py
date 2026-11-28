@@ -121,6 +121,10 @@ what to change.
 - Typing a large mock for translation (integer division, #17) ran sqlglot's
   superlinear qualify/annotate over every UNION branch. A cross-dialect
   render of 10,000 rows took about 46 s and now takes under a second.
+- Chained integer division translated to DuckDB (`a / b / c`,
+  `sum(a) / count(*) / 2`) rewrote only the outermost `/` to `//` and left
+  the inner one as float division, with no translation gap reported, so
+  `strict_translation` did not catch it. Every level is now rewritten.
 
 ### Added
 

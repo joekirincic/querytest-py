@@ -180,9 +180,10 @@ def fix_integer_division(
     for i, div in enumerate(divs):
         left, right = types[i] if types is not None else (None, None)
         if _is_integer(left) and _is_integer(right):
-            div.replace(
-                exp.IntDiv(this=div.this.copy(), expression=div.expression.copy())
-            )
+            # Move the operands, don't copy them: a nested division is itself
+            # in `divs`, and a copy would leave that entry detached from the
+            # tree, so its own rewrite would change nothing.
+            div.replace(exp.IntDiv(this=div.this, expression=div.expression))
         elif _is_noninteger_numeric(left) or _is_noninteger_numeric(right):
             continue  # genuine float/decimal division — '/' is already correct
         else:
