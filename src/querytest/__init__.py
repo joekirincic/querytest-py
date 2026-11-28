@@ -4,9 +4,11 @@ from importlib.metadata import version as _version
 from .api import render_mocked, run_mocked
 from .errors import (
     AmbiguousTypeError,
+    LargeMockWarning,
     MissingSchemaError,
     MockKeyError,
     MockShapeError,
+    MockTooLargeError,
     MultipleStatementsError,
     QuerytestError,
     SchemaTypeError,
@@ -26,9 +28,11 @@ except PackageNotFoundError:  # running from a source tree that isn't installed
 
 __all__ = [
     "AmbiguousTypeError",
+    "LargeMockWarning",
     "MissingSchemaError",
     "MockKeyError",
     "MockShapeError",
+    "MockTooLargeError",
     "MultipleStatementsError",
     "QuerytestError",
     "RewritePlan",

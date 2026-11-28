@@ -4,7 +4,9 @@ import math
 import sqlite3
 from typing import Any
 
-from querytest import SqlglotType, run_mocked
+import pytest
+
+from querytest import MockTooLargeError, SqlglotType, render_mocked, run_mocked
 
 
 def test_sqlite_connection() -> None:
@@ -80,3 +82,40 @@ def test_sqlite_every_keyword_works_as_a_mock_column() -> None:
         "SELECT * FROM t", mocks={"t": [row]}, source_dialect="sqlite", connection=conn
     )
     assert rows == [row]
+
+
+def _count(n: int) -> list[dict]:
+    return run_mocked(
+        "SELECT COUNT(*) AS n FROM orders",
+        mocks={"orders": [{"id": i} for i in range(n)]},
+        source_dialect="sqlite",
+        connection=sqlite3.connect(":memory:"),
+    )
+
+
+def test_sqlite_takes_a_mock_of_500_rows() -> None:
+    assert _count(500) == [{"n": 500}]
+
+
+def test_sqlite_mock_over_500_rows_is_a_clear_error() -> None:
+    # SQLite allows 500 terms in a compound SELECT, and a mock is one term per
+    # row. Its own error ("too many terms in compound SELECT") names neither
+    # the mock nor the limit.
+    with pytest.raises(MockTooLargeError) as excinfo:
+        _count(501)
+
+    message = str(excinfo.value)
+    assert "'orders'" in message
+    assert "501 rows" in message
+    assert "500" in message
+
+
+def test_sqlite_row_limit_applies_whenever_sqlite_is_the_target() -> None:
+    mocks = {"Orders": [{"id": i} for i in range(501)]}
+
+    with pytest.raises(MockTooLargeError, match="'Orders'"):
+        render_mocked("SELECT * FROM orders", mocks, "duckdb", target_dialect="sqlite")
+
+    # Any other target takes the same mock.
+    assert render_mocked("SELECT * FROM orders", mocks, "duckdb")
+    assert render_mocked("SELECT * FROM orders", mocks, "sqlite", "duckdb")

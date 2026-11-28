@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import warnings
 from collections import Counter
 from typing import Any, cast
 
@@ -20,8 +22,10 @@ from ._ast import (
     _select_cte,
     _splice_mock_ctes,
 )
+from ._body import has_text_bodies, render_text_bodies
 from ._translate import annotate_column_types, fix_integer_division
 from .errors import (
+    LargeMockWarning,
     MockKeyError,
     MultipleStatementsError,
     SchemaTypeError,
@@ -29,6 +33,9 @@ from .errors import (
 )
 from .matching import normalize_key, normalize_table, normalize_table_parts
 from .types import SchemaType, SqlglotType
+
+# A mock with this many rows or more draws a `LargeMockWarning` when rendered.
+LARGE_MOCK_ROWS = 100_000
 
 
 class RewritePlan:
@@ -78,12 +85,20 @@ class RewritePlan:
         self.cte_names: tuple[str, ...] = cte_names
 
         # Rendered SQL + translation gaps, memoized per (target dialect,
-        # select_cte, pretty). Gaps are identical across select_cte and pretty —
-        # they are computed before the CTE-selection swap and the generator —
-        # but caching them per key keeps `_render` a single memoized unit.
+        # select_cte, pretty).
         self._render_cache: dict[
             tuple[str, str | None, bool], tuple[str, frozenset[str]]
         ] = {}
+        # Gaps by target dialect, from the first whole-query render to reach
+        # it. The generator reports the same constructs however it lays the SQL
+        # out, so `translation_gaps` after a `to_sql(pretty=True)` need not
+        # render the statement a second time. A `select_cte` render is not a
+        # source: it drops the query's final SELECT, and with it any construct
+        # the generator would have reported there.
+        self._gaps_cache: dict[str, frozenset[str]] = {}
+        # Mocks already warned about as large, so a plan warns once per mock
+        # however many times it is rendered.
+        self._warned_large: set[str] = set()
 
     def to_sql(
         self,
@@ -125,6 +140,9 @@ class RewritePlan:
         logged. Target-specific: empty when source and target are the same
         dialect. Independent of any `select_cte`: gaps cover the whole query,
         including unselected CTEs."""
+        gaps = self._gaps_cache.get(target_dialect or self._source_dialect)
+        if gaps is not None:
+            return gaps
         return self._render(target_dialect, None, False)[1]
 
     def _resolve_cte(self, select_cte: str) -> str:
@@ -158,6 +176,42 @@ class RewritePlan:
         if cache_key in self._render_cache:
             return self._render_cache[cache_key]
 
+        self._warn_large_mocks()
+
+        # Large mocks are written as text, which is checked against sqlglot's
+        # own output on every render; if the two ever differ, the statement
+        # is rendered again as a tree.
+        result = self._render_once(target, target_cte, pretty, text_bodies=True)
+        if result is None:
+            result = self._render_once(target, target_cte, pretty, text_bodies=False)
+        assert result is not None
+        self._render_cache[cache_key] = result
+        if target_cte is None:
+            self._gaps_cache.setdefault(target, result[1])
+        return result
+
+    def _warn_large_mocks(self) -> None:
+        for name in self._mocked_order:
+            n = len(self._norm_mocks[name])
+            if n < LARGE_MOCK_ROWS or name in self._warned_large:
+                continue
+            self._warned_large.add(name)
+            warnings.warn(
+                f"mock table {self._mock_labels.get(name, name)!r} has {n:,} "
+                "rows. Mocks are meant to be small: one this large is slow to "
+                "render and slower to run, and its SQL may exceed the "
+                "statement-size limit of some engines. To test against this "
+                "much data, load it into a table and leave that table unmocked.",
+                LargeMockWarning,
+                # Attribute the warning to the caller's line, not querytest's.
+                skip_file_prefixes=(os.path.dirname(__file__),),
+            )
+
+    def _render_once(
+        self, target: str, target_cte: str | None, pretty: bool, text_bodies: bool
+    ) -> tuple[str, frozenset[str]] | None:
+        """One render. None when `text_bodies` was asked for and the text path
+        could not reproduce sqlglot's output."""
         if self._mocked_order:
             # `_splice_mock_ctes` returns a fresh copy, safe to transform.
             tree = _splice_mock_ctes(
@@ -167,24 +221,28 @@ class RewritePlan:
                 self._norm_schemas,
                 self._mock_labels,
                 target,
+                text_bodies=text_bodies,
             )
         else:
             tree = self._tree.copy()
+        # `tree` is a fresh copy owned by this call, so the generator below
+        # may mutate it (`copy=False`) instead of deep-copying it again.
 
         # Gaps are computed on the whole query, before the CTE-selection swap —
         # so selecting a CTE never changes which gaps are reported.
         tree, gaps = fix_integer_division(tree, self._source_dialect, target)
         if target_cte is not None:
             tree = _select_cte(tree, target_cte, self._source_dialect)
-        sql_out, sqlglot_gaps = _generate(tree, self._source_dialect, target, pretty)
-        result = (sql_out, gaps | sqlglot_gaps)
-        self._render_cache[cache_key] = result
-        return result
+        generated = _generate(tree, self._source_dialect, target, pretty)
+        if generated is None:
+            return None
+        sql_out, sqlglot_gaps = generated
+        return sql_out, gaps | sqlglot_gaps
 
 
 def _generate(
     tree: exp.Expression, source_dialect: str, target_dialect: str, pretty: bool
-) -> tuple[str, frozenset[str]]:
+) -> tuple[str, frozenset[str]] | None:
     """Render `tree` in `target_dialect`, returning the SQL and the messages
     sqlglot's generator raised about constructs it could not render faithfully
     (e.g. "RANDOM with seed is not supported in DuckDB").
@@ -194,17 +252,29 @@ def _generate(
     When source and target are the same dialect nothing is translated, so the
     generator runs with sqlglot's default behaviour (it logs any message) and
     no gaps are reported.
+
+    Mock bodies left as text (`build_cte(text_body=True)`) are written by
+    `_body.render_text_bodies`. Returns None when that path could not
+    reproduce sqlglot's output, and the caller must render without it.
     """
     source = Dialect.get_or_raise(source_dialect)
     target = Dialect.get_or_raise(target_dialect)
     if source == target:
-        return tree.sql(dialect=target, pretty=pretty), frozenset()
-    # Let the generator see mock columns' types, so it flags a construct on a
-    # mocked column exactly as it would on a typed literal (#17).
-    annotate_column_types(tree, target_dialect)
-    generator = target.generator(pretty=pretty, unsupported_level=ErrorLevel.IGNORE)
-    sql_out = generator.generate(tree)
-    return sql_out, frozenset(generator.unsupported_messages)
+        generator = target.generator(pretty=pretty)
+    else:
+        # Let the generator see mock columns' types, so it flags a construct
+        # on a mocked column exactly as it would on a typed literal (#17).
+        annotate_column_types(tree, target_dialect)
+        generator = target.generator(pretty=pretty, unsupported_level=ErrorLevel.IGNORE)
+    if has_text_bodies(tree):
+        rendered = render_text_bodies(tree, generator)
+        if rendered is None:
+            return None
+        sql_out, messages = rendered
+    else:
+        sql_out = generator.generate(tree, copy=False)
+        messages = generator.unsupported_messages
+    return sql_out, frozenset() if source == target else frozenset(messages)
 
 
 def _mark_shared_names(tree: exp.Expression) -> None:

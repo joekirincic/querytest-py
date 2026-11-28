@@ -6,7 +6,13 @@ from typing import Any, NamedTuple
 
 from sqlglot import exp
 
-from .errors import AmbiguousTypeError, MissingSchemaError, MockShapeError
+from ._body import MOCK_BODY, TEXT_BODY_MIN_ROWS, encode_body
+from .errors import (
+    AmbiguousTypeError,
+    MissingSchemaError,
+    MockShapeError,
+    MockTooLargeError,
+)
 from .types import SqlglotType
 
 ColumnType = SqlglotType | exp.DataType
@@ -15,6 +21,12 @@ ColumnType = SqlglotType | exp.DataType
 # `.meta` key marking a CTE that `build_cte` built, so type inference can find
 # mock bodies without re-deriving them (see `_translate._typing_copy`).
 MOCK_CTE = "qt_mock_cte"
+
+
+# SQLite's default limit on the terms of a compound SELECT
+# (SQLITE_MAX_COMPOUND_SELECT, sqlite.org/limits.html). A mock is one term
+# per row.
+SQLITE_MAX_ROWS = 500
 
 
 class Column(NamedTuple):
@@ -156,11 +168,7 @@ def _encode_column(
     if sql_type is None:
         return [_render(v, strict=True, where=where) for v in values]
 
-    to = (
-        sql_type
-        if isinstance(sql_type, exp.DataType)
-        else exp.DataType(this=sql_type.value)
-    )
+    to = _data_type(sql_type)
     return [
         exp.Cast(
             this=_render(value, strict=False, where=where, dialect=dialect),
@@ -168,6 +176,32 @@ def _encode_column(
         )
         for value in values
     ]
+
+
+def _data_type(sql_type: ColumnType) -> exp.DataType:
+    if isinstance(sql_type, exp.DataType):
+        return sql_type
+    return exp.DataType(this=sql_type.value)
+
+
+def _encode_text_body(
+    columns: list[Column], rows: list[dict[str, Any]], label: str, dialect: str | None
+) -> Any:
+    """Encode `rows` for text rendering (see `_body`): the same cells
+    :func:`_encode_column` builds, but one per distinct value."""
+
+    def renderer(col: Column):
+        where = f"mock table {label!r} column {col.name!r}: "
+        if col.type is None:
+            return (lambda value: _render(value, strict=True, where=where)), None
+        return (
+            lambda value: _render(value, strict=False, where=where, dialect=dialect)
+        ), _data_type(col.type)
+
+    return encode_body(
+        [_column_identifier(col.name, dialect) for col in columns],
+        [([row[col.name] for row in rows], *renderer(col)) for col in columns],
+    )
 
 
 def resolve_mock(
@@ -233,6 +267,7 @@ def build_cte(
     *,
     label: str | None = None,
     dialect: str | None = None,
+    text_body: bool = False,
 ) -> exp.CTE:
     """Build the mock CTE named `name` from `rows` (and optional `schema`).
 
@@ -246,10 +281,36 @@ def build_cte(
     ``SELECT`` per row UNION'd together, or — for an empty mock — a single
     ``SELECT ... WHERE FALSE`` carrying the resolved columns and types but no
     rows. May raise :class:`AmbiguousTypeError` from the encoder if a value
-    can't be rendered under its resolved type.
+    can't be rendered under its resolved type, or :class:`MockTooLargeError`
+    if the mock has more rows than a SQLite target can take.
+
+    With `text_body`, a mock of :data:`TEXT_BODY_MIN_ROWS` rows or more is not
+    built out in full. The CTE holds only the rows type inference needs, and
+    carries the encoded mock in ``.meta`` for `_body.render_text_bodies` to
+    write as text. The caller must then generate the tree through that
+    function.
     """
     label = name if label is None else label
     columns = resolve_mock(label, rows, schema)
+
+    if dialect == "sqlite" and len(rows) > SQLITE_MAX_ROWS:
+        raise MockTooLargeError(
+            f"mock table {label!r} has {len(rows):,} rows, and SQLite takes at "
+            f"most {SQLITE_MAX_ROWS} in one mock: a mock is written as one "
+            "UNION ALL term per row, and SQLite allows 500 terms in a compound "
+            "SELECT. Use fewer rows, or load the data into a table and leave "
+            "that table unmocked."
+        )
+
+    if text_body and columns and len(rows) >= TEXT_BODY_MIN_ROWS:
+        mock_body = _encode_text_body(columns, rows, label, dialect)
+        cte = exp.CTE(
+            this=mock_body.union(mock_body.type_rows),
+            alias=exp.TableAlias(this=exp.to_identifier(name, quoted=False)),
+        )
+        cte.meta[MOCK_CTE] = True
+        cte.meta[MOCK_BODY] = mock_body
+        return cte
 
     encoded = {
         col.name: _encode_column(
@@ -261,11 +322,15 @@ def build_cte(
         for col in columns
     }
 
+    # Built with the node constructors rather than `exp.alias_`, which copies
+    # the cell and its alias: every node here is freshly built and owned.
+    idents = [_column_identifier(col.name, dialect) for col in columns]
+    cols = [encoded[col.name] for col in columns]
     selects: list[exp.Select] = []
     for i in range(len(rows)):
         projections = [
-            exp.alias_(encoded[col.name][i], _column_identifier(col.name, dialect))
-            for col in columns
+            exp.Alias(this=cells[i], alias=ident.copy())
+            for cells, ident in zip(cols, idents)
         ]
         selects.append(exp.Select(expressions=projections))
 

@@ -119,6 +119,15 @@ query so each mocked table is replaced by an injected CTE built from the
 mock rows. The output is a single self-contained statement — no temp
 tables, no schema setup, no DB state to clean up.
 
+Mocks are meant to be small. Every mock row becomes a line of SQL, so a
+handful of rows that exercise the logic is the intended use. Rendering stays
+fast well beyond that (10,000 rows take about a tenth of a second), but the
+engine still has to run the statement, and some engines cap its size: SQLite
+takes at most 500 rows in one mock (more raises `MockTooLargeError`), and
+Snowflake and BigQuery recommend statements under 1 MB, a few thousand rows.
+A mock of 100,000 rows or more draws a `LargeMockWarning`. To test against
+that much data, load it into a table and leave the table unmocked.
+
 ## Dialect translation
 
 Set `target_dialect` on `render_mocked` / `run_mocked` to translate a query from

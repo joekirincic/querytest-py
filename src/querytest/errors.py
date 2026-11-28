@@ -45,6 +45,25 @@ class MockShapeError(QuerytestError):
     """
 
 
+class MockTooLargeError(QuerytestError):
+    """Raised when a mock has more rows than the target engine can take.
+
+    A mock is written as one ``UNION ALL`` term per row, and SQLite allows at
+    most 500 terms in a compound SELECT, so a mock rendered for a SQLite
+    target can have at most 500 rows.
+    """
+
+
+class LargeMockWarning(UserWarning):
+    """Warns that a mock being rendered has 100,000 rows or more.
+
+    Mocks are meant to be small. One this large is slow to render and slower
+    to run, and its SQL may exceed the statement-size limit of some engines.
+    To test against that much data, load it into a table and leave the table
+    unmocked. Not a `QuerytestError`: the render goes ahead.
+    """
+
+
 class MockKeyError(QuerytestError, ValueError):
     """Raised by `analyze` when a key of `mocks` or `schemas` can't be used.
 

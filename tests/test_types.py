@@ -6,7 +6,7 @@ import math
 import pytest
 from sqlglot import exp
 
-from querytest import SqlglotType
+from querytest import SqlglotType, render_mocked
 from querytest.cte import _encode_column, build_cte
 from querytest.errors import AmbiguousTypeError
 
@@ -189,3 +189,18 @@ def test_nan_on_sqlite_raises() -> None:
             schema={"x": SqlglotType.DOUBLE},
             dialect="sqlite",
         )
+
+
+def test_schema_type_keeps_arguments_that_are_false() -> None:
+    # ClickHouse reads BIGINT as a non-nullable type (`nullable=False` on the
+    # DataType). Dropping that argument turns the CAST into Nullable(Int64).
+    sql = render_mocked(
+        "SELECT * FROM t",
+        {"t": [{"a": 1}, {"a": 2}]},
+        "clickhouse",
+        schemas={"t": {"a": "BIGINT"}},
+    )
+
+    assert sql.count("CAST(") == 2
+    assert "Nullable" not in sql
+    assert "CAST(1 AS Int64)" in sql

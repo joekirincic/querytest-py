@@ -15,11 +15,14 @@ types), the division is left as-is and reported as a gap for the
 
 from __future__ import annotations
 
+from collections.abc import Hashable
+
 from sqlglot import exp
 from sqlglot.dialects.dialect import Dialect
 from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.optimizer.qualify import qualify
 
+from ._body import cell_kind
 from .cte import MOCK_CTE
 
 _INTEGER_TYPES = exp.DataType.INTEGER_TYPES
@@ -46,21 +49,6 @@ def _is_noninteger_numeric(t: exp.DataType | None) -> bool:
     return t is not None and t.this in _NONINTEGER_NUMERIC
 
 
-def _cell_kind(cell: exp.Expression) -> str:
-    """What `annotate_types` types a mock cell by: a CAST's target type, or the
-    literal's kind (string -> VARCHAR, integer -> INT, other number -> DOUBLE,
-    NULL, boolean). Two cells of the same kind get the same type."""
-    if isinstance(cell, exp.Alias):
-        cell = cell.this
-    if isinstance(cell, exp.Cast):
-        return "cast:" + cell.to.sql()
-    if isinstance(cell, exp.Neg):
-        cell = cell.this
-    if isinstance(cell, exp.Literal):
-        return "str" if cell.is_string else "int" if cell.is_int else "num"
-    return type(cell).__name__
-
-
 def _typing_copy(tree: exp.Expression) -> exp.Expression:
     """A copy of `tree` for type inference, with each mock CTE's UNION cut to
     one branch per distinct row shape.
@@ -68,13 +56,17 @@ def _typing_copy(tree: exp.Expression) -> exp.Expression:
     sqlglot's qualify/annotate passes are superlinear in the number of UNION
     branches, so typing a large mock's full body is slow. The type of a UNION
     column is the coercion of its branches' types, and a mock branch's types
-    depend only on each cell's kind (:func:`_cell_kind`), so keeping one
+    depend only on each cell's kind (:func:`_body.cell_kind`), so keeping one
     branch per distinct tuple of kinds yields exactly the same column types.
     Branches carry no columns or divisions, so ids and counts elsewhere in the
     tree are unaffected.
+
+    The cut is made before copying: each full body is swapped out of `tree`
+    for the copy and then restored, so `tree` ends unchanged and the full
+    bodies are never deep-copied.
     """
-    copy = tree.copy()
-    for cte in copy.find_all(exp.CTE):
+    swapped: list[tuple[exp.CTE, exp.Expression]] = []
+    for cte in tree.find_all(exp.CTE):
         if not cte.meta.get(MOCK_CTE) or not isinstance(cte.this, exp.Union):
             continue
         branches: list[exp.Expression] = []
@@ -83,15 +75,20 @@ def _typing_copy(tree: exp.Expression) -> exp.Expression:
             branches.append(node.expression)
             node = node.this
         branches.append(node)
-        kept: dict[tuple[str, ...], exp.Expression] = {}
+        kept: dict[tuple[Hashable, ...], exp.Expression] = {}
         for branch in reversed(branches):
-            kept.setdefault(tuple(_cell_kind(e) for e in branch.expressions), branch)
-        reps = list(kept.values())
+            kept.setdefault(tuple(cell_kind(e) for e in branch.expressions), branch)
+        reps = [rep.copy() for rep in kept.values()]
         body = reps[0]
         for rep in reps[1:]:
             body = exp.union(body, rep, distinct=False, copy=False)
+        swapped.append((cte, cte.this))
         cte.set("this", body)
-    return copy
+    try:
+        return tree.copy()
+    finally:
+        for cte, full in swapped:
+            cte.set("this", full)
 
 
 def _operand_types(
