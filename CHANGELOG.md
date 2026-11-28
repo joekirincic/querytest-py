@@ -47,9 +47,26 @@ what to change.
   translate faithfully** (for example Snowflake `RANDOM(42)` to DuckDB, or
   `EXTRACT` from a `TIMESTAMPTZ`) raises `UnfaithfulTranslationError`. Before,
   sqlglot only logged a warning.
+- **A mock of more than 500 rows rendered for a SQLite target** raises the
+  new `MockTooLargeError`, naming the mock. SQLite allows 500 terms in a
+  compound SELECT and a mock is one term per row, so such a mock never ran:
+  it failed in SQLite with "too many terms in compound SELECT". What changes
+  is that `render_mocked` and `RewritePlan.to_sql` now raise too. (#20)
 
 ### Changed
 
+- **Rendering a mock is much faster and uses much less memory.** A mock of 20
+  rows or more is written as text: each distinct cell value is rendered once
+  by the target dialect's generator and the rows are joined as strings, where
+  before every cell was a node in one large sqlglot tree. The SQL is the same,
+  character for character, and every render checks itself against sqlglot's
+  own output for a sample of rows, falling back to the tree if they differ.
+  Needless deep copies on the tree path are gone too. A 10,000-row, 7-column
+  mock renders in about 0.11 s (was 1.75 s) at about 26 MB of peak memory
+  (was about 200 MB); 100,000 rows take about 1.4 s (was 20 s). (#19)
+- `to_sql(pretty=True)` followed by `translation_gaps()`, which is what
+  `render_mocked(pretty=True, strict_translation=True)` does, no longer
+  renders the statement twice. (#19)
 - An unaliased mocked table reference is now rendered with the table's own
   name as its alias: `FROM orders` becomes `FROM __qt_mock__orders AS orders`.
   The exception is a reference whose table name another source in the same
@@ -121,9 +138,12 @@ what to change.
 - `MockKeyError` carries `argument` (`"mocks"` or `"schemas"`) and `keys` (a
   tuple of the offending keys as written). `SchemaTypeError` carries `key`,
   `column` (None when the table's schema isn't a mapping) and `value`.
+- Rendering a mock of 100,000 rows or more emits the new `LargeMockWarning`
+  (a `UserWarning`), once per plan and mock: mocks are meant to be small. The
+  render still happens. (#21)
 - New exceptions, all subclasses of `QuerytestError`: `MockKeyError` (also a
-  `ValueError`), `MultipleStatementsError`, `SchemaTypeError` (also a
-  `ValueError`), `UnusedSchemaError`.
+  `ValueError`), `MockTooLargeError`, `MultipleStatementsError`,
+  `SchemaTypeError` (also a `ValueError`), `UnusedSchemaError`.
 
 ## [0.1.0]
 

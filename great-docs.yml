@@ -90,7 +90,7 @@ reference:
       - SchemaType
 
   - title: Exceptions
-    desc: Errors raised by querytest.
+    desc: Errors and warnings raised by querytest.
     contents:
       - QuerytestError
       - MissingSchemaError
@@ -98,11 +98,13 @@ reference:
       - AmbiguousTypeError
       - MockShapeError
       - MockKeyError
+      - MockTooLargeError
       - SchemaTypeError
       - MultipleStatementsError
       - UnusedSchemaError
       - UnknownCTEError
       - UnfaithfulTranslationError
+      - LargeMockWarning
 
 # Site Settings
 # -------------

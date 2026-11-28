@@ -74,6 +74,11 @@ Anything else — an alias, a second table, a clause, a fourth part — raises
 `MockKeyError` from `analyze`, as do two keys of one argument that normalize
 to the same name.
 
+**Large mock** — a mock of 100,000 rows or more. Mocks are meant to be small,
+so rendering one draws a `LargeMockWarning`; the render still happens. Separate
+from an engine's own limit: a SQLite target takes at most 500 rows in one mock
+and raises `MockTooLargeError` beyond that.
+
 **Rewrite Plan** (`RewritePlan`) — the result of analysing a query against a
 set of mocks: the facts above (`mocked` / `passthrough` / `unused_mocks` /
 `unused_schemas`), the query's `cte_names`, plus `to_sql(target_dialect,

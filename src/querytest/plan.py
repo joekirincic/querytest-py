@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import warnings
 from collections import Counter
 from typing import Any, cast
 
@@ -23,6 +25,7 @@ from ._ast import (
 from ._body import has_text_bodies, render_text_bodies
 from ._translate import annotate_column_types, fix_integer_division
 from .errors import (
+    LargeMockWarning,
     MockKeyError,
     MultipleStatementsError,
     SchemaTypeError,
@@ -30,6 +33,9 @@ from .errors import (
 )
 from .matching import normalize_key, normalize_table, normalize_table_parts
 from .types import SchemaType, SqlglotType
+
+# A mock with this many rows or more draws a `LargeMockWarning` when rendered.
+LARGE_MOCK_ROWS = 100_000
 
 
 class RewritePlan:
@@ -90,6 +96,9 @@ class RewritePlan:
         # source: it drops the query's final SELECT, and with it any construct
         # the generator would have reported there.
         self._gaps_cache: dict[str, frozenset[str]] = {}
+        # Mocks already warned about as large, so a plan warns once per mock
+        # however many times it is rendered.
+        self._warned_large: set[str] = set()
 
     def to_sql(
         self,
@@ -167,6 +176,8 @@ class RewritePlan:
         if cache_key in self._render_cache:
             return self._render_cache[cache_key]
 
+        self._warn_large_mocks()
+
         # Large mocks are written as text, which is checked against sqlglot's
         # own output on every render; if the two ever differ, the statement
         # is rendered again as a tree.
@@ -178,6 +189,23 @@ class RewritePlan:
         if target_cte is None:
             self._gaps_cache.setdefault(target, result[1])
         return result
+
+    def _warn_large_mocks(self) -> None:
+        for name in self._mocked_order:
+            n = len(self._norm_mocks[name])
+            if n < LARGE_MOCK_ROWS or name in self._warned_large:
+                continue
+            self._warned_large.add(name)
+            warnings.warn(
+                f"mock table {self._mock_labels.get(name, name)!r} has {n:,} "
+                "rows. Mocks are meant to be small: one this large is slow to "
+                "render and slower to run, and its SQL may exceed the "
+                "statement-size limit of some engines. To test against this "
+                "much data, load it into a table and leave that table unmocked.",
+                LargeMockWarning,
+                # Attribute the warning to the caller's line, not querytest's.
+                skip_file_prefixes=(os.path.dirname(__file__),),
+            )
 
     def _render_once(
         self, target: str, target_cte: str | None, pretty: bool, text_bodies: bool
