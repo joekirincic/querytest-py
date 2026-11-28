@@ -78,12 +78,17 @@ class RewritePlan:
         self.cte_names: tuple[str, ...] = cte_names
 
         # Rendered SQL + translation gaps, memoized per (target dialect,
-        # select_cte, pretty). Gaps are identical across select_cte and pretty —
-        # they are computed before the CTE-selection swap and the generator —
-        # but caching them per key keeps `_render` a single memoized unit.
+        # select_cte, pretty).
         self._render_cache: dict[
             tuple[str, str | None, bool], tuple[str, frozenset[str]]
         ] = {}
+        # Gaps by target dialect, from the first whole-query render to reach
+        # it. The generator reports the same constructs however it lays the SQL
+        # out, so `translation_gaps` after a `to_sql(pretty=True)` need not
+        # render the statement a second time. A `select_cte` render is not a
+        # source: it drops the query's final SELECT, and with it any construct
+        # the generator would have reported there.
+        self._gaps_cache: dict[str, frozenset[str]] = {}
 
     def to_sql(
         self,
@@ -125,6 +130,9 @@ class RewritePlan:
         logged. Target-specific: empty when source and target are the same
         dialect. Independent of any `select_cte`: gaps cover the whole query,
         including unselected CTEs."""
+        gaps = self._gaps_cache.get(target_dialect or self._source_dialect)
+        if gaps is not None:
+            return gaps
         return self._render(target_dialect, None, False)[1]
 
     def _resolve_cte(self, select_cte: str) -> str:
@@ -181,6 +189,8 @@ class RewritePlan:
         sql_out, sqlglot_gaps = _generate(tree, self._source_dialect, target, pretty)
         result = (sql_out, gaps | sqlglot_gaps)
         self._render_cache[cache_key] = result
+        if target_cte is None:
+            self._gaps_cache.setdefault(target, result[1])
         return result
 
 
