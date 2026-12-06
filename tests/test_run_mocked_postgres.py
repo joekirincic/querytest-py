@@ -1,13 +1,15 @@
 """End-to-end checks against a real Postgres (Docker, via testcontainers).
 
 Marked `postgres`; deselect with `-m "not postgres"`. Skipped when Docker is
-not reachable. On Docker Desktop for macOS, testcontainers' reaper container
-may fail to mount the Docker socket; run with `TESTCONTAINERS_RYUK_DISABLED=true`.
+not reachable, except in CI, where that fails. On Docker Desktop for macOS,
+testcontainers' reaper container may fail to mount the Docker socket; run with
+`TESTCONTAINERS_RYUK_DISABLED=true`.
 """
 
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Iterator
 
 import pytest
@@ -24,6 +26,8 @@ def pg_conn() -> Iterator[object]:
     try:
         container = postgres.PostgresContainer("postgres:16-alpine").start()
     except Exception as exc:  # Docker not running or image unavailable
+        if os.environ.get("CI"):  # a skip would pass without testing Postgres
+            raise
         pytest.skip(f"Postgres container unavailable: {exc}")
     try:
         url = container.get_connection_url().replace("+psycopg2", "")

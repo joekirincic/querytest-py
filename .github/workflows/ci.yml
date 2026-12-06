@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Mondays, 09:17 UTC. A new sqlglot or duckdb release can break querytest
+    # without a commit here; the `latest` test job is what notices.
+    - cron: "17 9 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Lint and types
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync ty check
+
+  test:
+    name: Test (Python ${{ matrix.python }}, ${{ matrix.deps }} dependencies)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
+        # locked: the versions in uv.lock. latest: the newest sqlglot and duckdb
+        # pyproject.toml allows, which is what a fresh install of querytest gets.
+        deps: [locked]
+        include:
+          - python: "3.14"
+            deps: latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install locked dependencies
+        if: matrix.deps == 'locked'
+        run: uv sync --locked
+      - name: Install latest sqlglot and duckdb
+        if: matrix.deps == 'latest'
+        run: uv sync --upgrade-package sqlglot --upgrade-package duckdb
+      # Includes the Postgres tests: the runner has Docker, for testcontainers.
+      - run: uv run --no-sync pytest -rs
+
+  package:
+    name: Build and install
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv build
+      - name: Check the metadata PyPI will show
+        run: uvx twine check --strict dist/*
+      # The test suite always has the source tree and DuckDB. These two steps
+      # have neither: only the built wheel, with and without the extra.
+      - name: Render from the wheel, without DuckDB
+        run: |
+          uv run --isolated --no-project --with "$(ls dist/*.whl)" python -c '
+          from importlib.util import find_spec
+          from querytest import render_mocked
+
+          assert find_spec("duckdb") is None
+          print(render_mocked("SELECT a FROM t", {"t": [{"a": 1}]}, "duckdb"))
+          '
+      - name: Run from the wheel, with the duckdb extra
+        run: |
+          uv run --isolated --no-project --with "$(ls dist/*.whl)[duckdb]" python -c '
+          from querytest import run_mocked
+
+          rows = run_mocked("SELECT a FROM t", {"t": [{"a": 1}]}, "duckdb")
+          assert rows == [{"a": 1}], rows
+          '
