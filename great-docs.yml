@@ -42,13 +42,13 @@ dynamic: true
 # Author metadata for display in the landing page sidebar
 # You can add additional fields: github, orcid, affiliation, homepage
 authors:
-  - name: joekirincic
+  - name: Joe Kirincic
     role: Author
     # affiliation: 
     email: jdkirincic@gmail.com
     # github: 
     # orcid: 
-    # homepage: 
+    homepage: https://joekirincic.com
 
 # Funding / Copyright Holder
 # --------------------------

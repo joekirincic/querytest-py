@@ -121,9 +121,14 @@ what to change.
 - Typing a large mock for translation (integer division, #17) ran sqlglot's
   superlinear qualify/annotate over every UNION branch. A cross-dialect
   render of 10,000 rows took about 46 s and now takes under a second.
+- Chained integer division translated to DuckDB (`a / b / c`,
+  `sum(a) / count(*) / 2`) rewrote only the outermost `/` to `//` and left
+  the inner one as float division, with no translation gap reported, so
+  `strict_translation` did not catch it. Every level is now rewritten.
 
 ### Added
 
+- Support for Python 3.12 and 3.13. Before, 3.14.3 or later was required.
 - Schema types may be a `SqlglotType` member, a sqlglot `exp.DataType`, or a
   type string read in the source dialect, so parameterized types work:
   `"DECIMAL(18, 2)"`, `"VARCHAR(10)"`, `"TIMESTAMP(3)"`, `"INT[]"`. An entry

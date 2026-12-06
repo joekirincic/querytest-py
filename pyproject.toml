@@ -4,12 +4,19 @@ version = "0.2.0"
 description = "Unit-test SQL by replacing real tables with CTEs built from Python-supplied mock data."
 readme = "README.md"
 authors = [
-    { name = "joekirincic", email = "jdkirincic@gmail.com" }
+    { name = "Joe Kirincic", email = "jdkirincic@gmail.com" }
 ]
-requires-python = ">=3.14.3"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
 dependencies = [
     "sqlglot>=30.7.0",
 ]
+
+[project.urls]
+Repository = "https://github.com/joekirincic/querytest-py"
+Documentation = "https://joekirincic.github.io/querytest-py/"
+Changelog = "https://github.com/joekirincic/querytest-py/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 # Only run_mocked() with no `connection` needs DuckDB; the rewrite does not.
@@ -24,7 +31,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "querytest[duckdb]",
-    "great-docs>=0.10.0",
+    "great-docs>=0.17.0",
     "psycopg[binary]>=3.3.4",
     "pytest>=9.0.3",
     "ruff>=0.15.12",

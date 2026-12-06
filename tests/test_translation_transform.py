@@ -255,3 +255,28 @@ def test_reduced_typing_keeps_mixed_row_types() -> None:
         "SELECT a / 2 AS h FROM t", {"t": rows[:-1]}, source_dialect="postgres"
     )
     assert "a // 2" in ints.to_sql("duckdb")
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        # Left-nested: `a / b / c` parses as `(a / b) / c`.
+        ("SELECT a / b / c AS q FROM t ORDER BY a", [3, 4]),
+        ("SELECT (a - c) / b / 1 AS q FROM t ORDER BY a", [3, 3]),
+        ("SELECT a / b / c / 1 AS q FROM t ORDER BY a", [3, 4]),
+        # Right-nested, and a division inside a function argument.
+        ("SELECT a / (b / c) AS q FROM t ORDER BY a", [3, 4]),
+        ("SELECT abs(a / b) / c AS q FROM t ORDER BY a", [3, 4]),
+        # The aggregate shape that first showed it: 15 / 2 / 2 is 3, not 3.75.
+        ("SELECT sum(a) / count(*) / 2 AS q FROM t", [3]),
+    ],
+)
+def test_nested_integer_division_rewrites_every_level(sql, expected) -> None:
+    # Every `/` in a chain is integer division on Postgres. Rewriting only the
+    # outermost one left the inner as DuckDB float division, silently, with no
+    # gap reported — so strict_translation could not catch it either.
+    mocks = {"t": [{"a": 7, "b": 2, "c": 1}, {"a": 8, "b": 2, "c": 1}]}
+    plan = analyze(sql, mocks, source_dialect="postgres")
+    assert plan.translation_gaps("duckdb") == frozenset()
+    assert " / " not in plan.to_sql("duckdb").split("SELECT")[-1]
+    assert [row["q"] for row in _run(sql, mocks)] == expected

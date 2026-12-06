@@ -348,7 +348,7 @@ def _resolve_schema(label: str, schema: Any, dialect: str) -> dict[str, exp.Data
         elif isinstance(value, str) and value.strip():
             try:
                 dtype = exp.DataType.build(value, dialect=dialect)
-            except sqlglot.errors.SqlglotError, ValueError:
+            except (sqlglot.errors.SqlglotError, ValueError):
                 dtype = None
         if dtype is None:
             raise SchemaTypeError(
