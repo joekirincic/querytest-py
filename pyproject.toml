@@ -4,7 +4,7 @@ version = "0.2.0"
 description = "Unit-test SQL by replacing real tables with CTEs built from Python-supplied mock data."
 readme = "README.md"
 authors = [
-    { name = "joekirincic", email = "jdkirincic@gmail.com" }
+    { name = "Joe Kirincic", email = "jdkirincic@gmail.com" }
 ]
 license = "MIT"
 license-files = ["LICENSE"]
