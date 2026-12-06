@@ -128,6 +128,7 @@ what to change.
 
 ### Added
 
+- Support for Python 3.12 and 3.13. Before, 3.14.3 or later was required.
 - Schema types may be a `SqlglotType` member, a sqlglot `exp.DataType`, or a
   type string read in the source dialect, so parameterized types work:
   `"DECIMAL(18, 2)"`, `"VARCHAR(10)"`, `"TIMESTAMP(3)"`, `"INT[]"`. An entry
