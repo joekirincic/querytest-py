@@ -5,7 +5,7 @@ All notable changes to querytest are documented here. The format follows
 uses [Semantic Versioning](https://semver.org/) (pre-1.0: a minor bump may
 break).
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-06
 
 ### Breaking
 
