@@ -5,6 +5,15 @@ All notable changes to querytest are documented here. The format follows
 uses [Semantic Versioning](https://semver.org/) (pre-1.0: a minor bump may
 break).
 
+## [Unreleased]
+
+### Fixed
+
+- **On DuckDB 1.x, a query returning a `TIMESTAMPTZ` value raised**
+  "Required module 'pytz' failed to import" unless pytz happened to be
+  installed. The `duckdb` extra now installs pytz. DuckDB 2.x does not need
+  it. (#26)
+
 ## [0.2.0] - 2026-12-06
 
 ### Breaking
