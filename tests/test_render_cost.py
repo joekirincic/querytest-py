@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 import querytest.plan as plan_module
-from querytest import analyze, render_mocked
+from querytest import analyze, run_mocked
 
 SQL = "WITH paid AS (SELECT a / b AS r FROM t) SELECT r FROM paid"
 MOCKS = {"t": [{"a": 7, "b": 2}]}
@@ -59,15 +59,17 @@ def test_gaps_are_remembered_per_target_dialect(generations: list[bool]) -> None
     assert len(generations) == 2
 
 
-def test_render_mocked_pretty_with_strict_translation_renders_once(
-    generations: list[bool],
+@pytest.mark.parametrize("strict_translation", [True, False])
+def test_translating_run_mocked_renders_once(
+    generations: list[bool], strict_translation: bool
 ) -> None:
-    render_mocked(
+    # A translating run_mocked asks for the gaps after rendering: to raise on
+    # them (strict_translation) or to warn about them. Neither renders again.
+    run_mocked(
         "SELECT a FROM t",
         MOCKS,
         source_dialect="postgres",
-        target_dialect="duckdb",
-        strict_translation=True,
+        strict_translation=strict_translation,
         pretty=True,
     )
 

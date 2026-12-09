@@ -7,9 +7,9 @@ from typing import Any
 
 from sqlglot.dialects.dialect import Dialect
 from sqlglot.dialects.duckdb import DuckDB
+from sqlglot.dialects.sqlite import SQLite
 
 from .errors import (
-    DialectMismatchError,
     TranslationGapWarning,
     UnfaithfulTranslationError,
     UnmockedTableError,
@@ -41,7 +41,7 @@ def _guard_strict(plan: RewritePlan, strict: bool) -> None:
 
 
 def _guard_translation(
-    plan: RewritePlan, target_dialect: str | None, strict_translation: bool
+    plan: RewritePlan, target_dialect: str, strict_translation: bool
 ) -> None:
     """In strict-translation mode, raise if translating to `target_dialect`
     left any construct that couldn't be rendered faithfully (e.g. an integer
@@ -56,82 +56,65 @@ def _guard_translation(
         )
 
 
-def _is_duckdb_dialect(dialect: str) -> bool:
-    """Whether `dialect` names DuckDB, settings included
-    (``"duckdb, normalization_strategy = case_sensitive"``)."""
-    return isinstance(Dialect.get_or_raise(dialect), DuckDB)
+# The engines run_mocked recognizes from the connection: (module, class name,
+# sqlglot dialect name, sqlglot dialect class, how to name the engine in a
+# message). Only these two: a DB-API driver names a wire protocol, not a
+# dialect (psycopg reaches Postgres, Redshift and CockroachDB; pyodbc reaches
+# anything), so guessing from any other driver could translate into the wrong
+# dialect without a word.
+_ENGINES = (
+    ("duckdb", "DuckDBPyConnection", "duckdb", DuckDB, "your DuckDB connection"),
+    ("sqlite3", "Connection", "sqlite", SQLite, "your SQLite connection"),
+)
 
 
-def _is_duckdb_connection(connection: Any) -> bool:
-    """Whether `connection` is a DuckDB connection, without importing duckdb:
-    if the module isn't loaded, nothing can be one of its connections."""
-    duckdb = sys.modules.get("duckdb")
-    cls = getattr(duckdb, "DuckDBPyConnection", None)
-    return isinstance(cls, type) and isinstance(connection, cls)
+def _engine(connection: Any | None) -> tuple[str, type[Dialect], str] | None:
+    """The dialect of the engine `connection` reaches, when querytest can tell:
+    DuckDB for no connection (run_mocked opens an in-memory DuckDB database)
+    and for a DuckDB connection, SQLite for a `sqlite3.Connection`, else None.
 
-
-def _run_target(
-    source_dialect: str, target_dialect: str | None, connection: Any | None
-) -> tuple[str, bool]:
-    """The dialect `run_mocked` renders in, and whether querytest chose to
-    translate it on its own (the caller passed neither a connection nor a
-    target, and the source isn't DuckDB).
-
-    The default target is the engine querytest knows the SQL will meet. With
-    no `connection`, that is the in-memory DuckDB database, so the target
-    defaults to DuckDB, and a non-DuckDB target is refused: it would run
-    another dialect's SQL on DuckDB. With the caller's connection the engine
-    is the caller's to name, so the target defaults to `source_dialect`, except
-    that a DuckDB connection with a non-DuckDB source and no target is refused
-    for the same reason.
-    """
-    source_is_duckdb = _is_duckdb_dialect(source_dialect)
+    Never imports a driver: a module that isn't loaded has no connections."""
     if connection is None:
-        if target_dialect is None:
-            if source_is_duckdb:
-                return source_dialect, False
-            return "duckdb", True
-        if not _is_duckdb_dialect(target_dialect):
-            raise DialectMismatchError(
-                f"target_dialect is {target_dialect!r} but there is no "
-                "`connection`, so the query would run on an in-memory DuckDB "
-                f"database as {target_dialect} SQL. Leave target_dialect unset "
-                "(or set it to 'duckdb') to translate to DuckDB, or pass "
-                f"`connection=` to a {target_dialect} database. To run "
-                f"{target_dialect} SQL on DuckDB untranslated on purpose, pass "
-                "your own `connection=duckdb.connect()`."
-            )
-        return target_dialect, False
-    if (
-        target_dialect is None
-        and not source_is_duckdb
-        and _is_duckdb_connection(connection)
-    ):
-        raise DialectMismatchError(
-            f"source_dialect is {source_dialect!r} but `connection` is a DuckDB "
-            "connection and target_dialect is None, so the query would run on "
-            f"DuckDB as {source_dialect} SQL, untranslated. Set "
-            "target_dialect='duckdb' to translate."
-        )
-    return target_dialect or source_dialect, False
+        return "duckdb", DuckDB, "an in-memory DuckDB database (no `connection`)"
+    for module, cls_name, dialect, dialect_cls, where in _ENGINES:
+        cls = getattr(sys.modules.get(module), cls_name, None)
+        if isinstance(cls, type) and isinstance(connection, cls):
+            return dialect, dialect_cls, where
+    return None
 
 
-def _warn_default_translation(
-    plan: RewritePlan, source_dialect: str, target_dialect: str
+def _run_target(source_dialect: str, connection: Any | None) -> tuple[str, str | None]:
+    """The dialect `run_mocked` renders in, and, when that is a translation,
+    where the query runs (for messages); None when nothing is translated.
+
+    A source already in the engine's dialect keeps its own dialect string, so
+    its settings (``"duckdb, normalization_strategy = case_sensitive"``)
+    still apply. A connection querytest doesn't recognize is taken to speak
+    `source_dialect`."""
+    engine = _engine(connection)
+    if engine is None:
+        return source_dialect, None
+    dialect, dialect_cls, where = engine
+    if isinstance(Dialect.get_or_raise(source_dialect), dialect_cls):
+        return source_dialect, None
+    return dialect, where
+
+
+def _warn_translation_gaps(
+    plan: RewritePlan, source_dialect: str, target_dialect: str, where: str
 ) -> None:
-    """On the default path, where querytest translated to DuckDB without being
-    asked, say so if the translation left gaps."""
+    """Say so when the translation run_mocked made left gaps: the caller never
+    asked for one."""
     gaps = plan.translation_gaps(target_dialect)
     if not gaps:
         return
     warnings.warn(
-        f"run_mocked() has no `connection`, so it translated this "
-        f"{source_dialect} query to DuckDB to run it, and these constructs may "
-        f"not keep their {source_dialect} meaning: "
+        f"run_mocked() runs this query on {where}, so it translated it from "
+        f"{source_dialect} to {target_dialect}, and these constructs may not "
+        f"keep their {source_dialect} meaning: "
         + "; ".join(sorted(gaps))
-        + ". Pass strict_translation=True to raise instead, "
-        "target_dialect='duckdb' to say the translation is intended, or "
-        f"`connection=` to run on a {source_dialect} database.",
+        + ". Pass strict_translation=True to raise instead, or "
+        f"`connection=` to a {source_dialect} database to run it untranslated.",
         TranslationGapWarning,
         # Attribute the warning to the caller's line, not querytest's.
         skip_file_prefixes=(os.path.dirname(__file__),),
@@ -142,50 +125,43 @@ def render_mocked(
     sql: str,
     mocks: dict[str, list[dict[str, Any]]],
     source_dialect: str,
-    target_dialect: str | None = None,
+    *,
     schemas: dict[str, dict[str, SchemaType]] | None = None,
     strict: bool = False,
-    strict_translation: bool = False,
     select_cte: str | None = None,
-    *,
     pretty: bool = False,
 ) -> str:
     """Rewrite `sql`, replacing each mocked table with a CTE built from its rows.
 
     The rewritten SQL is self-contained — no DB state is required to run it.
-    Returns a string in `target_dialect`. querytest can't know which engine
-    you will run the string on, so `target_dialect` defaults to
-    `source_dialect`: nothing is translated unless you name a target.
+    It is rendered in `source_dialect`: `render_mocked` rewrites, it does not
+    translate. To render the rewritten query in another dialect, use
+    ``analyze(...).to_sql(dialect)``, and ``analyze(...).translation_gaps(dialect)``
+    for what that translation could not keep faithful.
 
     With `strict=True`, raises `UnmockedTableError` if any mock key matched
     no table in the query, or `UnusedSchemaError` if any schema key has no
-    mock of that name. With `strict_translation=True`, raises
-    `UnfaithfulTranslationError` if translating to `target_dialect` left a
-    construct that couldn't be rendered faithfully. With `select_cte`, returns
-    the rows of that top-level CTE instead of the query's final SELECT, raising
-    `UnknownCTEError` if no such CTE exists. For richer introspection — which
-    tables were mocked vs passed through, which CTEs are selectable, or which
-    translation gaps remain — use `analyze` and inspect the `RewritePlan`.
-    With `pretty=True`, the SQL is formatted over multiple lines.
+    mock of that name. With `select_cte`, returns the rows of that top-level
+    CTE instead of the query's final SELECT, raising `UnknownCTEError` if no
+    such CTE exists. For richer introspection — which tables were mocked vs
+    passed through, which CTEs are selectable — use `analyze` and inspect the
+    `RewritePlan`. With `pretty=True`, the SQL is formatted over multiple lines.
     """
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
     _guard_strict(plan, strict)
-    sql_out = plan.to_sql(target_dialect, select_cte=select_cte, pretty=pretty)
-    _guard_translation(plan, target_dialect, strict_translation)
-    return sql_out
+    return plan.to_sql(select_cte=select_cte, pretty=pretty)
 
 
 def run_mocked(
     sql: str,
     mocks: dict[str, list[dict[str, Any]]],
     source_dialect: str,
-    target_dialect: str | None = None,
+    *,
     schemas: dict[str, dict[str, SchemaType]] | None = None,
     strict: bool = False,
     strict_translation: bool = False,
     select_cte: str | None = None,
     connection: Any | None = None,
-    *,
     pretty: bool = False,
 ) -> list[dict]:
     """Rewrite `sql` against `mocks`, execute it, and return the result rows.
@@ -196,34 +172,28 @@ def run_mocked(
     `querytest[duckdb]` extra: without it, a `ModuleNotFoundError` names the
     extra. Returns a list of row-dicts.
 
-    `target_dialect` defaults to the engine querytest knows the SQL will run
-    on. With no `connection` that is DuckDB, so a query in another
-    `source_dialect` is translated to DuckDB (as far as sqlglot and querytest
-    can translate it faithfully), and a non-DuckDB `target_dialect` raises
-    `DialectMismatchError`. If that translation leaves gaps and
-    `strict_translation` is False, a `TranslationGapWarning` names them. With
-    your own `connection`, `target_dialect` defaults to `source_dialect`: you
-    know the engine, so name the target if it differs. A DuckDB `connection`
-    with a non-DuckDB `source_dialect` and no `target_dialect` raises
-    `DialectMismatchError`.
+    The query is rendered in the dialect of the database it runs on, worked
+    out from `connection`: DuckDB with no `connection` or a DuckDB connection,
+    SQLite for a `sqlite3.Connection`. A query in another `source_dialect` is
+    translated to that dialect, as far as sqlglot and querytest can translate
+    it faithfully. Any other connection is taken to speak `source_dialect`,
+    and nothing is translated. If a translation leaves gaps, a
+    `TranslationGapWarning` names them; with `strict_translation=True`,
+    `UnfaithfulTranslationError` is raised instead.
 
     With `strict=True`, raises `UnmockedTableError` if any mock key matched
     no table in the query, or `UnusedSchemaError` if any schema key has no
-    mock of that name. With `strict_translation=True`, raises
-    `UnfaithfulTranslationError` if translating to `target_dialect` left a
-    construct that couldn't be rendered faithfully. With `select_cte`, returns
-    the rows of that top-level CTE instead of the query's final SELECT, raising
-    `UnknownCTEError` if no such CTE exists. Tables you deliberately leave
-    unmocked pass through to `connection` unchanged. With `pretty=True`, the
-    executed SQL is formatted over multiple lines (useful in driver logs).
+    mock of that name. With `select_cte`, returns the rows of that top-level
+    CTE instead of the query's final SELECT, raising `UnknownCTEError` if no
+    such CTE exists. Tables you deliberately leave unmocked pass through to
+    `connection` unchanged. With `pretty=True`, the executed SQL is formatted
+    over multiple lines (useful in driver logs).
     """
-    target, translated_by_default = _run_target(
-        source_dialect, target_dialect, connection
-    )
+    target, where = _run_target(source_dialect, connection)
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
     _guard_strict(plan, strict)
     sql_out = plan.to_sql(target, select_cte=select_cte, pretty=pretty)
     _guard_translation(plan, target, strict_translation)
-    if translated_by_default and not strict_translation:
-        _warn_default_translation(plan, source_dialect, target)
+    if where is not None and not strict_translation:
+        _warn_translation_gaps(plan, source_dialect, target, where)
     return _execute(sql_out, connection)
