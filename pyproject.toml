@@ -22,10 +22,10 @@ Changelog = "https://github.com/joekirincic/querytest-py/blob/main/CHANGELOG.md"
 # Only run_mocked() with no `connection` needs DuckDB; the rewrite does not.
 # DuckDB 1.x needs pytz to return a TIMESTAMPTZ value to Python (2.x uses
 # zoneinfo); without it, fetching one raises "Required module 'pytz' failed
-# to import".
+# to import". 2018.4 is the oldest pytz that imports on Python 3.10+.
 duckdb = [
     "duckdb>=1.5.2",
-    "pytz>=2026.6",
+    "pytz>=2018.4",
 ]
 
 [build-system]

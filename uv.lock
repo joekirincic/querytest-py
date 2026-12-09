@@ -1588,7 +1588,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "duckdb", marker = "extra == 'duckdb'", specifier = ">=1.5.2" },
-    { name = "pytz", marker = "extra == 'duckdb'", specifier = ">=2026.6" },
+    { name = "pytz", marker = "extra == 'duckdb'", specifier = ">=2018.4" },
     { name = "sqlglot", specifier = ">=30.7.0" },
 ]
 provides-extras = ["duckdb"]
