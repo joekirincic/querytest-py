@@ -64,6 +64,33 @@ class LargeMockWarning(UserWarning):
     """
 
 
+class TranslationGapWarning(UserWarning):
+    """Warns that `run_mocked` translated a query to DuckDB on its own
+    initiative and the translation left gaps.
+
+    Raised only on the default path: no `connection`, no `target_dialect`,
+    and a `source_dialect` that isn't DuckDB, so querytest translated to
+    DuckDB without being asked. The listed constructs may not keep their
+    meaning (see `RewritePlan.translation_gaps`). Pass
+    ``strict_translation=True`` to raise `UnfaithfulTranslationError`
+    instead, ``target_dialect="duckdb"`` to say the translation is intended,
+    or ``connection=`` to run on an engine of the source dialect. Not a
+    `QuerytestError`: the query still runs.
+    """
+
+
+class DialectMismatchError(QuerytestError, ValueError):
+    """Raised by `run_mocked` when the SQL would reach DuckDB in another
+    dialect without being translated.
+
+    Two cases: no `connection` (so the query runs on an in-memory DuckDB
+    database) with a `target_dialect` that isn't DuckDB; or a DuckDB
+    `connection` with a `source_dialect` that isn't DuckDB and no
+    `target_dialect`. Set ``target_dialect="duckdb"`` to translate, or pass a
+    connection to an engine of the dialect you meant. Also a `ValueError`.
+    """
+
+
 class MockKeyError(QuerytestError, ValueError):
     """Raised by `analyze` when a key of `mocks` or `schemas` can't be used.
 

@@ -36,11 +36,20 @@ rows = run_mocked(
 # [{'user_id': 1, 'n': 2}, {'user_id': 2, 'n': 1}]
 ```
 
-By default, `run_mocked` executes the rewritten query against a fresh in-memory
-DuckDB connection, which is what the `duckdb` extra is for. Pass `connection=`
-to run against your own DB-API 2.0 connection (Postgres via `psycopg`, SQLite
-via the standard library, etc.) so dialect-specific functions and types behave
-as they would in production.
+With no `connection=`, `run_mocked` runs the rewritten query on a fresh
+in-memory DuckDB database, which is what the `duckdb` extra is for. Because
+querytest knows the SQL will meet DuckDB, it first translates the query from
+your `source_dialect` to DuckDB, so your dialect's semantics carry over as far
+as the translation can provide them: Postgres `7 / 2` is still `3`, and
+BigQuery still sorts `NULL` first. Where the translation can't promise that, a
+`TranslationGapWarning` names the construct (see
+[Dialect translation](#dialect-translation)).
+
+Pass `connection=` to run against your own DB-API 2.0 connection (Postgres via
+`psycopg`, SQLite via the standard library, etc.) so dialect-specific functions
+and types behave exactly as they would in production. With your own
+connection, querytest doesn't know the engine, so the query is rendered in
+`source_dialect` unless you set `target_dialect`.
 
 ## Pinning column types with a schema
 
@@ -58,7 +67,6 @@ run_mocked(
     mocks={"orders": [{"amount": "19.99", "placed_on": "2024-01-31"}]},
     schemas={"orders": {"amount": "NUMERIC(18, 2)", "placed_on": SqlglotType.DATE}},
     source_dialect="postgres",
-    target_dialect="duckdb",
 )
 ```
 
@@ -130,9 +138,13 @@ that much data, load it into a table and leave the table unmocked.
 
 ## Dialect translation
 
-Set `target_dialect` on `render_mocked` / `run_mocked` to translate a query from
-its `source_dialect` to another engine — for example, write Postgres- or
-Redshift-flavored SQL and run it against DuckDB. The conversion is delegated to
+`target_dialect` defaults to the engine querytest knows the SQL will run on:
+DuckDB when `run_mocked` opens its own connection, and otherwise (for
+`render_mocked`, `analyze(...).to_sql()`, or `run_mocked` with your
+`connection=`) `source_dialect`, since only you know the engine. Set
+`target_dialect` to translate a query to another engine yourself, for example
+to render Postgres- or Redshift-flavored SQL for DuckDB. The conversion is
+delegated to
 `sqlglot`'s transpiler, with a few targeted fixes where sqlglot would translate
 unfaithfully. For instance, Postgres/Redshift integer division (`7 / 2 = 3`)
 silently becomes true division (`3.5`) on DuckDB; querytest rewrites it to `//`
@@ -145,7 +157,16 @@ construct is left as rendered and reported as a translation gap, instead of
 sqlglot logging a warning. Pass
 `strict_translation=True` to raise `UnfaithfulTranslationError` rather than
 translate such a construct silently, or inspect
-`analyze(...).translation_gaps(target)` to see them.
+`analyze(...).translation_gaps(target)` to see them. When `run_mocked` translated
+to DuckDB on its own (no `connection`, no `target_dialect`), it also emits a
+`TranslationGapWarning` naming the gaps, since you didn't ask for a
+translation; setting `target_dialect="duckdb"` says you did.
+
+Two combinations would run one dialect's SQL on DuckDB untranslated, and raise
+`DialectMismatchError` instead: no `connection` with a `target_dialect` that
+isn't DuckDB, and a DuckDB `connection` with a non-DuckDB `source_dialect` and
+no `target_dialect`. To run untranslated on purpose, pass your own
+`connection=duckdb.connect()` and name the `target_dialect`.
 
 Translation fidelity is guarded by a stress-test suite that replays a catalog of
 Postgres/Redshift constructs against DuckDB and compares results to *goldens*

@@ -5,6 +5,41 @@ All notable changes to querytest are documented here. The format follows
 uses [Semantic Versioning](https://semver.org/) (pre-1.0: a minor bump may
 break).
 
+## [Unreleased]
+
+### Breaking
+
+- **`run_mocked` with no `connection` now translates the query to DuckDB.**
+  Before, `target_dialect` defaulted to `source_dialect` everywhere, so a
+  Postgres, BigQuery or Snowflake query ran on the in-memory DuckDB database
+  untranslated: sometimes an error, sometimes a silently wrong result that no
+  strict flag caught (Postgres `7 / 2` returned `3.5`, BigQuery's
+  `ORDER BY x` put `NULL` last). `target_dialect` now defaults to `"duckdb"`
+  on that path, so your dialect's semantics carry over as far as the
+  translation provides them, and `strict_translation` and `translation_gaps`
+  apply. A DuckDB `source_dialect` is unaffected. To keep the old behaviour,
+  pass `connection=duckdb.connect()` and `target_dialect` set to your source
+  dialect. (#25)
+- **`run_mocked` raises the new `DialectMismatchError`** where the SQL would
+  reach DuckDB in another dialect without your asking for it: no `connection`
+  with a `target_dialect` that isn't DuckDB, or a DuckDB `connection` with a
+  non-DuckDB `source_dialect` and no `target_dialect`. Set
+  `target_dialect="duckdb"` to translate. `DialectMismatchError` is a
+  `ValueError`. (#25)
+
+### Added
+
+- `TranslationGapWarning` (a `UserWarning`): when `run_mocked` translated to
+  DuckDB on its own (no `connection`, no `target_dialect`) and the
+  translation left gaps, it warns, naming them, unless
+  `strict_translation=True`, which raises as before. Setting
+  `target_dialect="duckdb"` says the translation is intended and silences it.
+  (#25)
+
+`render_mocked`, `RewritePlan.to_sql` and `run_mocked` with your own non-DuckDB
+connection don't know which engine runs the SQL, and still render in
+`source_dialect` by default.
+
 ## [0.2.0] - 2026-12-06
 
 ### Breaking

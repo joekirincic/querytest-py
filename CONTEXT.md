@@ -113,7 +113,17 @@ mock key (`MockKeyError`) or a bad schema type (`SchemaTypeError`). Policy is
 the caller's to decide.
 
 **Dialect** — a SQL dialect understood by sqlglot. `source_dialect` parses the
-query; `target_dialect` (defaulting to source) renders the output.
+query; `target_dialect` renders the output. The target defaults to the engine
+querytest knows the SQL will meet: DuckDB for `run_mocked` with no
+`connection` (the **default connection**); `source_dialect` everywhere else
+(`render_mocked`, `RewritePlan.to_sql`, `run_mocked` with the caller's
+connection), since there the engine is the caller's to name.
+
+**Dialect mismatch** — SQL about to reach DuckDB in another dialect without
+the caller having asked for that: no `connection` with a non-DuckDB
+`target_dialect`, or a DuckDB `connection` with a non-DuckDB `source_dialect`
+and no `target_dialect`. `run_mocked` raises `DialectMismatchError` (the R
+package's `querytest_dialect_mismatch_error` covers the second case).
 
 ## Translation
 
@@ -139,7 +149,10 @@ sqlglot sees mock columns' types (from the schema's CAST or the literal values)
 for this, so a construct on a mocked column is flagged as it would be on a
 typed literal. When
 source and target are the same dialect nothing is translated, so there are no
-gaps.
+gaps. When `run_mocked` translated to DuckDB by default (no `connection`, no
+`target_dialect`) and `strict_translation` is off, it emits a
+`TranslationGapWarning` naming the gaps, since the caller never asked for a
+translation.
 
 **Remediation class** — how a Translation gap is resolved. **R0** faithful (no
 gap). **R1** a sqlglot bug, fixable upstream. **R2** a sqlglot gap querytest can

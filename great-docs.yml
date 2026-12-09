@@ -104,7 +104,9 @@ reference:
       - UnusedSchemaError
       - UnknownCTEError
       - UnfaithfulTranslationError
+      - DialectMismatchError
       - LargeMockWarning
+      - TranslationGapWarning
 
 # Site Settings
 # -------------

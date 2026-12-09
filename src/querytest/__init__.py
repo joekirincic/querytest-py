@@ -4,6 +4,7 @@ from importlib.metadata import version as _version
 from .api import render_mocked, run_mocked
 from .errors import (
     AmbiguousTypeError,
+    DialectMismatchError,
     LargeMockWarning,
     MissingSchemaError,
     MockKeyError,
@@ -12,6 +13,7 @@ from .errors import (
     MultipleStatementsError,
     QuerytestError,
     SchemaTypeError,
+    TranslationGapWarning,
     UnfaithfulTranslationError,
     UnknownCTEError,
     UnmockedTableError,
@@ -28,6 +30,7 @@ except PackageNotFoundError:  # running from a source tree that isn't installed
 
 __all__ = [
     "AmbiguousTypeError",
+    "DialectMismatchError",
     "LargeMockWarning",
     "MissingSchemaError",
     "MockKeyError",
@@ -39,6 +42,7 @@ __all__ = [
     "SchemaType",
     "SchemaTypeError",
     "SqlglotType",
+    "TranslationGapWarning",
     "UnfaithfulTranslationError",
     "UnknownCTEError",
     "UnmockedTableError",
