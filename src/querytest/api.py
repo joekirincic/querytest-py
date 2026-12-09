@@ -102,7 +102,11 @@ def run_mocked(
     the self-contained statement via DB-API on `connection`. If `connection`
     is None, a fresh in-memory DuckDB connection is used, which needs the
     `querytest[duckdb]` extra: without it, a `ModuleNotFoundError` names the
-    extra. Returns a list of row-dicts.
+    extra. Its session time zone is UTC, whatever the machine's zone; for
+    another zone, pass your own DuckDB connection after running
+    `SET TimeZone` on it. A DuckDB connection runs the query itself rather
+    than through `cursor()`, so its session settings and TEMP tables apply.
+    Returns a list of row-dicts.
 
     With `strict=True`, raises `UnmockedTableError` if any mock key matched
     no table in the query, or `UnusedSchemaError` if any schema key has no

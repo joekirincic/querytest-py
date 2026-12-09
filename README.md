@@ -42,6 +42,32 @@ to run against your own DB-API 2.0 connection (Postgres via `psycopg`, SQLite
 via the standard library, etc.) so dialect-specific functions and types behave
 as they would in production.
 
+## Time zones
+
+The default DuckDB connection runs with its session time zone set to UTC,
+whatever the machine's zone, so a test gives the same rows on a laptop and in
+CI. The session zone matters for zone-aware timestamps: DuckDB's
+`TIMESTAMPTZ`, which BigQuery `TIMESTAMP`, Postgres `TIMESTAMPTZ` and
+Snowflake `TIMESTAMP_TZ` translate to. `DATE(ts)`, `EXTRACT(HOUR FROM ts)`
+and `date_trunc` on one work in UTC, and it comes back as an aware `datetime`
+in UTC. A `TIMESTAMP` without a zone does not depend on the session zone until
+it is cast to `TIMESTAMPTZ`.
+
+To use another zone, pass your own DuckDB connection with that zone set.
+querytest runs the query on that connection itself, so its settings and its
+`TEMP` tables apply:
+
+```python
+import duckdb
+
+con = duckdb.connect()
+con.execute("SET TimeZone = 'America/New_York'")
+run_mocked(sql, mocks, "bigquery", target_dialect="duckdb", connection=con)
+```
+
+Any other connection you pass runs in whatever zone its session has; querytest
+does not change it.
+
 ## Pinning column types with a schema
 
 Without a schema, each mock value is emitted as a bare literal and the engine
