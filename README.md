@@ -5,6 +5,10 @@ from Python-supplied mock data. The rewritten query is self-contained, so
 it runs against any DB-API connection — or just gets handed off to your
 own engine as a string.
 
+Once the quick start below works, [Testing with
+pytest](https://joekirincic.github.io/querytest-py/user-guide/testing-with-pytest.html)
+shows how to set up a test suite: a shared `conftest.py`, `.sql` files, and CI.
+
 ## Install
 
 ```bash
