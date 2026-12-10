@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import warnings
 from collections import Counter
+from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 import sqlglot
@@ -63,7 +64,7 @@ class RewritePlan:
         self,
         tree: exp.Expression,
         source_dialect: str,
-        norm_mocks: dict[str, list[dict[str, Any]]],
+        norm_mocks: dict[str, Sequence[Mapping[str, Any]]],
         norm_schemas: dict[str, dict[str, exp.DataType]],
         mocked_order: list[str],
         passthrough: frozenset[str],
@@ -350,7 +351,7 @@ def _resolve_schema(label: str, schema: Any, dialect: str) -> dict[str, exp.Data
     parsed in `dialect`. Anything else raises `SchemaTypeError` naming the
     table (as the user wrote its key), the column and the value.
     """
-    if not isinstance(schema, dict):
+    if not isinstance(schema, Mapping):
         raise SchemaTypeError(
             f"schemas key {label!r} must map column names to types; got "
             f"{type(schema).__name__}.",
@@ -383,7 +384,7 @@ def _resolve_schema(label: str, schema: Any, dialect: str) -> dict[str, exp.Data
 
 
 def _normalize_keys[V](
-    mapping: dict[str, V], dialect: str, argument: str
+    mapping: Mapping[str, V], dialect: str, argument: str
 ) -> tuple[dict[str, V], dict[str, str]]:
     """Key `mapping` by normalized name, and map each normalized name back to
     the key as the user wrote it.
@@ -410,9 +411,9 @@ def _normalize_keys[V](
 
 def analyze(
     sql: str,
-    mocks: dict[str, list[dict[str, Any]]],
+    mocks: Mapping[str, Sequence[Mapping[str, object]]],
     source_dialect: str,
-    schemas: dict[str, dict[str, SchemaType]] | None = None,
+    schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
 ) -> RewritePlan:
     """Analyse `sql` against `mocks`, returning a `RewritePlan`.
 
