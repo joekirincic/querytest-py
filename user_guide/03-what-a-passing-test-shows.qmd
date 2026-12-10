@@ -2,8 +2,9 @@
 title: What a passing test shows
 ---
 
-A passing test shows one thing: for the mock rows you wrote, the query
-returned the rows you expected on the engine that ran it. That engine is
+querytest tests `SELECT` statements. A passing test shows one thing: for the
+mock rows you wrote, the query returned the rows you expected on the engine
+that ran it. That engine is
 usually DuckDB, running your query after translation from your dialect. This
 page lists what a green test does not cover, so you know where to look when
 production disagrees.
