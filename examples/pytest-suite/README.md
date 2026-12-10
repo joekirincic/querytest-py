@@ -2,7 +2,11 @@
 
 The project behind the [Testing with
 pytest](https://joekirincic.github.io/querytest-py/user-guide/testing-with-pytest.html)
-guide. It installs querytest from PyPI, like any project that uses it.
+guide.
+
+It runs against the querytest code in this repository: `[tool.uv.sources]` in
+`pyproject.toml` points at `../..`. When you copy it into your own project,
+delete that table, so querytest comes from PyPI.
 
 ```bash
 uv lock          # once; commit uv.lock in your own project

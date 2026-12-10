@@ -9,5 +9,10 @@ dependencies = []
 dev = [
     "psycopg[binary]>=3.3.10",
     "pytest>=9.2.0",
-    "querytest[duckdb]>=0.2.0",
+    "querytest[duckdb]",
 ]
+
+# This example runs against the querytest code in this repository. In your own
+# project, leave this table out to install querytest from PyPI.
+[tool.uv.sources]
+querytest = { path = "../..", editable = true }

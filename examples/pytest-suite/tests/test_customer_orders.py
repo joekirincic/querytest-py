@@ -6,11 +6,11 @@ ORDERS = [
 ]
 
 
-def test_one_customers_orders_newest_first(run_sql):
-    rows = run_sql(
+def test_one_customers_orders_newest_first(run_sql_with_params):
+    rows = run_sql_with_params(
         "customer_orders",
         mocks={"shop.orders": ORDERS},
-        schemas={"shop.orders": {"created_at": "TIMESTAMP"}},
         params={"customer_id": 7},
+        schemas={"shop.orders": {"created_at": "TIMESTAMP"}},
     )
     assert rows == [{"id": 3, "status": "pending"}, {"id": 1, "status": "paid"}]

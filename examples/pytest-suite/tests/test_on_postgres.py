@@ -1,16 +1,25 @@
 """Tests on a real Postgres. Skipped unless DATABASE_URL is set."""
 
-ORDERS = [
-    {"id": 1, "customer_id": 7, "status": "paid", "created_at": "2024-03-01"},
-    {"id": 2, "customer_id": 8, "status": "paid", "created_at": "2024-03-02"},
-]
+from datetime import date
+from decimal import Decimal
 
 
-def test_customer_orders_on_postgres(run_sql_on_postgres):
+def test_revenue_on_postgres(run_sql_on_postgres):
+    late_order = {
+        "id": 1,
+        "status": "paid",
+        "created_at": "2024-03-01 23:30:00+00",
+        "amount": "20.00",
+    }
     rows = run_sql_on_postgres(
-        "customer_orders",
-        mocks={"shop.orders": ORDERS},
-        schemas={"shop.orders": {"created_at": "TIMESTAMP"}},
-        params={"customer_id": 7},
+        "daily_revenue",
+        mocks={
+            "shop.orders": [late_order],
+            "shop.refunds": [{"order_id": 1, "amount": "2.50"}],
+        },
+        schemas={
+            "shop.orders": {"created_at": "TIMESTAMPTZ", "amount": "NUMERIC(10, 2)"},
+            "shop.refunds": {"amount": "NUMERIC(10, 2)"},
+        },
     )
-    assert rows == [{"id": 1, "status": "paid"}]
+    assert rows == [{"day": date(2024, 3, 1), "revenue": Decimal("17.50")}]

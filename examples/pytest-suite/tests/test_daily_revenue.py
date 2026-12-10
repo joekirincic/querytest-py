@@ -58,8 +58,8 @@ def test_refunds_are_summed_per_order(run_sql):
     assert rows == [{"order_id": 1, "refunded": Decimal("2.50")}]
 
 
-def test_rewritten_sql(render_sql, snapshot):
-    sql = render_sql(
+def test_rewritten_sql(snapshot):
+    snapshot(
         "daily_revenue",
         mocks={
             "shop.orders": [order(1, "2024-03-01 09:00:00+00", "20.00")],
@@ -67,4 +67,3 @@ def test_rewritten_sql(render_sql, snapshot):
         },
         schemas=SCHEMAS,
     )
-    snapshot("daily_revenue", sql)

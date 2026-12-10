@@ -3,7 +3,7 @@ from pathlib import Path
 
 import duckdb
 import pytest
-from querytest import render_mocked
+from querytest import analyze, run_mocked
 
 SQL_DIR = Path(__file__).parent.parent / "sql"
 SNAPSHOT_DIR = Path(__file__).parent / "snapshots"
@@ -12,66 +12,75 @@ SNAPSHOT_DIR = Path(__file__).parent / "snapshots"
 SOURCE_DIALECT = "postgres"
 
 
-def render(name, mocks, target_dialect, *, schemas=None, select_cte=None):
-    """sql/<name>.sql with its tables replaced by mocks, in `target_dialect`."""
-    return render_mocked(
-        (SQL_DIR / f"{name}.sql").read_text(),
-        mocks,
-        SOURCE_DIALECT,
-        target_dialect=target_dialect,
-        schemas=schemas,
-        strict=True,
-        strict_translation=True,
-        select_cte=select_cte,
-        pretty=True,
+def load_sql(name):
+    return (SQL_DIR / f"{name}.sql").read_text()
+
+
+def duckdb_sql(name, mocks, *, schemas=None, select_cte=None):
+    """The SQL that run_sql runs on DuckDB, formatted for reading."""
+    plan = analyze(
+        load_sql(name), mocks, source_dialect=SOURCE_DIALECT, schemas=schemas
     )
-
-
-def make_runner(connection, target_dialect):
-    def run(name, mocks, *, schemas=None, select_cte=None, params=None):
-        sql = render(
-            name, mocks, target_dialect, schemas=schemas, select_cte=select_cte
-        )
-        print(sql)  # pytest shows captured output only when a test fails
-        cursor = connection.cursor()
-        cursor.execute(sql, params)
-        columns = [d[0] for d in cursor.description]
-        return [dict(zip(columns, row)) for row in cursor.fetchall()]
-
-    return run
+    return plan.to_sql("duckdb", select_cte=select_cte, pretty=True)
 
 
 @pytest.fixture(scope="session")
 def duckdb_connection():
     connection = duckdb.connect()
-    # GLOBAL: each query runs on connection.cursor(), which in DuckDB is a
-    # new connection that doesn't inherit a plain SET.
-    connection.execute("SET GLOBAL TimeZone = 'UTC'")
+    # A connection you open uses the machine's time zone; pin it.
+    connection.execute("SET TimeZone = 'UTC'")
     yield connection
     connection.close()
 
 
 @pytest.fixture
 def run_sql(duckdb_connection):
-    return make_runner(duckdb_connection, "duckdb")
+    def run(name, mocks, *, schemas=None, select_cte=None):
+        # run_mocked doesn't show the SQL it ran (#33), so print the same
+        # query. pytest shows captured output only when a test fails.
+        print(duckdb_sql(name, mocks, schemas=schemas, select_cte=select_cte))
+        return run_mocked(
+            load_sql(name),
+            mocks,
+            SOURCE_DIALECT,
+            schemas=schemas,
+            select_cte=select_cte,
+            strict=True,
+            strict_translation=True,
+            connection=duckdb_connection,
+        )
+
+    return run
 
 
 @pytest.fixture
-def render_sql():
-    def render_for_duckdb(name, mocks, **kwargs):
-        return render(name, mocks, "duckdb", **kwargs)
+def run_sql_with_params(duckdb_connection):
+    """For queries with bind parameters, which run_mocked can't pass yet (#30)."""
 
-    return render_for_duckdb
+    def run(name, mocks, params, *, schemas=None):
+        plan = analyze(
+            load_sql(name), mocks, source_dialect=SOURCE_DIALECT, schemas=schemas
+        )
+        assert not plan.unused_mocks, f"mocks that match no table: {plan.unused_mocks}"
+        assert not plan.translation_gaps("duckdb"), plan.translation_gaps("duckdb")
+        sql = plan.to_sql("duckdb", pretty=True)
+        print(sql)
+        cursor = duckdb_connection.execute(sql, params)
+        columns = [d[0] for d in cursor.description]
+        return [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+    return run
 
 
 @pytest.fixture
 def snapshot():
-    def check(name, text):
+    def check(name, mocks, *, schemas=None):
+        sql = duckdb_sql(name, mocks, schemas=schemas) + "\n"
         path = SNAPSHOT_DIR / f"{name}.sql"
         if os.environ.get("UPDATE_SNAPSHOTS"):
-            path.write_text(text + "\n")
+            path.write_text(sql)
         assert path.exists(), "no snapshot yet: rerun with UPDATE_SNAPSHOTS=1"
-        assert path.read_text() == text + "\n"
+        assert path.read_text() == sql
 
     return check
 
@@ -92,4 +101,14 @@ def postgres_connection():
 
 @pytest.fixture
 def run_sql_on_postgres(postgres_connection):
-    return make_runner(postgres_connection, "postgres")
+    def run(name, mocks, *, schemas=None):
+        return run_mocked(
+            load_sql(name),
+            mocks,
+            SOURCE_DIALECT,
+            schemas=schemas,
+            strict=True,
+            connection=postgres_connection,
+        )
+
+    return run
