@@ -76,8 +76,12 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
 ## API
 
 - `run_mocked(sql, mocks, source_dialect, *, schemas, strict,
-  strict_translation, select_cte, connection, pretty)`: run the rewritten
-  query and return a `list[dict]` of rows.
+  strict_translation, select_cte, connection, params, pretty)`: run the
+  rewritten query and return a `list[dict]` of rows. `params` holds the
+  values for the query's placeholders, passed to the driver as given.
+- `assert_query_result(sql, mocks, expected, source_dialect, *, ...,
+  ignore_row_order, ignore_col_order)`: run it and assert the rows equal
+  `expected`; a failure shows the rows that differ and the SQL that ran.
 - `render_mocked(sql, mocks, source_dialect, *, schemas, strict, select_cte,
   pretty)`: the rewritten SQL, in `source_dialect`.
 - `analyze(sql, mocks, source_dialect, schemas)`: a `RewritePlan` with
@@ -90,4 +94,6 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
 ## More
 
 - Guide: https://joekirincic.github.io/querytest-py/user-guide/testing-with-pytest.html
+- Dialect names: https://joekirincic.github.io/querytest-py/user-guide/dialects.html
+- What a passing test shows: https://joekirincic.github.io/querytest-py/user-guide/what-a-passing-test-shows.html
 - Reference: https://joekirincic.github.io/querytest-py/reference/

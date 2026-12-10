@@ -11,8 +11,8 @@ def order(id, created_at, amount, status="paid"):
     return {"id": id, "status": status, "created_at": created_at, "amount": amount}
 
 
-def test_revenue_is_net_of_refunds(run_sql):
-    rows = run_sql(
+def test_revenue_is_net_of_refunds(check_sql):
+    check_sql(
         "daily_revenue",
         mocks={
             "shop.orders": [
@@ -25,25 +25,25 @@ def test_revenue_is_net_of_refunds(run_sql):
                 {"order_id": 1, "amount": "1.00"},
             ],
         },
+        expected=[{"day": date(2024, 3, 1), "revenue": Decimal("22.50")}],
         schemas=SCHEMAS,
     )
-    assert rows == [{"day": date(2024, 3, 1), "revenue": Decimal("22.50")}]
 
 
-def test_days_are_utc_days(run_sql):
-    rows = run_sql(
+def test_days_are_utc_days(check_sql):
+    check_sql(
         "daily_revenue",
         mocks={
             "shop.orders": [order(1, "2024-03-01 23:30:00+00", "10.00")],
             "shop.refunds": [],
         },
+        expected=[{"day": date(2024, 3, 1), "revenue": Decimal("10.00")}],
         schemas=SCHEMAS,
     )
-    assert rows == [{"day": date(2024, 3, 1), "revenue": Decimal("10.00")}]
 
 
-def test_refunds_are_summed_per_order(run_sql):
-    rows = run_sql(
+def test_refunds_are_summed_per_order(check_sql):
+    check_sql(
         "daily_revenue",
         mocks={
             "shop.orders": [order(1, "2024-03-01 09:00:00+00", "20.00")],
@@ -52,10 +52,10 @@ def test_refunds_are_summed_per_order(run_sql):
                 {"order_id": 1, "amount": "1.00"},
             ],
         },
+        expected=[{"order_id": 1, "refunded": Decimal("2.50")}],
         schemas=SCHEMAS,
         select_cte="refunds_by_order",
     )
-    assert rows == [{"order_id": 1, "refunded": Decimal("2.50")}]
 
 
 def test_rewritten_sql(snapshot):

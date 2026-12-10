@@ -28,6 +28,11 @@ target:
 | Trino, Presto, Athena, Oracle | | `TIMESTAMP WITH TIME ZONE`, which keeps each value's offset |
 | any | | `HASH`, which every engine computes differently |
 
+Division by zero raises only where querytest can evaluate the divisor twice,
+once to check it for zero. A divisor it can't repeat safely, such as a bind
+parameter, a subquery or `RANDOM()`, is left as written and reported as a
+gap: on DuckDB a zero there gives infinity or `NULL` instead of an error.
+
 Where those corrections come from matters too. The Postgres cases are checked
 against a real Postgres 16. The Redshift ones are checked against expected
 results written by hand. Every other engine's behaviour is taken from its

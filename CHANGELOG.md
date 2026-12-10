@@ -98,6 +98,16 @@ break).
 
 ### Changed
 
+- **`assert_query_result` takes the project-wide defaults**: left out,
+  `source_dialect`, `strict` and `strict_translation` come from
+  `querytest.options()`, as for `run_mocked`. `source_dialect` is optional
+  when the option is set. (#46, #47)
+- **The pytest guide and its example project use this release's API.** A
+  `check_sql` fixture built on `assert_query_result` replaces the hand-made
+  runners and the printed SQL; bind parameters go through `run_mocked`; the
+  example of accepting a translation gap is a Postgres `NUMERIC` without
+  precision, since time-zone reads are no longer gaps. CI runs the example
+  project, in two time zones and with Postgres.
 - **A user-guide page, What a passing test shows,** lists what a green test
   does not cover: the differences between engines that querytest corrects or
   reports, dialect by dialect, and where their behaviour comes from; result
