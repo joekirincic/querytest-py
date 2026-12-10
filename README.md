@@ -126,43 +126,31 @@ run_mocked(
 A schema is required for a mock with zero rows, and for a column whose values
 are all `None`, a `date`, a `Decimal`, or a NaN or infinite float.
 
-### Schemas from your DDL
+## Bind parameters
 
-Writing `schemas` by hand for every `NUMERIC`, timestamp and `uuid` column is
-tedious, and leaving them out lets a test pass on types production doesn't
-have: a mock value of `10` makes `amount / 3` an integer division where a
-`NUMERIC(12, 2)` column would not. `schemas_from_ddl` reads them from your
-CREATE TABLE statements (a migration, or `pg_dump --schema-only` output).
-Pass your mocks to get exactly the schemas they need, under the mock keys and
-for the columns each mock has:
+Application SQL usually has placeholders. Pass their values as `params`:
 
 ```python
-from querytest import run_mocked, schemas_from_ddl
-
-DDL = """
-CREATE TABLE billing.orders (
-    id bigserial PRIMARY KEY,
-    amount numeric(12, 2) NOT NULL,
-    placed_at timestamptz
-);
-"""
-
-mocks = {"orders": [{"amount": 10}]}
-schemas_from_ddl(DDL, "postgres", mocks=mocks)
-# {'orders': {'amount': 'DECIMAL(12, 2)'}}
+from querytest import run_mocked
 
 run_mocked(
-    "SELECT amount / 3 AS q FROM orders",
-    mocks,
-    "postgres",
-    schemas=schemas_from_ddl(DDL, "postgres", mocks=mocks),
+    "SELECT id FROM orders WHERE customer_id = %(customer_id)s ORDER BY id",
+    mocks={"orders": [{"id": 1, "customer_id": 7}, {"id": 2, "customer_id": 8}]},
+    source_dialect="postgres",
+    params={"customer_id": 7},
 )
-# [{'q': 3.3333333333333335}], not [{'q': 3}]
+# [{'id': 1}]
 ```
 
-A mock key names a DDL table by the same name, or by its last parts when
-only one table matches (`orders` for `billing.orders`). Columns of a
-user-defined type, such as an enum, are left to inference.
+The values go to the driver's `execute` as given: a sequence for positional
+placeholders, a mapping for named ones. When `run_mocked` translates the query,
+it translates the placeholders too: on DuckDB `%(name)s` becomes `$name` and
+`%s` becomes `?`; on SQLite `%(name)s` becomes `:name` and `%s` becomes `?`. On
+any other connection the query keeps the placeholders you wrote. A driver such
+as psycopg reads `%` as the start of a placeholder once it has parameters, so
+querytest writes each `%` in a mock value as `%%`, which the driver turns back
+into `%`; a literal `%` in your own SQL needs `%%` there, as it does in
+production.
 
 ## Just the rewritten SQL
 
@@ -311,13 +299,28 @@ plan = analyze(
     source_dialect="postgres",
 )
 plan.to_sql("duckdb")
-# 'WITH __qt_mock__t AS (SELECT 7 AS a, 2 AS b) SELECT a // b AS q FROM __qt_mock__t AS t'
+# "WITH __qt_mock__t AS (SELECT 7 AS a, 2 AS b) SELECT a // CASE WHEN b = 0
+#  THEN ERROR('division by zero') ELSE b END AS q FROM __qt_mock__t AS t"
 ```
 
 The conversion is delegated to `sqlglot`'s transpiler, with a few targeted fixes where sqlglot would translate
 unfaithfully. For instance, Postgres/Redshift integer division (`7 / 2 = 3`)
 silently becomes true division (`3.5`) on DuckDB; querytest rewrites it to `//`
-when it can prove the operands are integers (from your mock schemas or rows).
+when it can prove the operands are integers (from your mock schemas or rows),
+and makes a zero divisor raise, as it does in Postgres (DuckDB would return
+`NULL` or infinity).
+
+Other differences querytest fixes for a DuckDB target: a `DECIMAL` without a
+precision gets the source engine's default instead of DuckDB's `DECIMAL(18,3)`
+(BigQuery `NUMERIC` is `DECIMAL(38, 9)`); division by zero raises for
+Snowflake and BigQuery too; BigQuery's and Snowflake's date arithmetic and
+truncation on a `DATE` return a `DATE`; and BigQuery's Sunday-based `WEEK` is
+kept in `EXTRACT` and `DATE_TRUNC`. Differences it can detect but not fix are
+reported as translation gaps: Postgres `NUMERIC` without a precision
+(unbounded), BigQuery `BIGNUMERIC`, a date format element sqlglot does not
+translate (Postgres `to_char(d, 'Mon YYYY')`), Postgres `ROUND(x)` when `x`
+may be a `double precision` (Postgres rounds those half to even), `HASH`,
+Snowflake `FLATTEN`, and `AT TIME ZONE` for SQLite.
 
 Where faithfulness can't be guaranteed — say a division on a passthrough table
 whose column types are unknown, or a construct sqlglot itself reports it can't

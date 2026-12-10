@@ -101,6 +101,22 @@ def _typing_copy(tree: exp.Expression) -> exp.Expression:
             cte.set("this", full)
 
 
+def annotated_copy(tree: exp.Expression, dialect: str) -> exp.Expression | None:
+    """A qualified, type-annotated copy of `tree` (mock bodies cut down by
+    :func:`_typing_copy`); None when inference fails on exotic SQL. Node
+    ``.meta`` survives the copy, so callers can find their nodes in it."""
+    try:
+        annotated = annotate_types(
+            qualify(
+                _typing_copy(tree), dialect=dialect, validate_qualify_columns=False
+            ),
+            dialect=dialect,
+        )
+    except Exception:  # optimizer passes can fail on exotic SQL — stay safe
+        return None
+    return annotated if isinstance(annotated, exp.Expression) else None
+
+
 def _operand_types(
     tree: exp.Expression, dialect: str, expected: int
 ) -> list[tuple[exp.DataType | None, exp.DataType | None]] | None:

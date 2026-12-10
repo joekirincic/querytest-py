@@ -41,23 +41,30 @@ def connect(connection: Any | None) -> Any:
     return _default_connection() if connection is None else connection
 
 
-def run(rewritten_sql: str, connection: Any) -> list[dict[str, Any]]:
-    """Execute `rewritten_sql` on `connection` and return its rows as dicts.
-    Whatever the driver raises propagates."""
+def run(
+    rewritten_sql: str, connection: Any, params: Any | None = None
+) -> list[dict[str, Any]]:
+    """Execute `rewritten_sql` on `connection`, with `params` when given, and
+    return its rows as dicts. Whatever the driver raises propagates."""
+    # Without parameters, call execute(sql) alone: some drivers read `%` in
+    # the SQL as a placeholder only when they are given parameters.
+    args = (rewritten_sql,) if params is None else (rewritten_sql, params)
     found = engine(connection)
     if found is not None and found[0] == "duckdb":
         # DuckDB's cursor() is not a DB-API cursor on the same session: it opens
         # a new connection to the same database, with default settings. The
         # caller's `SET TimeZone`, TEMP tables and variables would be lost, so
         # run on the connection itself, which DuckDB lets you do directly.
-        cursor = connection.execute(rewritten_sql)
+        cursor = connection.execute(*args)
     else:
         # For other drivers a cursor shares its connection's session.
         cursor = connection.cursor()
-        cursor.execute(rewritten_sql)
+        cursor.execute(*args)
     columns = [d[0] for d in cursor.description]
     return [dict(zip(columns, row)) for row in cursor.fetchall()]
 
 
-def execute(rewritten_sql: str, connection: Any | None = None) -> list[dict[str, Any]]:
-    return run(rewritten_sql, connect(connection))
+def execute(
+    rewritten_sql: str, connection: Any | None = None, params: Any | None = None
+) -> list[dict[str, Any]]:
+    return run(rewritten_sql, connect(connection), params)

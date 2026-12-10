@@ -39,3 +39,18 @@ def engine(connection: Any | None) -> tuple[str, type[Dialect], str] | None:
         if isinstance(cls, type) and isinstance(connection, cls):
             return dialect, dialect_cls, where
     return None
+
+
+def reads_percent(connection: Any | None) -> bool:
+    """Whether `connection`'s driver reads ``%`` in SQL it is given parameters
+    for: DB-API paramstyle ``format`` (``%s``) or ``pyformat`` (``%(name)s``),
+    as psycopg, psycopg2 and PyMySQL use. Such a driver turns ``%%`` into
+    ``%``, and fails on a lone ``%`` it can't read as a placeholder.
+
+    The paramstyle is the driver module's, found from the connection's class.
+    """
+    if connection is None:
+        return False
+    package = type(connection).__module__.partition(".")[0]
+    paramstyle = getattr(sys.modules.get(package), "paramstyle", None)
+    return paramstyle in ("format", "pyformat")
