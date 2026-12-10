@@ -9,8 +9,10 @@ authors = [
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
+# 30.25.0 is the oldest sqlglot whose SQLite output keeps a TIMESTAMP's date
+# (#29); CI's "lowest" job tests every floor here.
 dependencies = [
-    "sqlglot>=30.7.0",
+    "sqlglot>=30.25.0",
 ]
 
 [project.urls]

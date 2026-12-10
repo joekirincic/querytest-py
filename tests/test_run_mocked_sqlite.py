@@ -140,3 +140,21 @@ def test_sqlite_row_limit_applies_whenever_sqlite_is_the_target(
     # Any other target takes the same mock.
     assert render_mocked("SELECT * FROM orders", mocks, "duckdb")
     assert analyze("SELECT * FROM orders", mocks, "sqlite").to_sql("duckdb")
+
+
+@pytest.mark.parametrize("source", ["sqlite", "postgres"])
+def test_a_timestamp_mock_keeps_its_date_on_sqlite(
+    conn: sqlite3.Connection, source: str
+) -> None:
+    # #29: before sqlglot 30.25.0 a TIMESTAMP rendered for SQLite as
+    # CAST(... AS TIMESTAMP), which SQLite reads as the number 2024, so
+    # DATE() gave -4707-06-09. pyproject.toml's floor excludes those versions.
+    rows = run_mocked(
+        "SELECT DATE(event_ts) AS d FROM e",
+        mocks={"e": [{"event_ts": "2024-03-01 08:00:00+00:00"}]},
+        schemas={"e": {"event_ts": "TIMESTAMP"}},
+        source_dialect=source,
+        connection=conn,
+        strict_translation=False,
+    )
+    assert rows == [{"d": "2024-03-01"}]

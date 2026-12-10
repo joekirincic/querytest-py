@@ -41,10 +41,15 @@ jobs:
         python: ["3.12", "3.13", "3.14"]
         # locked: the versions in uv.lock. latest: the newest sqlglot and duckdb
         # pyproject.toml allows, which is what a fresh install of querytest gets.
+        # lowest: every direct dependency at its declared floor, on the oldest
+        # Python, so a floor that admits a version giving wrong results fails
+        # here (#29).
         deps: [locked]
         include:
           - python: "3.14"
             deps: latest
+          - python: "3.12"
+            deps: lowest
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -56,6 +61,9 @@ jobs:
       - name: Install latest sqlglot and duckdb
         if: matrix.deps == 'latest'
         run: uv sync --upgrade-package sqlglot --upgrade-package duckdb
+      - name: Install every direct dependency at its floor
+        if: matrix.deps == 'lowest'
+        run: uv sync --resolution lowest-direct
       # Includes the Postgres tests: the runner has Docker, for testcontainers.
       - run: uv run --no-sync pytest -rs
 
