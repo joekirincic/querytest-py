@@ -84,14 +84,6 @@ Anything else — an alias, a second table, a clause, a fourth part — raises
 `MockKeyError` from `analyze`, as do two keys of one argument that normalize
 to the same name.
 
-**Schemas from DDL** — `schemas_from_ddl(ddl, dialect, mocks=...)` reads
-`schemas` from CREATE TABLE statements. Given the mocks, it returns one entry
-per mock, under the mock key, typing only the columns that mock has, so the
-result passes strict mode and the Mock shape check. A mock key names a DDL
-table by its normalized name, or by trailing parts when one table matches.
-Columns with no type or a user-defined type are left to inference; Postgres
-serials become integers.
-
 **Unsupported value** — a mock value with no text that means its value
 (bytes, a set, an object whose type defines neither `__str__` nor `__repr__`).
 querytest writes a value as a literal, or under a schema's CAST as its text, so

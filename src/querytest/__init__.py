@@ -2,7 +2,6 @@ from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _version
 
 from .api import render_mocked, run_mocked
-from .ddl import schemas_from_ddl
 from .errors import (
     AmbiguousTypeError,
     ExecutionError,
@@ -63,5 +62,4 @@ __all__ = [
     "analyze",
     "render_mocked",
     "run_mocked",
-    "schemas_from_ddl",
 ]
