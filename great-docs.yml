@@ -104,6 +104,7 @@ reference:
       - MockTooLargeError
       - SchemaTypeError
       - MultipleStatementsError
+      - UnsupportedStatementError
       - UnusedSchemaError
       - UnknownCTEError
       - UnfaithfulTranslationError

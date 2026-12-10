@@ -46,6 +46,14 @@ break).
   the fourth positional argument would otherwise have landed in `schemas`;
   it now raises `TypeError`. Name the arguments: `schemas=...`, `strict=...`.
   (#25)
+- **A statement that is not a SELECT raises the new
+  `UnsupportedStatementError`.** `CREATE TABLE ... AS SELECT` was rendered as
+  `WITH ... CREATE ...`, which no engine parses, and `UPDATE ... FROM` and
+  `DELETE ... USING` were left with the mock unapplied, so they ran against
+  real tables. querytest tests SELECT statements: a `SELECT` (with or
+  without `WITH`), a set operation or `VALUES`; for `CREATE ... AS SELECT`
+  or `INSERT ... SELECT`, pass that `SELECT` on its own. See
+  `docs/adr/0009-only-select-statements-are-tested.md`. (#39)
 
 - **Malformed input raises querytest's own errors, all `QuerytestError`s.**
   Each new class matches one in the R package (#32, #48):
@@ -203,6 +211,10 @@ break).
   became the string `'None'` (or a conversion error in an `INT64` field). It
   is now written as an array or struct literal, typed for BigQuery
   (`ARRAY<STRING>['a', NULL]`). (#34)
+- **A table-valued function in `FROM` is not a table.** `generate_series(1,
+  3)` was reported as a passthrough table with an empty name, so a strict
+  run failed, in querytest-r with an empty pair of backticks. It now reads
+  no table, as `unnest(...)` already did. (#35)
 
 ### Added
 
@@ -280,6 +292,8 @@ break).
   name**: `{'"OrderId"': 1}` matches `SELECT "OrderId"` on Postgres, the way a
   quoted mock key names a quoted table. Bare keys, mixed-case ones included,
   are unchanged. (#12)
+- `UnsupportedStatementError` (a `QuerytestError`), raised by `analyze` for a
+  statement other than a SELECT. (#39)
 
 ## [0.2.0] - 2026-12-06
 

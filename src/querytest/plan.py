@@ -54,6 +54,7 @@ from .errors import (
     ParseError,
     SchemaTypeError,
     UnknownCTEError,
+    UnsupportedStatementError,
 )
 from .matching import normalize_key, normalize_table, normalize_table_parts
 from .types import QueryTestType, SchemaType
@@ -513,7 +514,41 @@ def _parse_one_statement(sql: str, dialect: str) -> exp.Expression:
         )
     if not statements:  # parse_one accepted it after all
         return cast(exp.Expression, sqlglot.parse_one(sql, read=dialect))
-    return cast(exp.Expression, statements[0])
+    statement = cast(exp.Expression, statements[0])
+    _check_statement(statement)
+    return statement
+
+
+def _check_statement(statement: exp.Expression) -> None:
+    """Raise `UnsupportedStatementError` unless `statement` is a query.
+
+    Mock CTEs are put in the statement's top ``WITH``, which only a query has:
+    a ``CREATE TABLE ... AS SELECT`` came out as ``WITH ... CREATE ...``, which
+    no engine parses, and ``UPDATE ... FROM`` or ``DELETE ... USING`` were left
+    unmocked (#39)."""
+    if isinstance(statement, (exp.Query, exp.Values)):
+        return
+    if isinstance(statement, exp.Command):
+        kind = str(statement.this).upper()
+    elif isinstance(statement, exp.Create):
+        kind = f"CREATE {statement.args.get('kind') or ''}".strip()
+    else:
+        kind = statement.key.upper()
+    inner = (
+        statement.expression
+        if isinstance(statement, (exp.Create, exp.Insert))
+        else None
+    )
+    hint = (
+        " To test the SELECT it runs, pass that SELECT on its own."
+        if isinstance(inner, exp.Query)
+        else ""
+    )
+    raise UnsupportedStatementError(
+        "querytest tests SELECT statements (with or without WITH, set "
+        "operations such as UNION, and VALUES), and this statement is "
+        f"{kind}.{hint}"
+    )
 
 
 def _resolve_schema(label: str, schema: Any, dialect: str) -> dict[str, exp.DataType]:
@@ -646,6 +681,9 @@ def analyze(
         If `sql` can't be parsed in `source_dialect`.
     MultipleStatementsError
         If `sql` holds more than one statement.
+    UnsupportedStatementError
+        If `sql` is not a query: a ``CREATE TABLE ... AS``, ``INSERT``,
+        ``UPDATE`` or other statement that isn't a ``SELECT``.
     """
     check_sql(sql, mocks)
     check_mocks(mocks)

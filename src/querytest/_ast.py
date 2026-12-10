@@ -105,14 +105,20 @@ def _find_real_tables(tree: exp.Expression) -> list[exp.Table]:
     """Every real-table reference in `tree`, in first-seen order.
 
     CTE names are not sources in their defining scope, so `traverse_scope`
-    naturally excludes them. Deduplicated by node identity so the same
-    table object is never returned twice.
+    naturally excludes them. A table-valued function in FROM
+    (``generate_series(1, 3)``) is a Table node with a function and no name;
+    it reads no table, so it is not one either (#35). Deduplicated by node
+    identity so the same table object is never returned twice.
     """
     real_tables: list[exp.Table] = []
     seen_ids: set[int] = set()
     for scope in traverse_scope(tree):
         for source in scope.sources.values():
-            if isinstance(source, exp.Table) and id(source) not in seen_ids:
+            if (
+                isinstance(source, exp.Table)
+                and isinstance(source.this, exp.Identifier)
+                and id(source) not in seen_ids
+            ):
                 real_tables.append(source)
                 seen_ids.add(id(source))
     return real_tables
@@ -124,8 +130,7 @@ def _cte_names(tree: exp.Expression, dialect: str) -> tuple[str, ...]:
     Reads only the outermost query's ``WITH`` clause — the CTEs a `select_cte`
     can target. Nested CTEs (inside a CTE body or subquery) are not in scope at
     the level `_select_cte` rewrites, so they are excluded. Returns ``()`` when
-    the top statement carries no ``WITH`` (a plain query, or a DDL/DML wrapper
-    whose ``WITH`` is not on the top node). Names fold dialect-aware, matching
+    the query carries no ``WITH``. Names fold dialect-aware, matching
     `matching.normalize_table`, so they compare against a normalized
     `select_cte`.
     """
