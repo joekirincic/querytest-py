@@ -9,7 +9,7 @@ from typing import Any
 import duckdb
 import pytest
 
-from querytest import ExecutionError, run_mocked
+from querytest import ExecutionError, analyze, run_mocked
 
 # This module stands in for a DB-API driver: `_FakeConnection` is defined
 # here, and querytest finds a connection's paramstyle on its class's module.
@@ -112,6 +112,40 @@ def test_postgres_placeholders_on_sqlite(sql: str, params: Any) -> None:
     with contextlib.closing(sqlite3.connect(":memory:")) as conn:
         rows = run_mocked(sql, ORDERS, "postgres", params=params, connection=conn)
     assert rows == [{"id": 1}, {"id": 3}]
+
+
+# Numbered placeholders bind by number on SQLite, in any order (#73). sqlglot
+# writes `$1` as `@1`, which `sqlite3` binds by position of appearance.
+_NUMBERED = "SELECT id FROM orders WHERE id < $2 AND customer_id = $1 ORDER BY id"
+
+
+@pytest.mark.parametrize("source", ["postgres", "duckdb", "snowflake"])
+@pytest.mark.parametrize("params", [[7, 3], (7, 3), {"1": 7, "2": 3}])
+@pytest.mark.filterwarnings("error")
+def test_numbered_placeholders_bind_by_number_on_sqlite(
+    source: str, params: Any
+) -> None:
+    with contextlib.closing(sqlite3.connect(":memory:")) as conn:
+        rows = run_mocked(_NUMBERED, ORDERS, source, params=params, connection=conn)
+    assert rows == run_mocked(_NUMBERED, ORDERS, source, params=[7, 3])
+    assert rows == [{"id": 1}]
+
+
+@pytest.mark.filterwarnings("error")
+def test_a_repeated_numbered_placeholder_on_sqlite() -> None:
+    sql = "SELECT id FROM orders WHERE customer_id = $1 OR id = $1 ORDER BY id"
+    with contextlib.closing(sqlite3.connect(":memory:")) as conn:
+        rows = run_mocked(sql, ORDERS, "postgres", params=[7], connection=conn)
+    assert rows == run_mocked(sql, ORDERS, "postgres", params=[7])
+
+
+def test_numbered_placeholders_render_as_question_mark_numbers_for_sqlite() -> None:
+    plan = analyze(_NUMBERED, ORDERS, "postgres")
+    assert "id < ?2 AND customer_id = ?1" in plan.to_sql("sqlite")
+    # Other targets, and named placeholders, are untouched.
+    assert "id < $2 AND customer_id = $1" in plan.to_sql("duckdb")
+    named = analyze("SELECT id FROM orders WHERE id = %(i)s", ORDERS, "postgres")
+    assert "id = :i" in named.to_sql("sqlite")
 
 
 # --- Any other connection: placeholders and values as given -------------------

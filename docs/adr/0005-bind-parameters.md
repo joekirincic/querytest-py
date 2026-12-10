@@ -21,8 +21,11 @@ The workaround was to render the SQL and execute it by hand, which loses
   query (to DuckDB or SQLite, decided by the connection; ADR 0001), sqlglot
   translates its placeholders with the rest of it: `%(name)s` to `$name` on
   DuckDB and `:name` on SQLite, `%s` to `?`. A numbered `$1` stays `$1` on
-  DuckDB and becomes `@1` on SQLite, which Python's `sqlite3` takes as a named
-  parameter (`{"1": value}`). On any other connection nothing is translated,
+  DuckDB and becomes `?1` on SQLite, which binds by number: a sequence gives
+  `$1` its first value wherever it is written, and a mapping keyed `"1"`
+  works too. (Amended for #73: sqlglot's own output for SQLite is `@1`, a
+  parameter *named* "1", which `sqlite3` binds to a sequence by order of
+  appearance and refuses from Python 3.14. querytest rewrites it.) On any other connection nothing is translated,
   so placeholders reach the driver as written.
 - **`%` in mock values is doubled for a driver that reads `%`.** A driver of
   DB-API paramstyle `format` or `pyformat` (psycopg, psycopg2, PyMySQL) treats
