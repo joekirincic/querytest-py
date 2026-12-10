@@ -52,14 +52,12 @@ out["bigquery"] = show(run_mocked(
     "SELECT DATE(ts) AS d, EXTRACT(HOUR FROM ts) AS h, ts FROM e",
     {"e": [{"ts": "2024-03-01 23:30:00+00"}]},
     "bigquery",
-    target_dialect="duckdb",
     schemas={"e": {"ts": "TIMESTAMP"}},
 ))
 out["postgres"] = show(run_mocked(
     "SELECT date_trunc('day', ts) AS day, ts::date AS d FROM e",
     {"e": [{"ts": "2024-03-01 23:30:00+00"}]},
     "postgres",
-    target_dialect="duckdb",
     schemas={"e": {"ts": "TIMESTAMPTZ"}},
 ))
 out["session_zone"] = run_mocked(
@@ -73,7 +71,6 @@ out["own_connection"] = show(run_mocked(
     "SELECT DATE(ts) AS d, EXTRACT(HOUR FROM ts) AS h, ts FROM e",
     {"e": [{"ts": "2024-03-01 23:30:00+00"}]},
     "bigquery",
-    target_dialect="duckdb",
     schemas={"e": {"ts": "TIMESTAMP"}},
     connection=con,
 ))
@@ -147,7 +144,6 @@ def test_default_connection_returns_utc_timestamps() -> None:
         "SELECT ts FROM e",
         {"e": [{"ts": "2024-03-01 23:30:00+00"}]},
         "bigquery",
-        target_dialect="duckdb",
         schemas={"e": {"ts": "TIMESTAMP"}},
     )
 

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import sys
 from typing import Any
+
+from ._engines import engine
 
 _NO_DUCKDB = (
     "run_mocked() with no `connection` runs the query on an in-memory DuckDB "
@@ -35,18 +36,12 @@ def _default_connection() -> Any:
     return connection
 
 
-def _is_duckdb(connection: Any) -> bool:
-    # A DuckDB connection can only exist if duckdb has been imported, so
-    # checking sys.modules avoids importing it (it is an optional extra).
-    duckdb = sys.modules.get("duckdb")
-    return duckdb is not None and isinstance(connection, duckdb.DuckDBPyConnection)
-
-
 def execute(rewritten_sql: str, connection: Any | None = None) -> list[dict]:
     if connection is None:
         connection = _default_connection()
 
-    if _is_duckdb(connection):
+    found = engine(connection)
+    if found is not None and found[0] == "duckdb":
         # DuckDB's cursor() is not a DB-API cursor on the same session: it opens
         # a new connection to the same database, with default settings. The
         # caller's `SET TimeZone`, TEMP tables and variables would be lost, so
