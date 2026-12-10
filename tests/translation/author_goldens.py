@@ -44,7 +44,6 @@ def author(dialect: str = "postgres") -> dict[str, dict]:
                 case.sql,
                 case.mocks,
                 source_dialect=case.dialect,
-                target_dialect=case.dialect,
                 schemas=case.schemas,
             )
             with conn.cursor() as cur:

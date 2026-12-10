@@ -111,10 +111,12 @@ class RewritePlan:
 
         Builds the mock CTEs, splices them in, applies translation transforms
         (e.g. integer division) for the target, and emits SQL in
-        `target_dialect` (defaulting to the source dialect). Safe to call
-        repeatedly and with different targets — the plan's own tree is left
-        untouched. Raises the mock-shape errors from `build_cte` if the
-        mock rows can't be rendered.
+        `target_dialect` (defaulting to the source dialect). This is the place
+        to ask for another dialect explicitly: `render_mocked` renders only in
+        the source dialect, and `run_mocked` renders in the dialect of the
+        database it runs on. Safe to call repeatedly and with different
+        targets — the plan's own tree is left untouched. Raises the mock-shape
+        errors from `build_cte` if the mock rows can't be rendered.
 
         With `select_cte`, the outermost query is rewritten to return that
         top-level CTE's rows (`SELECT * FROM <cte>`) instead of the query's own

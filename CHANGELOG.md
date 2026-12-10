@@ -5,6 +5,47 @@ All notable changes to querytest are documented here. The format follows
 uses [Semantic Versioning](https://semver.org/) (pre-1.0: a minor bump may
 break).
 
+## [Unreleased]
+
+### Breaking
+
+- **`run_mocked` renders in the dialect of the database it runs on, worked out
+  from the connection.** With no `connection` (an in-memory DuckDB database)
+  or a DuckDB connection, that is DuckDB; with a `sqlite3.Connection`, SQLite;
+  any other connection is taken to speak `source_dialect`, and nothing is
+  translated. Before, `run_mocked` rendered in `source_dialect` unless told
+  otherwise, so a Postgres, BigQuery or Snowflake query ran on DuckDB
+  untranslated: sometimes an error, sometimes a silently wrong result that no
+  strict flag caught (Postgres `7 / 2` returned `3.5`, BigQuery's
+  `ORDER BY x` put `NULL` last). Now your dialect's semantics carry over as
+  far as the translation provides them, and `strict_translation` applies. A
+  source already in the engine's dialect is not translated. (#25)
+- **`target_dialect` is removed from `run_mocked` and `render_mocked`.**
+  Instead of `render_mocked(sql, mocks, "postgres", target_dialect="duckdb")`,
+  write `analyze(sql, mocks, "postgres").to_sql("duckdb")`, and
+  `.translation_gaps("duckdb")` on the same plan for what the translation
+  could not keep faithful. For `run_mocked`, drop the argument: the
+  connection decides the target. `RewritePlan.to_sql` and
+  `RewritePlan.translation_gaps` keep their dialect argument. (#25)
+- **`render_mocked` renders only in `source_dialect`, and no longer takes
+  `strict_translation`.** It rewrites, it does not translate, so it has no
+  translation gaps to be strict about. Drop the argument; for the check, use
+  `analyze(...).translation_gaps(dialect)`. (#25)
+- **Every argument of `run_mocked` and `render_mocked` after
+  `source_dialect` is keyword-only.** A 0.2.0 call that passed the target as
+  the fourth positional argument would otherwise have landed in `schemas`;
+  it now raises `TypeError`. Name the arguments: `schemas=...`, `strict=...`.
+  (#25)
+
+### Added
+
+- `TranslationGapWarning` (a `UserWarning`): when `run_mocked` translated a
+  query to the dialect of the database it runs on and the translation left
+  gaps, it warns, naming them, unless `strict_translation=True`, which raises
+  `UnfaithfulTranslationError` as before. (#25)
+- `docs/adr/0001-the-connection-decides-the-target-dialect.md` records the
+  decision above.
+
 ## [0.2.0] - 2026-12-06
 
 ### Breaking

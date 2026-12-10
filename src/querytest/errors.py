@@ -64,6 +64,21 @@ class LargeMockWarning(UserWarning):
     """
 
 
+class TranslationGapWarning(UserWarning):
+    """Warns that `run_mocked` translated a query to the dialect of the
+    database it runs on, and the translation left gaps.
+
+    `run_mocked` renders in the dialect of the engine it can identify from the
+    connection (DuckDB with no `connection` or a DuckDB connection, SQLite for
+    a `sqlite3.Connection`), so a query in another `source_dialect` is
+    translated without being asked. The constructs listed may not keep their
+    meaning (see `RewritePlan.translation_gaps`). Pass
+    ``strict_translation=True`` to raise `UnfaithfulTranslationError`
+    instead, or a `connection` to a database of the source dialect to run the
+    query untranslated. Not a `QuerytestError`: the query still runs.
+    """
+
+
 class MockKeyError(QuerytestError, ValueError):
     """Raised by `analyze` when a key of `mocks` or `schemas` can't be used.
 
