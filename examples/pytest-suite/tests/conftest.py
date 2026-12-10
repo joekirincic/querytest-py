@@ -3,6 +3,7 @@ from pathlib import Path
 
 import duckdb
 import pytest
+import querytest
 from querytest import analyze, assert_query_result
 
 SQL_DIR = Path(__file__).parent.parent / "sql"
@@ -20,17 +21,20 @@ def make_checker(connection):
     def check(name, mocks, expected, **kwargs):
         """Assert that sql/<name>.sql, run against `mocks`, returns `expected`."""
         __tracebackhide__ = True  # pytest: show the test's line, not this one
-        kwargs.setdefault("strict_translation", True)
         return assert_query_result(
-            load_sql(name),
-            mocks,
-            expected,
-            SOURCE_DIALECT,
-            connection=connection,
-            **kwargs,
+            load_sql(name), mocks, expected, connection=connection, **kwargs
         )
 
     return check
+
+
+@pytest.fixture(scope="session", autouse=True)
+def querytest_defaults():
+    # Arguments every call would repeat. The shared connection below is still
+    # passed explicitly: a `connection` option is a factory, and querytest
+    # closes the connection it makes after each call.
+    with querytest.options(source_dialect=SOURCE_DIALECT, strict_translation=True):
+        yield
 
 
 @pytest.fixture(scope="session")
@@ -50,7 +54,7 @@ def check_sql(duckdb_connection):
 @pytest.fixture
 def snapshot():
     def check(name, mocks, *, schemas=None):
-        plan = analyze(load_sql(name), mocks, SOURCE_DIALECT, schemas=schemas)
+        plan = analyze(load_sql(name), mocks, schemas=schemas)
         sql = plan.to_sql("duckdb", pretty=True) + "\n"
         path = SNAPSHOT_DIR / f"{name}.sql"
         if os.environ.get("UPDATE_SNAPSHOTS"):

@@ -98,6 +98,10 @@ break).
 
 ### Changed
 
+- **`assert_query_result` takes the project-wide defaults**: left out,
+  `source_dialect`, `strict` and `strict_translation` come from
+  `querytest.options()`, as for `run_mocked`. `source_dialect` is optional
+  when the option is set. (#46, #47)
 - **The pytest guide and its example project use this release's API.** A
   `check_sql` fixture built on `assert_query_result` replaces the hand-made
   runners and the printed SQL; bind parameters go through `run_mocked`; the

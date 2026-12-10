@@ -53,13 +53,15 @@ Add `"psycopg[binary]"` as well if you also want to run tests on Postgres (see
 
 Every test uses `check_sql`, which loads `sql/<name>.sql`, runs it against
 the mocks with `assert_query_result`, and compares its rows with the ones you
-expect, with the same settings every time. What those settings do, and why:
+expect. The settings every call shares are set once, with
+`querytest.options()`, in the `querytest_defaults` fixture, which pytest
+applies to the whole session. What those settings do, and why:
 
 **Name the dialect you write.** `SOURCE_DIALECT` is the dialect of your SQL:
-`"postgres"`, `"bigquery"`, `"snowflake"` and so on. You don't name the
-engine: `run_mocked` sees a DuckDB connection and translates the query to
-DuckDB, so your dialect's meaning carries over (Postgres `7 / 2` is still
-`3`).
+`"postgres"`, `"bigquery"`, `"snowflake"` and so on (the
+[Dialects](dialects.qmd) page lists them). You don't name the engine:
+`run_mocked` sees a DuckDB connection and translates the query to DuckDB, so
+your dialect's meaning carries over (Postgres `7 / 2` is still `3`).
 
 **Keep strict mode on.** `strict=True` is the default: a mock key that matches
 no table in the query raises `UnmockedTableError`, which names the key and the
@@ -86,7 +88,8 @@ its summary, where they are easy to miss, and if you run with warnings as
 errors (`-W error`, or `filterwarnings = ["error"]` in your pytest settings),
 the warning fails the test with a long message. With `strict_translation=True`
 the gap is an `UnfaithfulTranslationError` that names the construct, so you
-look at it once and decide. A test that accepts a gap it has checked passes
+look at it once and decide. The `querytest_defaults` fixture turns it on for
+every call. A test that accepts a gap it has checked passes
 `strict_translation=False` (see
 [Accepting a translation gap](#accepting-a-translation-gap)).
 
@@ -94,9 +97,11 @@ look at it once and decide. A test that accepts a gap it has checked passes
 DuckDB database for every query, which takes longer than rendering and
 running a small one: in one measurement, the quick start query took about
 12 ms that way and about 3 ms on a shared connection. The session-scoped
-`duckdb_connection` fixture opens one for the whole run. Tests can't leak into
-each other through it: the mocks are CTEs inside each statement, so nothing is
-written to the database.
+`duckdb_connection` fixture opens one for the whole run, and `check_sql`
+passes it as `connection=`. It is not a `connection` option: that option takes
+a factory, and querytest closes each connection it makes that way after the
+call. Tests can't leak into each other through the shared one: the mocks are
+CTEs inside each statement, so nothing is written to the database.
 
 **Pin its time zone.** The connection `run_mocked` opens for you uses UTC, but
 one you open yourself uses the machine's time zone. See
