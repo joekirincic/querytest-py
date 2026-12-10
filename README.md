@@ -99,17 +99,17 @@ does not change it.
 
 Without a schema, each mock value is emitted as a bare literal and the engine
 infers its type. Pass `schemas` to pin a column's type: every value is then
-wrapped in a `CAST`. A type is a `SqlglotType` member, a sqlglot
+wrapped in a `CAST`. A type is a `QueryTestType` member, a sqlglot
 `exp.DataType`, or a type string read in `source_dialect`, so parameterized
 types copied from `information_schema` work as written:
 
 ```python
-from querytest import SqlglotType, run_mocked
+from querytest import QueryTestType, run_mocked
 
 run_mocked(
     "SELECT amount, placed_on FROM orders",
     mocks={"orders": [{"amount": "19.99", "placed_on": "2024-01-31"}]},
-    schemas={"orders": {"amount": "NUMERIC(18, 2)", "placed_on": SqlglotType.DATE}},
+    schemas={"orders": {"amount": "NUMERIC(18, 2)", "placed_on": QueryTestType.DATE}},
     source_dialect="postgres",
 )
 ```

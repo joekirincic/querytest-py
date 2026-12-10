@@ -9,6 +9,11 @@ break).
 
 ### Breaking
 
+- **`SqlglotType` is renamed `QueryTestType`.** Write `QueryTestType.DATE`
+  where you wrote `SqlglotType.DATE`, and import `QueryTestType` from
+  `querytest`; the members are the same. There is no alias: the old name
+  raises `ImportError` or `AttributeError`. The R package names the same
+  thing `querytest_type()`.
 - **`run_mocked` renders in the dialect of the database it runs on, worked out
   from the connection.** With no `connection` (an in-memory DuckDB database)
   or a DuckDB connection, that is DuckDB; with a `sqlite3.Connection`, SQLite;
@@ -85,7 +90,7 @@ break).
   annotations accept what the code always accepted: `mocks` and `schemas`
   are any `Mapping`, and a mock's rows any `Sequence` of mappings, so a `list`
   of `TypedDict` rows type-checks. `run_mocked` returns
-  `list[dict[str, Any]]`. `SqlglotType` members such as `SqlglotType.DATE`
+  `list[dict[str, Any]]`. `QueryTestType` members such as `QueryTestType.DATE`
   are visible to type checkers. (#31)
 
 ## [0.2.0] - 2026-12-06

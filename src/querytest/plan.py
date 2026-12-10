@@ -33,7 +33,7 @@ from .errors import (
     UnknownCTEError,
 )
 from .matching import normalize_key, normalize_table, normalize_table_parts
-from .types import SchemaType, SqlglotType
+from .types import QueryTestType, SchemaType
 
 # A mock with this many rows or more draws a `LargeMockWarning` when rendered.
 LARGE_MOCK_ROWS = 100_000
@@ -382,7 +382,7 @@ def _parse_one_statement(sql: str, dialect: str) -> exp.Expression:
 def _resolve_schema(label: str, schema: Any, dialect: str) -> dict[str, exp.DataType]:
     """Resolve one table's schema to ``{column: DataType}``.
 
-    A type may be a `SqlglotType` member, an ``exp.DataType`` (copied, so the
+    A type may be a `QueryTestType` member, an ``exp.DataType`` (copied, so the
     caller's object is never attached to the rendered tree), or a type string
     parsed in `dialect`. Anything else raises `SchemaTypeError` naming the
     table (as the user wrote its key), the column and the value.
@@ -397,7 +397,7 @@ def _resolve_schema(label: str, schema: Any, dialect: str) -> dict[str, exp.Data
     resolved: dict[str, exp.DataType] = {}
     for column, value in schema.items():
         dtype: exp.DataType | None = None
-        if isinstance(value, SqlglotType):
+        if isinstance(value, QueryTestType):
             dtype = exp.DataType(this=value.value)
         elif isinstance(value, exp.DataType):
             dtype = value.copy()
@@ -409,7 +409,7 @@ def _resolve_schema(label: str, schema: Any, dialect: str) -> dict[str, exp.Data
         if dtype is None:
             raise SchemaTypeError(
                 f"schemas key {label!r} column {column!r}: {value!r} is not a SQL "
-                "type. Give a SqlglotType member, a sqlglot DataType, or a type "
+                "type. Give a QueryTestType member, a sqlglot DataType, or a type "
                 f"string in the {dialect} dialect such as 'DECIMAL(18, 2)'.",
                 key=label,
                 column=column,
@@ -467,7 +467,7 @@ def analyze(
     source_dialect
         The sqlglot dialect `sql` is written in.
     schemas
-        Column types for mocked tables, keyed like `mocks`: a `SqlglotType`
+        Column types for mocked tables, keyed like `mocks`: a `QueryTestType`
         member, a sqlglot ``exp.DataType``, or a type string read in
         `source_dialect`. Types with parameters (``"DECIMAL(18, 2)"``,
         ``"VARCHAR(10)"``, ``"INT[]"``) are cast to as given.

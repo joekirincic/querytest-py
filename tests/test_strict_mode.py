@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from querytest import SqlglotType, analyze, render_mocked, run_mocked
+from querytest import QueryTestType, analyze, render_mocked, run_mocked
 from querytest.errors import UnmockedTableError, UnusedSchemaError
 
 
@@ -57,7 +57,10 @@ def test_plan_reports_unused_schemas() -> None:
         "SELECT * FROM orders",
         {"orders": [{"id": 1}]},
         source_dialect="postgres",
-        schemas={"orders": {"id": SqlglotType.INT}, "Ordrs": {"id": SqlglotType.INT}},
+        schemas={
+            "orders": {"id": QueryTestType.INT},
+            "Ordrs": {"id": QueryTestType.INT},
+        },
     )
     assert plan.unused_schemas == frozenset({"ordrs"})
     assert plan.unused_mocks == frozenset()
@@ -69,7 +72,7 @@ def test_schema_for_a_mock_that_matched_no_table_is_not_unused() -> None:
         "SELECT * FROM a",
         {"a": [{"x": 1}], "b": [{"y": 1}]},
         source_dialect="postgres",
-        schemas={"b": {"y": SqlglotType.INT}},
+        schemas={"b": {"y": QueryTestType.INT}},
     )
     assert plan.unused_schemas == frozenset()
     assert plan.unused_mocks == frozenset({"b"})
@@ -80,7 +83,7 @@ def test_unused_schema_is_allowed_without_strict() -> None:
         "SELECT * FROM a",
         {"a": [{"x": 1}]},
         source_dialect="postgres",
-        schemas={"typo": {"x": SqlglotType.INT}},
+        schemas={"typo": {"x": QueryTestType.INT}},
     )
     assert "__qt_mock__a" in out
 
@@ -92,7 +95,7 @@ def test_strict_raises_on_unused_schema(fn) -> None:
             "SELECT * FROM a",
             {"a": [{"x": 1}]},
             source_dialect="duckdb",
-            schemas={"typo": {"x": SqlglotType.INT}, "b": {"x": SqlglotType.INT}},
+            schemas={"typo": {"x": QueryTestType.INT}, "b": {"x": QueryTestType.INT}},
             strict=True,
         )
     assert str(excinfo.value) == (

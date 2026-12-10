@@ -7,7 +7,7 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from querytest import RewritePlan, SqlglotType, analyze, run_mocked
+from querytest import QueryTestType, RewritePlan, analyze, run_mocked
 from querytest._ast import _mangle
 from querytest.errors import (
     MissingSchemaError,
@@ -122,8 +122,8 @@ def test_partial_mock_assertion_workflow() -> None:
     }
     schemas = {
         "analytics.events": {
-            "event_date": SqlglotType.DATE,
-            "user_id": SqlglotType.BIGINT,
+            "event_date": QueryTestType.DATE,
+            "user_id": QueryTestType.BIGINT,
         }
     }
 
@@ -151,7 +151,7 @@ def test_analyze_rejects_a_malformed_schemas_key() -> None:
             "SELECT * FROM raw.orders",
             {"raw.orders": [{"x": 1}]},
             "postgres",
-            schemas={"raw.orders AS o": {"x": SqlglotType.INT}},
+            schemas={"raw.orders AS o": {"x": QueryTestType.INT}},
         )
 
 
@@ -176,7 +176,7 @@ def test_schemas_keys_folding_to_one_name_raise() -> None:
             "SELECT * FROM a.t",
             {"a.t": [{"x": 1}]},
             source_dialect="duckdb",
-            schemas={"a.T": {"x": SqlglotType.INT}, "A.t": {"x": SqlglotType.INT}},
+            schemas={"a.T": {"x": QueryTestType.INT}, "A.t": {"x": QueryTestType.INT}},
         )
 
 

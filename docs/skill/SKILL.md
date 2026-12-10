@@ -82,7 +82,7 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
 - `analyze(sql, mocks, source_dialect, schemas)`: a `RewritePlan` with
   `mocked`, `passthrough`, `unused_mocks`, `unused_schemas`, `cte_names`,
   `to_sql(dialect)` and `translation_gaps(dialect)`.
-- `SqlglotType`, `SchemaType`: the types a schema accepts.
+- `QueryTestType`, `SchemaType`: the types a schema accepts.
 - Errors subclass `QuerytestError`; warnings are `TranslationGapWarning` and
   `LargeMockWarning`.
 

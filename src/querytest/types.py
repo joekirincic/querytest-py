@@ -8,11 +8,15 @@ from sqlglot import exp
 if TYPE_CHECKING:
     # What type checkers see. At runtime the enum is built from sqlglot's own
     # list (below), so a sqlglot release that adds or drops a type can't break
-    # the import; tests/test_types.py checks that the two lists agree.
-    class SqlglotType(Enum):
-        """Canonical SQL types mirroring sqlglot.exp.DataType.Type.
+    # the import; tests/test_typing.py checks the static names exist at runtime.
+    class QueryTestType(Enum):
+        """The SQL types a schema can name, as enum members: ``QueryTestType.DATE``.
 
-        Each member's value is the underlying sqlglot DataType.Type.
+        One member per type, named in upper case (``BIGINT``, ``DECIMAL``,
+        ``TIMESTAMPTZ``, ...). A member carries no parameters: for
+        ``DECIMAL(18, 2)`` or ``VARCHAR(10)``, give the type as a string. The
+        list comes from the SQL parser querytest uses, so a newer version of
+        it may add members. A member's value is internal to querytest.
         """
 
         ARRAY = exp.DataType.Type.ARRAY
@@ -145,19 +149,22 @@ if TYPE_CHECKING:
         TDIGEST = exp.DataType.Type.TDIGEST
 
 else:
-    SqlglotType = Enum(
-        "SqlglotType",
+    QueryTestType = Enum(
+        "QueryTestType",
         {t.name: t for t in exp.DataType.Type},
     )
-    SqlglotType.__doc__ = (
-        "Canonical SQL types mirroring sqlglot.exp.DataType.Type. "
-        "Each member's value is the underlying sqlglot DataType.Type."
+    QueryTestType.__doc__ = (
+        "The SQL types a schema can name, as enum members: "
+        "``QueryTestType.DATE``.\n\n"
+        "One member per type, named in upper case (``BIGINT``, ``DECIMAL``, "
+        "``TIMESTAMPTZ``, ...). A member carries no parameters: for "
+        "``DECIMAL(18, 2)`` or ``VARCHAR(10)``, give the type as a string."
     )
 
-SchemaType = SqlglotType | exp.DataType | str
+SchemaType = QueryTestType | exp.DataType | str
 """What a schema may give as a column's type.
 
-A `SqlglotType` member, a sqlglot ``exp.DataType`` (which may carry
+A `QueryTestType` member, a sqlglot ``exp.DataType`` (which may carry
 parameters, e.g. ``DECIMAL(18, 2)``), or a type string read in the query's
 source dialect, e.g. ``"NUMERIC(18, 2)"`` or ``"INT[]"``.
 """

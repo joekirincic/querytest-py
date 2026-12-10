@@ -124,7 +124,7 @@ def render_mocked(
         ``"bigquery"``, ``"snowflake"``, ``"duckdb"`` and so on.
     schemas
         Column types for mocked tables, keyed like `mocks`. A type is a
-        `SqlglotType` member, a sqlglot ``exp.DataType``, or a type string read
+        `QueryTestType` member, a sqlglot ``exp.DataType``, or a type string read
         in `source_dialect`, such as ``"NUMERIC(18, 2)"``. Needed for a mock
         with no rows, and for a column whose values can't be written as bare
         literals (see `MissingSchemaError` and `AmbiguousTypeError`).
@@ -199,7 +199,7 @@ def run_mocked(
         ``"bigquery"``, ``"snowflake"``, ``"duckdb"`` and so on.
     schemas
         Column types for mocked tables, keyed like `mocks`. A type is a
-        `SqlglotType` member, a sqlglot ``exp.DataType``, or a type string read
+        `QueryTestType` member, a sqlglot ``exp.DataType``, or a type string read
         in `source_dialect`, such as ``"NUMERIC(18, 2)"``. Needed for a mock
         with no rows, and for a column whose values can't be written as bare
         literals (see `MissingSchemaError` and `AmbiguousTypeError`).
