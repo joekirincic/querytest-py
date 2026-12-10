@@ -488,7 +488,8 @@ def analyze(
     be rendered. It raises, always with a `QuerytestError`:
 
     - `InvalidArgumentError` if `sql` isn't a string or `source_dialect`
-      isn't a sqlglot dialect (the message suggests the nearest names);
+      isn't a dialect name querytest knows (the message suggests the
+      nearest names);
     - `InvalidMocksError` if `mocks` isn't a dict of lists of row dicts, and
       `MockShapeError` if a row's column name isn't a non-empty string;
     - `InvalidSchemasError` if `schemas` isn't a dict, and its subclass
