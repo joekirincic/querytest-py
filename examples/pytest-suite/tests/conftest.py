@@ -35,7 +35,7 @@ def duckdb_connection():
 
 @pytest.fixture
 def run_sql(duckdb_connection):
-    def run(name, mocks, *, schemas=None, select_cte=None):
+    def run(name, mocks, *, schemas=None, select_cte=None, strict_translation=True):
         # run_mocked doesn't show the SQL it ran (#33), so print the same
         # query. pytest shows captured output only when a test fails.
         print(duckdb_sql(name, mocks, schemas=schemas, select_cte=select_cte))
@@ -46,7 +46,7 @@ def run_sql(duckdb_connection):
             schemas=schemas,
             select_cte=select_cte,
             strict=True,
-            strict_translation=True,
+            strict_translation=strict_translation,
             connection=duckdb_connection,
         )
 
