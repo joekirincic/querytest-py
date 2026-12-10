@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import warnings
 from collections import Counter
+from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
 import sqlglot
@@ -23,16 +24,30 @@ from ._ast import (
     _splice_mock_ctes,
 )
 from ._body import has_text_bodies, render_text_bodies
+from ._suggest import (
+    describe_mock_suggestions,
+    describe_with_suggestions,
+    mock_suggestions,
+    schema_suggestions,
+)
 from ._translate import (
     annotate_column_types,
     fix_integer_division,
     is_session_zone_message,
     zoned_value_gaps,
 )
+from ._validate import (
+    check_dialect,
+    check_mocks,
+    check_schemas,
+    check_sql,
+    strip_ansi,
+)
 from .errors import (
     LargeMockWarning,
     MockKeyError,
     MultipleStatementsError,
+    ParseError,
     SchemaTypeError,
     UnknownCTEError,
 )
@@ -54,13 +69,21 @@ class RewritePlan:
 
     Names in all four sets are normalized qualified names, matching
     `querytest.matching.normalize_table`.
+
+    `suggestions` maps each unused mock to the passthrough tables it was
+    probably meant for, as mock keys you could write: a table of the same
+    name, the same name ignoring case, or a name a few edits away
+    (``{"invoices": ("billing.invoices",)}`` when the query reads
+    ``billing.invoices``). Unused mocks with no suggestion are left out. The
+    strict-mode errors use it, and so does the plan's printed form, which
+    lists all of the above.
     """
 
     def __init__(
         self,
         tree: exp.Expression,
         source_dialect: str,
-        norm_mocks: dict[str, list[dict[str, Any]]],
+        norm_mocks: dict[str, Sequence[Mapping[str, Any]]],
         norm_schemas: dict[str, dict[str, exp.DataType]],
         mocked_order: list[str],
         passthrough: frozenset[str],
@@ -88,6 +111,11 @@ class RewritePlan:
         # Normalized like every other identifier, so callers compare against
         # them the same way mocks match tables.
         self.cte_names: tuple[str, ...] = cte_names
+        # Each unused mock -> the passthrough tables it was probably meant
+        # for, as mock keys you could write.
+        self.suggestions: dict[str, tuple[str, ...]] = mock_suggestions(
+            self.unused_mocks, self.passthrough, source_dialect
+        )
 
         # Rendered SQL + translation gaps, memoized per (target dialect,
         # select_cte, pretty).
@@ -104,6 +132,41 @@ class RewritePlan:
         # Mocks already warned about as large, so a plan warns once per mock
         # however many times it is rendered.
         self._warned_large: set[str] = set()
+
+    def __repr__(self) -> str:
+        def show(names: Any) -> str:
+            return ", ".join(names) if names else "(none)"
+
+        lines = [f"<RewritePlan> source dialect: {self._source_dialect}"]
+        if self.unused_mocks:
+            lines += [
+                f"! unused mocks: {show(sorted(self.unused_mocks))}",
+                "  These mock keys matched no table in the query. Usually a typo.",
+                *(f"  {line}" for line in describe_mock_suggestions(self.suggestions)),
+            ]
+        else:
+            lines.append("  unused mocks: (none)")
+        if self.unused_schemas:
+            unused = sorted(self.unused_schemas)
+            near = schema_suggestions(unused, self._mock_labels)
+            lines += [
+                f"! unused schemas: {show(unused)}",
+                "  These `schemas` keys matched no mock, so they do nothing.",
+                *(
+                    f"  {line}"
+                    for line in describe_with_suggestions(
+                        [u for u in unused if u in near], near
+                    )
+                ),
+            ]
+        return "\n".join(
+            lines
+            + [
+                f"  mocked:       {show(sorted(self.mocked))}",
+                f"  passthrough:  {show(sorted(self.passthrough))}",
+                f"  CTEs:         {show(self.cte_names)}",
+            ]
+        )
 
     def to_sql(
         self,
@@ -182,6 +245,8 @@ class RewritePlan:
         cache_key = (target, target_cte, pretty)
         if cache_key in self._render_cache:
             return self._render_cache[cache_key]
+        if target_dialect is not None:
+            check_dialect(target_dialect, "target_dialect")
 
         self._warn_large_mocks()
 
@@ -324,10 +389,18 @@ def _parse_one_statement(sql: str, dialect: str) -> exp.Expression:
     against real tables; more than one statement raises
     `MultipleStatementsError` instead.
     """
+    try:
+        parsed = sqlglot.parse(sql, read=dialect)
+        if not any(s is not None and not isinstance(s, exp.Semicolon) for s in parsed):
+            # Nothing to rewrite: let sqlglot say why, as it does for "".
+            sqlglot.parse_one(sql, read=dialect)
+    except (sqlglot.errors.ParseError, sqlglot.errors.TokenError) as e:
+        raise ParseError(
+            f"`sql` could not be parsed as {dialect} SQL: {strip_ansi(str(e))}",
+            errors=getattr(e, "errors", None),
+        ) from e
     statements = [
-        s
-        for s in sqlglot.parse(sql, read=dialect)
-        if s is not None and not isinstance(s, exp.Semicolon)
+        s for s in parsed if s is not None and not isinstance(s, exp.Semicolon)
     ]
     if len(statements) > 1:
         kinds = ", ".join(s.key.upper() for s in statements)
@@ -336,8 +409,7 @@ def _parse_one_statement(sql: str, dialect: str) -> exp.Expression:
             f"({kinds}). Run setup statements yourself and pass the query on "
             "its own."
         )
-    if not statements:
-        # Nothing to rewrite: let sqlglot raise its usual ParseError.
+    if not statements:  # parse_one accepted it after all
         return cast(exp.Expression, sqlglot.parse_one(sql, read=dialect))
     return cast(exp.Expression, statements[0])
 
@@ -350,7 +422,7 @@ def _resolve_schema(label: str, schema: Any, dialect: str) -> dict[str, exp.Data
     parsed in `dialect`. Anything else raises `SchemaTypeError` naming the
     table (as the user wrote its key), the column and the value.
     """
-    if not isinstance(schema, dict):
+    if not isinstance(schema, Mapping):
         raise SchemaTypeError(
             f"schemas key {label!r} must map column names to types; got "
             f"{type(schema).__name__}.",
@@ -383,7 +455,7 @@ def _resolve_schema(label: str, schema: Any, dialect: str) -> dict[str, exp.Data
 
 
 def _normalize_keys[V](
-    mapping: dict[str, V], dialect: str, argument: str
+    mapping: Mapping[str, V], dialect: str, argument: str
 ) -> tuple[dict[str, V], dict[str, str]]:
     """Key `mapping` by normalized name, and map each normalized name back to
     the key as the user wrote it.
@@ -410,27 +482,37 @@ def _normalize_keys[V](
 
 def analyze(
     sql: str,
-    mocks: dict[str, list[dict[str, Any]]],
+    mocks: Mapping[str, Sequence[Mapping[str, object]]],
     source_dialect: str,
-    schemas: dict[str, dict[str, SchemaType]] | None = None,
+    schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
 ) -> RewritePlan:
     """Analyse `sql` against `mocks`, returning a `RewritePlan`.
 
     Parses the query, discovers its real-table references, and matches them
     against the mocks. Does not build the mock CTEs — that happens lazily in
-    `RewritePlan.to_sql` — so analysis never fails on malformed mock
-    rows; it raises only if `sql` cannot be parsed, with
-    `MultipleStatementsError` if it holds more than one statement, or with
-    `MockKeyError` if
-    a key of `mocks` or `schemas` isn't exactly one table name or two keys of
-    one argument normalize to the same name, or with `SchemaTypeError` if a
-    `schemas` entry isn't a SQL type.
+    `RewritePlan.to_sql` — so analysis never fails on a mock value that can't
+    be rendered. It raises, always with a `QuerytestError`:
+
+    - `InvalidArgumentError` if `sql` isn't a string or `source_dialect`
+      isn't a sqlglot dialect (the message suggests the nearest names);
+    - `InvalidMocksError` if `mocks` isn't a dict of lists of row dicts, and
+      `MockShapeError` if a row's column name isn't a non-empty string;
+    - `InvalidSchemasError` if `schemas` isn't a dict, and its subclass
+      `SchemaTypeError` if a `schemas` entry isn't a SQL type;
+    - `MockKeyError` if a key of `mocks` or `schemas` isn't exactly one table
+      name, or two keys of one argument normalize to the same name;
+    - `ParseError` if `sql` can't be parsed, and `MultipleStatementsError` if
+      it holds more than one statement.
 
     A schema type is a `SqlglotType` member, a sqlglot ``exp.DataType``, or a
     type string read in `source_dialect` — the last two may carry parameters
     (``"DECIMAL(18, 2)"``, ``"VARCHAR(10)"``, ``"INT[]"``), emitted in the CAST
     as given.
     """
+    check_sql(sql, mocks)
+    check_mocks(mocks)
+    check_schemas(schemas)
+    check_dialect(source_dialect, "source_dialect")
     schemas = schemas or {}
 
     norm_mocks, mock_labels = _normalize_keys(mocks, source_dialect, "mocks")

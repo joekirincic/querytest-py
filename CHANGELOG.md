@@ -37,6 +37,48 @@ break).
   it now raises `TypeError`. Name the arguments: `schemas=...`, `strict=...`.
   (#25)
 
+- **Malformed input raises querytest's own errors, all `QuerytestError`s.**
+  Each new class matches one in the R package (#32, #48):
+  - `ParseError` for SQL that doesn't parse, instead of sqlglot's
+    `ParseError` or `TokenError`, which it keeps as `__cause__`. The message
+    no longer carries sqlglot's terminal colour codes. It is also a
+    `sqlglot.errors.ParseError`, so `except sqlglot.errors.ParseError` still
+    catches it; `except sqlglot.errors.TokenError` no longer does.
+  - `InvalidArgumentError` for an unknown dialect name, instead of
+    `ValueError: Unknown dialect`, suggesting the nearest names (`"pg"` and
+    `"Postgres"` suggest `"postgres"`, `"mssql"` suggests `"tsql"`), and for
+    `sql` that isn't a string. It is also a `ValueError` and a `TypeError`,
+    and carries `argument` and `dialect`. `RewritePlan.to_sql` and
+    `translation_gaps` check their dialect the same way.
+  - `InvalidMocksError` (a `ValueError`) for `mocks` that isn't a dict of
+    lists of row dicts, instead of `KeyError` or `AttributeError`; and
+    `MockShapeError` for a column name that isn't a non-empty string,
+    instead of sqlglot's `ValueError`.
+  - `InvalidSchemasError` (a `ValueError`) for `schemas` that isn't a dict,
+    instead of `AttributeError`. `SchemaTypeError` is now a subclass.
+  - `UnsupportedColumnError` (also a `TypeError`) for a mock value with no
+    text that means its value: bytes, sets, and objects whose type defines
+    neither `__str__` nor `__repr__`. Before, these raised
+    `AmbiguousTypeError` without a schema, and with one were silently
+    written as their Python repr (`b'x'`, `<object object at 0x...>`).
+    Convert such values first. It carries `column` and `column_class`.
+
+- **`strict` now defaults to `True` on `run_mocked` and `render_mocked`**,
+  as it does in the R package. A mock key that matches no table raises
+  `UnmockedTableError` and a `schemas` key with no mock raises
+  `UnusedSchemaError` unless you pass `strict=False`. Before, both were
+  silently ignored, and with no connection an unused mock usually surfaced
+  as the engine's "table does not exist". To keep 0.2.0's behaviour, pass
+  `strict=False`. (#28)
+- **`run_mocked` with no `connection` refuses a query that reads a table
+  with no mock**, raising the new `PassthroughError` before anything runs,
+  instead of DuckDB's `CatalogException`. With a `connection`, passthrough
+  tables are allowed as before. (#45)
+- The strict-mode messages changed to the R package's wording, naming what
+  each unused key was probably meant for. Code matching the old text
+  (`"strict mode: schema keys with no mock of that name: ..."`) must be
+  updated; better, read the new `unused` attribute. (#28)
+
 ### Changed
 
 - **The default DuckDB connection's session time zone is now UTC.** Before,
@@ -62,6 +104,9 @@ break).
   "Required module 'pytz' failed to import" unless pytz happened to be
   installed. The `duckdb` extra now installs pytz. DuckDB 2.x does not need
   it. (#26)
+- **A `schemas` entry that is a mapping but not a `dict`** (a
+  `MappingProxyType`, say) raised `SchemaTypeError`. Any mapping is accepted
+  now, as it already was for `mocks` and their rows. (#31)
 - **Time-zone translation gaps follow one rule.** sqlglot reported a gap for
   `EXTRACT` from a timestamp-with-zone only, so a first ordinary BigQuery or
   Postgres timestamp query on the default connection drew a
@@ -75,7 +120,7 @@ break).
   `DATETIMEOFFSET`, Trino, Presto, Athena and Oracle `TIMESTAMP WITH TIME
   ZONE`), is one gap for the type wherever the query or a mock's schema uses
   it, whatever reads it. See
-  `docs/adr/0002-time-zone-reads-and-translation-gaps.md`. (#50)
+  `docs/adr/0004-time-zone-reads-and-translation-gaps.md`. (#50)
 
 ### Added
 
@@ -85,6 +130,29 @@ break).
   `UnfaithfulTranslationError` as before. (#25)
 - `docs/adr/0001-the-connection-decides-the-target-dialect.md` records the
   decision above.
+- **querytest is a typed package** (PEP 561: it ships `py.typed`), so mypy
+  and pyright use its annotations instead of reporting it as untyped. The
+  annotations accept what the code always accepted: `mocks` and `schemas`
+  are any `Mapping`, and a mock's rows any `Sequence` of mappings, so a `list`
+  of `TypedDict` rows type-checks. `run_mocked` returns
+  `list[dict[str, Any]]`. `SqlglotType` members such as `SqlglotType.DATE`
+  are visible to type checkers. (#31)
+- Exceptions `ParseError`, `InvalidArgumentError`, `InvalidMocksError`,
+  `InvalidSchemasError` and `UnsupportedColumnError`, described under
+  Breaking, so that `except QuerytestError` catches every failure querytest
+  can explain. (#32, #48)
+- `docs/adr/0002-error-classes-follow-the-r-package.md` records how the
+  classes map to the R package's.
+- `RewritePlan.suggestions`: each unused mock mapped to the passthrough
+  tables it was probably meant for, as mock keys you could write
+  (`{"invoices": ("billing.invoices",)}`), by the R package's rules. (#49)
+- `RewritePlan` has a printed form listing its source dialect, unused mocks
+  and schemas with suggestions, mocked and passthrough tables, and CTE names,
+  as the R package's plan does. (#49)
+- `UnmockedTableError.unused` and `UnusedSchemaError.unused`: the unused
+  keys, normalized and sorted. `PassthroughError.passthrough`: the tables
+  with no mock. (#28, #45)
+- `docs/adr/0003-strict-by-default.md` records the decisions above.
 
 ## [0.2.0] - 2026-12-06
 

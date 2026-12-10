@@ -2,12 +2,19 @@ from __future__ import annotations
 
 import os
 import warnings
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from sqlglot.dialects.dialect import Dialect
 
 from ._engines import engine as _engine
+from ._suggest import (
+    describe_mock_suggestions,
+    describe_with_suggestions,
+    schema_suggestions,
+)
 from .errors import (
+    PassthroughError,
     TranslationGapWarning,
     UnfaithfulTranslationError,
     UnmockedTableError,
@@ -21,21 +28,50 @@ from .types import SchemaType
 def _guard_strict(plan: RewritePlan, strict: bool) -> None:
     """In strict mode, raise if anything passed went unused: a mock key that
     matched no table (a dead mock — usually a typo in the mock key), or a
-    schema key with no mock of that name. Passthrough tables are allowed:
-    leaving real tables to resolve against the connection is a supported
-    workflow."""
+    schema key with no mock of that name. Each names what it was probably
+    meant for. Passthrough tables are allowed: leaving real tables to resolve
+    against the connection is a supported workflow."""
     if not strict:
         return
     if plan.unused_mocks:
+        unused = tuple(sorted(plan.unused_mocks))
+        hints = describe_mock_suggestions(plan.suggestions)
         raise UnmockedTableError(
             "strict mode: mock keys that matched no table: "
-            + ", ".join(sorted(plan.unused_mocks))
+            + ", ".join(unused)
+            + "".join(f"\n{hint}" for hint in hints)
+            + "\nWith strict=False, unused mocks are allowed, so a shared "
+            "fixture dict can be passed whole.",
+            unused=unused,
         )
     if plan.unused_schemas:
+        unused = tuple(sorted(plan.unused_schemas))
+        near = schema_suggestions(unused, plan._mock_labels)
         raise UnusedSchemaError(
-            "strict mode: schema keys with no mock of that name: "
-            + ", ".join(sorted(plan.unused_schemas))
+            "strict mode: `schemas` keys that matched no mock: "
+            + ", ".join(describe_with_suggestions(unused, near))
+            + ". With strict=False, schemas for tables you did not mock are "
+            "allowed, so one shared schema dict can be passed whole.",
+            unused=unused,
         )
+
+
+def _guard_passthrough(plan: RewritePlan, connection: Any | None) -> None:
+    """With no `connection`, the query runs on an empty in-memory DuckDB
+    database, where a passthrough table can never resolve: refuse before
+    running, naming the tables and the mocks probably meant for them."""
+    if connection is not None or not plan.passthrough:
+        return
+    tables = tuple(sorted(plan.passthrough))
+    raise PassthroughError(
+        "The query reads table(s) with no mock: "
+        + ", ".join(f"`{t}`" for t in tables)
+        + ". With no `connection` the query runs on an empty in-memory DuckDB "
+        "database, so every table must be mocked. Add a mock, or pass a "
+        "`connection` where the table exists."
+        + "".join(f"\n{hint}" for hint in describe_mock_suggestions(plan.suggestions)),
+        passthrough=tables,
+    )
 
 
 def _guard_translation(
@@ -94,11 +130,11 @@ def _warn_translation_gaps(
 
 def render_mocked(
     sql: str,
-    mocks: dict[str, list[dict[str, Any]]],
+    mocks: Mapping[str, Sequence[Mapping[str, object]]],
     source_dialect: str,
     *,
-    schemas: dict[str, dict[str, SchemaType]] | None = None,
-    strict: bool = False,
+    schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
+    strict: bool = True,
     select_cte: str | None = None,
     pretty: bool = False,
 ) -> str:
@@ -110,13 +146,15 @@ def render_mocked(
     ``analyze(...).to_sql(dialect)``, and ``analyze(...).translation_gaps(dialect)``
     for what that translation could not keep faithful.
 
-    With `strict=True`, raises `UnmockedTableError` if any mock key matched
-    no table in the query, or `UnusedSchemaError` if any schema key has no
-    mock of that name. With `select_cte`, returns the rows of that top-level
-    CTE instead of the query's final SELECT, raising `UnknownCTEError` if no
-    such CTE exists. For richer introspection — which tables were mocked vs
-    passed through, which CTEs are selectable — use `analyze` and inspect the
-    `RewritePlan`. With `pretty=True`, the SQL is formatted over multiple lines.
+    With `strict=True`, the default, raises `UnmockedTableError` if any mock
+    key matched no table in the query, or `UnusedSchemaError` if any schema
+    key has no mock of that name, each suggesting what the key was probably
+    meant for; pass `strict=False` to allow them. With `select_cte`, returns
+    the rows of that top-level CTE instead of the query's final SELECT,
+    raising `UnknownCTEError` if no such CTE exists. For richer
+    introspection — which tables were mocked vs passed through, which CTEs
+    are selectable — use `analyze` and inspect the `RewritePlan`. With
+    `pretty=True`, the SQL is formatted over multiple lines.
     """
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
     _guard_strict(plan, strict)
@@ -125,16 +163,16 @@ def render_mocked(
 
 def run_mocked(
     sql: str,
-    mocks: dict[str, list[dict[str, Any]]],
+    mocks: Mapping[str, Sequence[Mapping[str, object]]],
     source_dialect: str,
     *,
-    schemas: dict[str, dict[str, SchemaType]] | None = None,
-    strict: bool = False,
+    schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
+    strict: bool = True,
     strict_translation: bool = False,
     select_cte: str | None = None,
     connection: Any | None = None,
     pretty: bool = False,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Rewrite `sql` against `mocks`, execute it, and return the result rows.
 
     Rewrites `sql` so each mocked table becomes an injected CTE, then executes
@@ -158,19 +196,25 @@ def run_mocked(
     same. A DuckDB connection runs the query itself rather than through
     `cursor()`, so its session settings and TEMP tables apply.
 
-    With `strict=True`, raises `UnmockedTableError` if any mock key matched
-    no table in the query, or `UnusedSchemaError` if any schema key has no
-    mock of that name. With `select_cte`, returns the rows of that top-level
-    CTE instead of the query's final SELECT, raising `UnknownCTEError` if no
-    such CTE exists. Tables you deliberately leave unmocked pass through to
-    `connection` unchanged. With `pretty=True`, the executed SQL is formatted
-    over multiple lines (useful in driver logs).
+    With `strict=True`, the default, raises `UnmockedTableError` if any mock
+    key matched no table in the query, or `UnusedSchemaError` if any schema
+    key has no mock of that name, each suggesting what the key was probably
+    meant for; pass `strict=False` to allow them. With `select_cte`, returns
+    the rows of that top-level CTE instead of the query's final SELECT,
+    raising `UnknownCTEError` if no such CTE exists. Tables you deliberately
+    leave unmocked pass through to `connection` unchanged; with no
+    `connection` there is nothing for them to resolve against, so a query
+    reading a table with no mock raises `PassthroughError` before it runs.
+    With `pretty=True`, the executed SQL is formatted over multiple lines
+    (useful in driver logs).
     """
-    target, where = _run_target(source_dialect, connection)
+    # analyze first: it checks every argument, source_dialect included.
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
+    target, where = _run_target(source_dialect, connection)
     _guard_strict(plan, strict)
     sql_out = plan.to_sql(target, select_cte=select_cte, pretty=pretty)
     _guard_translation(plan, target, strict_translation)
     if where is not None and not strict_translation:
         _warn_translation_gaps(plan, source_dialect, target, where)
+    _guard_passthrough(plan, connection)
     return _execute(sql_out, connection)
