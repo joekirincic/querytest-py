@@ -61,15 +61,18 @@ engine: `run_mocked` sees a DuckDB connection and translates the query to
 DuckDB, so your dialect's meaning carries over (Postgres `7 / 2` is still
 `3`).
 
-**Turn on strict mode.** With `strict=True`, a mock key that matches no table
-in the query raises `UnmockedTableError`, which names the key:
+**Keep strict mode on.** `strict=True` is the default: a mock key that matches
+no table in the query raises `UnmockedTableError`, which names the key and the
+table it was probably meant for:
 
 ```text
 UnmockedTableError: strict mode: mock keys that matched no table: shop.order
+mock `shop.order` matched no table; did you mean `shop.orders`?
+With strict=False, unused mocks are allowed, so a shared fixture dict can be passed whole.
 ```
 
-Without it, the mistyped mock is ignored, the real table name is left in the
-query, and the first sign of trouble is the engine's error:
+With `strict=False`, the mistyped mock is ignored, the real table name is left
+in the query, and the first sign of trouble is the engine's error:
 
 ```text
 _duckdb.CatalogException: Catalog Error: Table with name "shop.orders" does not

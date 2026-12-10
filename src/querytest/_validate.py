@@ -16,6 +16,7 @@ from typing import Any
 import sqlglot.dialects
 from sqlglot.dialects.dialect import Dialect
 
+from ._suggest import edit_distance
 from .errors import (
     InvalidArgumentError,
     InvalidMocksError,
@@ -111,19 +112,6 @@ def _dialect_names() -> list[str]:
     return sorted(name for name in Dialect.classes if name)
 
 
-def _edit_distance(a: str, b: str) -> int:
-    a, b = a.lower(), b.lower()
-    previous = list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        current = [i]
-        for j, cb in enumerate(b, 1):
-            current.append(
-                min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (ca != cb))
-            )
-        previous = current
-    return previous[-1]
-
-
 def _suggest(name: str, valid: list[str]) -> list[str]:
     """The R package's rule: a known alias or a case slip is the answer, edit
     distance (at most 2, or a third of the name's length) a fallback, nearest
@@ -135,7 +123,7 @@ def _suggest(name: str, valid: list[str]) -> list[str]:
     if near:
         return near
     limit = max(2, len(name) // 3)
-    scored = sorted((_edit_distance(name, n), n) for n in valid)
+    scored = sorted((edit_distance(name, n), n) for n in valid)
     return [n for d, n in scored if d <= limit][:3]
 
 

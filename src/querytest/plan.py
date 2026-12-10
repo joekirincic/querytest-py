@@ -23,6 +23,12 @@ from ._ast import (
     _splice_mock_ctes,
 )
 from ._body import has_text_bodies, render_text_bodies
+from ._suggest import (
+    describe_mock_suggestions,
+    describe_with_suggestions,
+    mock_suggestions,
+    schema_suggestions,
+)
 from ._translate import annotate_column_types, fix_integer_division
 from ._validate import (
     check_dialect,
@@ -57,6 +63,14 @@ class RewritePlan:
 
     Names in all four sets are normalized qualified names, matching
     `querytest.matching.normalize_table`.
+
+    `suggestions` maps each unused mock to the passthrough tables it was
+    probably meant for, as mock keys you could write: a table of the same
+    name, the same name ignoring case, or a name a few edits away
+    (``{"invoices": ("billing.invoices",)}`` when the query reads
+    ``billing.invoices``). Unused mocks with no suggestion are left out. The
+    strict-mode errors use it, and so does the plan's printed form, which
+    lists all of the above.
     """
 
     def __init__(
@@ -91,6 +105,11 @@ class RewritePlan:
         # Normalized like every other identifier, so callers compare against
         # them the same way mocks match tables.
         self.cte_names: tuple[str, ...] = cte_names
+        # Each unused mock -> the passthrough tables it was probably meant
+        # for, as mock keys you could write.
+        self.suggestions: dict[str, tuple[str, ...]] = mock_suggestions(
+            self.unused_mocks, self.passthrough, source_dialect
+        )
 
         # Rendered SQL + translation gaps, memoized per (target dialect,
         # select_cte, pretty).
@@ -107,6 +126,41 @@ class RewritePlan:
         # Mocks already warned about as large, so a plan warns once per mock
         # however many times it is rendered.
         self._warned_large: set[str] = set()
+
+    def __repr__(self) -> str:
+        def show(names: Any) -> str:
+            return ", ".join(names) if names else "(none)"
+
+        lines = [f"<RewritePlan> source dialect: {self._source_dialect}"]
+        if self.unused_mocks:
+            lines += [
+                f"! unused mocks: {show(sorted(self.unused_mocks))}",
+                "  These mock keys matched no table in the query. Usually a typo.",
+                *(f"  {line}" for line in describe_mock_suggestions(self.suggestions)),
+            ]
+        else:
+            lines.append("  unused mocks: (none)")
+        if self.unused_schemas:
+            unused = sorted(self.unused_schemas)
+            near = schema_suggestions(unused, self._mock_labels)
+            lines += [
+                f"! unused schemas: {show(unused)}",
+                "  These `schemas` keys matched no mock, so they do nothing.",
+                *(
+                    f"  {line}"
+                    for line in describe_with_suggestions(
+                        [u for u in unused if u in near], near
+                    )
+                ),
+            ]
+        return "\n".join(
+            lines
+            + [
+                f"  mocked:       {show(sorted(self.mocked))}",
+                f"  passthrough:  {show(sorted(self.passthrough))}",
+                f"  CTEs:         {show(self.cte_names)}",
+            ]
+        )
 
     def to_sql(
         self,
