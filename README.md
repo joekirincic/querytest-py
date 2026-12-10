@@ -168,6 +168,17 @@ of a silently wrong result. Passthrough tables are
 always allowed — leaving real tables to resolve against your connection is a
 supported workflow, not an error.
 
+## Errors
+
+Every error querytest raises is a `QuerytestError`, so one `except` clause
+catches every failure querytest can explain. Malformed input gets a specific
+class: `ParseError` for SQL that doesn't parse, `InvalidArgumentError` for an
+unknown dialect (with a suggestion: `"pg"` gives *Did you mean "postgres"?*),
+`InvalidMocksError` and `InvalidSchemasError` for containers of the wrong
+shape, and `UnsupportedColumnError` for a mock value querytest can't write as
+SQL. The R package raises the same classes, as `querytest_parse_error` and so
+on.
+
 ## How it works
 
 `querytest` parses your SQL with `sqlglot`, finds every real-table
