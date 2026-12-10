@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import warnings
 from collections.abc import Mapping, Sequence
@@ -8,6 +9,7 @@ from typing import Any
 from sqlglot.dialects.dialect import Dialect
 
 from ._engines import engine as _engine
+from ._execution import ExecutionInfo, execution_error
 from ._suggest import (
     describe_mock_suggestions,
     describe_with_suggestions,
@@ -20,9 +22,12 @@ from .errors import (
     UnmockedTableError,
     UnusedSchemaError,
 )
-from .execute import execute as _execute
+from .execute import connect as _connect
+from .execute import run as _run
 from .plan import RewritePlan, analyze
 from .types import SchemaType
+
+_log = logging.getLogger("querytest")
 
 
 def _guard_strict(plan: RewritePlan, strict: bool) -> None:
@@ -257,6 +262,8 @@ def run_mocked(
         mock raises `PassthroughError`, since the in-memory database is empty.
     pretty
         Format the executed SQL over multiple lines (useful in driver logs).
+        The SQL about to run is also logged at DEBUG level on the
+        ``querytest`` logger.
 
     Returns
     -------
@@ -273,6 +280,9 @@ def run_mocked(
         With `strict_translation`, if the translation leaves gaps.
     UnknownCTEError
         If `select_cte` names no top-level CTE of the query.
+    ExecutionError
+        If the database rejects the rewritten query. It carries the SQL as
+        `sql` and the driver's exception as ``__cause__``.
     ModuleNotFoundError
         With no `connection`, if DuckDB isn't installed.
     """
@@ -285,4 +295,15 @@ def run_mocked(
     if where is not None and not strict_translation:
         _warn_translation_gaps(plan, source_dialect, target, where)
     _guard_passthrough(plan, connection)
-    return _execute(sql_out, connection)
+    conn = _connect(connection)
+    _log.debug("run_mocked SQL (%s):\n%s", target, sql_out)
+    try:
+        return _run(sql_out, conn)
+    except Exception as e:
+        info = ExecutionInfo(
+            mock_columns=plan._mock_columns(),
+            passthrough=sorted(plan.passthrough),
+            source_dialect=source_dialect,
+            target_dialect=target,
+        )
+        raise execution_error(e, sql_out, info) from e

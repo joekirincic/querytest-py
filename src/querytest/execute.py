@@ -36,10 +36,14 @@ def _default_connection() -> Any:
     return connection
 
 
-def execute(rewritten_sql: str, connection: Any | None = None) -> list[dict[str, Any]]:
-    if connection is None:
-        connection = _default_connection()
+def connect(connection: Any | None) -> Any:
+    """`connection`, or a fresh default connection when it is None."""
+    return _default_connection() if connection is None else connection
 
+
+def run(rewritten_sql: str, connection: Any) -> list[dict[str, Any]]:
+    """Execute `rewritten_sql` on `connection` and return its rows as dicts.
+    Whatever the driver raises propagates."""
     found = engine(connection)
     if found is not None and found[0] == "duckdb":
         # DuckDB's cursor() is not a DB-API cursor on the same session: it opens
@@ -53,3 +57,7 @@ def execute(rewritten_sql: str, connection: Any | None = None) -> list[dict[str,
         cursor.execute(rewritten_sql)
     columns = [d[0] for d in cursor.description]
     return [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+
+def execute(rewritten_sql: str, connection: Any | None = None) -> list[dict[str, Any]]:
+    return run(rewritten_sql, connect(connection))

@@ -161,6 +161,17 @@ class RewritePlan:
         self._warned_large = set()
         return self
 
+    def _mock_columns(self) -> dict[str, list[str]]:
+        """Each mocked table -> its mock's column names: the first row's keys,
+        or the schema's columns for a mock with no rows."""
+        out: dict[str, list[str]] = {}
+        for name in self._mocked_order:
+            rows = self._norm_mocks[name]
+            out[name] = (
+                list(rows[0]) if rows else list(self._norm_schemas.get(name, {}))
+            )
+        return out
+
     def __repr__(self) -> str:
         def show(names: Any) -> str:
             return ", ".join(names) if names else "(none)"
