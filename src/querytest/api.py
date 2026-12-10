@@ -162,9 +162,9 @@ def render_mocked(
     schemas
         Column types for mocked tables, keyed like `mocks`. A type is a type
         string read in `source_dialect`, such as ``"NUMERIC(18, 2)"``, or a
-        `QueryTestType` member. Needed for a mock
-        with no rows, and for a column whose values can't be written as bare
-        literals (see `MissingSchemaError` and `AmbiguousTypeError`).
+        `QueryTestType` member. Needed for a mock with no rows, and for a
+        column whose values can't be written as bare literals (see
+        `MissingSchemaError` and `AmbiguousTypeError`).
     strict
         Raise `UnmockedTableError` if a mock key matches no table in the
         query, and `UnusedSchemaError` if a schema key has no mock of that
@@ -241,9 +241,9 @@ def run_mocked(
     schemas
         Column types for mocked tables, keyed like `mocks`. A type is a type
         string read in `source_dialect`, such as ``"NUMERIC(18, 2)"``, or a
-        `QueryTestType` member. Needed for a mock
-        with no rows, and for a column whose values can't be written as bare
-        literals (see `MissingSchemaError` and `AmbiguousTypeError`).
+        `QueryTestType` member. Needed for a mock with no rows, and for a
+        column whose values can't be written as bare literals (see
+        `MissingSchemaError` and `AmbiguousTypeError`).
     strict
         Raise `UnmockedTableError` if a mock key matches no table in the
         query, and `UnusedSchemaError` if a schema key has no mock of that
