@@ -46,6 +46,7 @@ from ._validate import (
     check_sql,
     strip_ansi,
 )
+from .cte import needs_schema, raise_needs_schema
 from .errors import (
     LargeMockWarning,
     MockKeyError,
@@ -321,6 +322,7 @@ class RewritePlan:
             check_dialect(target_dialect, "target_dialect")
 
         self._warn_large_mocks()
+        self._check_renderable()
 
         # Large mocks are written as text, which is checked against sqlglot's
         # own output on every render; if the two ever differ, the statement
@@ -335,6 +337,19 @@ class RewritePlan:
         if target_cte is None:
             self._gaps_cache.setdefault(target, result[1])
         return result
+
+    def _check_renderable(self) -> None:
+        """Raise one AmbiguousTypeError naming every mocked column whose type
+        can't be inferred, rather than one column per attempt."""
+        missing = [
+            (label, col, value)
+            for name in self._mocked_order
+            for label in [self._mock_labels.get(name, name)]
+            for col, value in needs_schema(
+                label, self._norm_mocks[name], self._norm_schemas.get(name)
+            )
+        ]
+        raise_needs_schema(missing)
 
     def _warn_large_mocks(self) -> None:
         for name in self._mocked_order:

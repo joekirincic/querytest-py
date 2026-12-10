@@ -106,11 +106,17 @@ a schema uses it.
 
 ## Pinning column types with a schema
 
-Without a schema, each mock value is emitted as a bare literal and the engine
-infers its type. Pass `schemas` to pin a column's type: every value is then
-wrapped in a `CAST`. A type is a type string read in `source_dialect`, so
-parameterized types copied from `information_schema` work as written, or a
-`QueryTestType` member:
+Without a schema, a column's type comes from its values. Integers, strings
+and booleans are bare literals the engine types; a `float` is a `DOUBLE`, a
+`date` a `DATE`, a naive `datetime` a `TIMESTAMP`, an aware one a
+`TIMESTAMPTZ`, and a `Decimal` the narrowest `DECIMAL` that holds every value
+of its column, each written as a `CAST`. (querytest-r makes an R `POSIXct` a
+`TIMESTAMP` holding the UTC wall clock instead, because DuckDB's R driver
+returns that as the same instant, while its Python driver returns a naive
+`datetime`; see `docs/adr/0008-datetime-mock-types-differ-from-r.md`.) Pass
+`schemas` to pin a column's type: every value is then wrapped in a `CAST` to
+it. A type is a type string read in `source_dialect`, so parameterized types
+copied from `information_schema` work as written, or a `QueryTestType` member:
 
 ```python
 from querytest import QueryTestType, run_mocked
@@ -123,8 +129,18 @@ run_mocked(
 )
 ```
 
-A schema is required for a mock with zero rows, and for a column whose values
-are all `None`, a `date`, a `Decimal`, or a NaN or infinite float.
+A schema is required for a mock with zero rows, for a column whose values are
+all `None`, and for values querytest can't type: a `UUID`, a `timedelta`, a
+`list` or `dict` (for an `ARRAY` or `STRUCT` column), or a column mixing kinds,
+such as naive and aware datetimes. One `AmbiguousTypeError` names every such
+column and shows a `schemas={...}` to start from. Under an `ARRAY` or `STRUCT`
+type, a list or dict is written as an array or struct literal, so `None` inside
+it is `NULL`.
+
+A mock column name is folded like an unquoted name in the query: on Postgres
+`OrderId` is `orderid`. To mean a case-sensitive, quoted name, write the
+double quotes into the key, as for a quoted table: `{'"OrderId"': 1}` is the
+column `"OrderId"`.
 
 ## Bind parameters
 
