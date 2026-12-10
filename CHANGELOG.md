@@ -62,6 +62,9 @@ break).
   "Required module 'pytz' failed to import" unless pytz happened to be
   installed. The `duckdb` extra now installs pytz. DuckDB 2.x does not need
   it. (#26)
+- **A `schemas` entry that is a mapping but not a `dict`** (a
+  `MappingProxyType`, say) raised `SchemaTypeError`. Any mapping is accepted
+  now, as it already was for `mocks` and their rows. (#31)
 
 ### Added
 
@@ -71,6 +74,13 @@ break).
   `UnfaithfulTranslationError` as before. (#25)
 - `docs/adr/0001-the-connection-decides-the-target-dialect.md` records the
   decision above.
+- **querytest is a typed package** (PEP 561: it ships `py.typed`), so mypy
+  and pyright use its annotations instead of reporting it as untyped. The
+  annotations accept what the code always accepted: `mocks` and `schemas`
+  are any `Mapping`, and a mock's rows any `Sequence` of mappings, so a `list`
+  of `TypedDict` rows type-checks. `run_mocked` returns
+  `list[dict[str, Any]]`. `SqlglotType` members such as `SqlglotType.DATE`
+  are visible to type checkers. (#31)
 
 ## [0.2.0] - 2026-12-06
 
