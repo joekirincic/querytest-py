@@ -3,7 +3,7 @@ from pathlib import Path
 
 import duckdb
 import pytest
-from querytest import analyze, run_mocked
+from querytest import analyze, assert_query_result
 
 SQL_DIR = Path(__file__).parent.parent / "sql"
 SNAPSHOT_DIR = Path(__file__).parent / "snapshots"
@@ -16,12 +16,21 @@ def load_sql(name):
     return (SQL_DIR / f"{name}.sql").read_text()
 
 
-def duckdb_sql(name, mocks, *, schemas=None, select_cte=None):
-    """The SQL that run_sql runs on DuckDB, formatted for reading."""
-    plan = analyze(
-        load_sql(name), mocks, source_dialect=SOURCE_DIALECT, schemas=schemas
-    )
-    return plan.to_sql("duckdb", select_cte=select_cte, pretty=True)
+def make_checker(connection):
+    def check(name, mocks, expected, **kwargs):
+        """Assert that sql/<name>.sql, run against `mocks`, returns `expected`."""
+        __tracebackhide__ = True  # pytest: show the test's line, not this one
+        kwargs.setdefault("strict_translation", True)
+        return assert_query_result(
+            load_sql(name),
+            mocks,
+            expected,
+            SOURCE_DIALECT,
+            connection=connection,
+            **kwargs,
+        )
+
+    return check
 
 
 @pytest.fixture(scope="session")
@@ -34,48 +43,15 @@ def duckdb_connection():
 
 
 @pytest.fixture
-def run_sql(duckdb_connection):
-    def run(name, mocks, *, schemas=None, select_cte=None, strict_translation=True):
-        # run_mocked doesn't show the SQL it ran (#33), so print the same
-        # query. pytest shows captured output only when a test fails.
-        print(duckdb_sql(name, mocks, schemas=schemas, select_cte=select_cte))
-        return run_mocked(
-            load_sql(name),
-            mocks,
-            SOURCE_DIALECT,
-            schemas=schemas,
-            select_cte=select_cte,
-            strict=True,
-            strict_translation=strict_translation,
-            connection=duckdb_connection,
-        )
-
-    return run
-
-
-@pytest.fixture
-def run_sql_with_params(duckdb_connection):
-    """For queries with bind parameters, which run_mocked can't pass yet (#30)."""
-
-    def run(name, mocks, params, *, schemas=None):
-        plan = analyze(
-            load_sql(name), mocks, source_dialect=SOURCE_DIALECT, schemas=schemas
-        )
-        assert not plan.unused_mocks, f"mocks that match no table: {plan.unused_mocks}"
-        assert not plan.translation_gaps("duckdb"), plan.translation_gaps("duckdb")
-        sql = plan.to_sql("duckdb", pretty=True)
-        print(sql)
-        cursor = duckdb_connection.execute(sql, params)
-        columns = [d[0] for d in cursor.description]
-        return [dict(zip(columns, row)) for row in cursor.fetchall()]
-
-    return run
+def check_sql(duckdb_connection):
+    return make_checker(duckdb_connection)
 
 
 @pytest.fixture
 def snapshot():
     def check(name, mocks, *, schemas=None):
-        sql = duckdb_sql(name, mocks, schemas=schemas) + "\n"
+        plan = analyze(load_sql(name), mocks, SOURCE_DIALECT, schemas=schemas)
+        sql = plan.to_sql("duckdb", pretty=True) + "\n"
         path = SNAPSHOT_DIR / f"{name}.sql"
         if os.environ.get("UPDATE_SNAPSHOTS"):
             path.write_text(sql)
@@ -100,15 +76,5 @@ def postgres_connection():
 
 
 @pytest.fixture
-def run_sql_on_postgres(postgres_connection):
-    def run(name, mocks, *, schemas=None):
-        return run_mocked(
-            load_sql(name),
-            mocks,
-            SOURCE_DIALECT,
-            schemas=schemas,
-            strict=True,
-            connection=postgres_connection,
-        )
-
-    return run
+def check_sql_on_postgres(postgres_connection):
+    return make_checker(postgres_connection)
