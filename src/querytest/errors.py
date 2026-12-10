@@ -117,8 +117,33 @@ class AmbiguousTypeError(QuerytestError):
 class MockShapeError(QuerytestError):
     """Raised when a mock's rows and schema are incoherent.
 
-    Rows with mismatched keys, or a schema naming a column the rows don't have.
+    Rows with mismatched keys, a column name that isn't a non-empty string, or
+    a schema naming a column the rows don't have. For the last, the message
+    suggests the mock column each was probably meant for, and lists the mock's
+    columns.
+
+    Attributes:
+        table: for a schema column the rows lack, the mock key as written;
+            else None.
+        columns: those schema columns; else empty.
     """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        table: str | None = None,
+        columns: tuple[str, ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.table = table
+        self.columns = columns
+
+    def __reduce__(self):  # keep the attributes through pickling
+        return (
+            _rebuild,
+            (type(self), str(self), {"table": self.table, "columns": self.columns}),
+        )
 
 
 class MockTooLargeError(QuerytestError):

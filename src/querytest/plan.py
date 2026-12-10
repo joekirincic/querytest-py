@@ -25,6 +25,7 @@ from ._ast import (
 )
 from ._body import has_text_bodies, render_text_bodies
 from ._differences import fix_known_differences, fix_schema_decimals
+from ._options import resolve_source_dialect
 from ._suggest import (
     describe_mock_suggestions,
     describe_with_suggestions,
@@ -591,7 +592,7 @@ def _normalize_keys[V](
 def analyze(
     sql: str,
     mocks: Mapping[str, Sequence[Mapping[str, object]]],
-    source_dialect: str,
+    source_dialect: str | None = None,
     schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
 ) -> RewritePlan:
     """Analyse `sql` against `mocks`, returning a `RewritePlan`.
@@ -612,7 +613,8 @@ def analyze(
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
         by settings. The user guide's Dialects page lists the names and
-        settings.
+        settings. Left out, the `source_dialect` option (see `options`);
+        with neither, `InvalidArgumentError`.
     schemas
         Column types for mocked tables, keyed like `mocks`: a type string read
         in `source_dialect`, or a `QueryTestType` member. A string may carry
@@ -648,6 +650,7 @@ def analyze(
     check_sql(sql, mocks)
     check_mocks(mocks)
     check_schemas(schemas)
+    source_dialect = resolve_source_dialect(source_dialect)
     check_dialect(source_dialect, "source_dialect")
     schemas = schemas or {}
 
