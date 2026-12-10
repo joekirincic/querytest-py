@@ -9,7 +9,10 @@ ubiquitous language that code, tests, issues, and design docs should use.
 **Query** — the SQL statement under test, supplied to `analyze` /
 `render_mocked` / `run_mocked` as a string in a given source dialect. Exactly
 one statement: stray semicolons and trailing comments are ignored, and a
-second statement raises `MultipleStatementsError`.
+second statement raises `MultipleStatementsError`. And a query: a `SELECT`
+(with or without `WITH`), a set operation such as `UNION`, or `VALUES`;
+`CREATE TABLE ... AS`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` and the rest
+raise `UnsupportedStatementError` (`docs/adr/0009-only-select-statements-are-tested.md`).
 
 **Mock** — Python-supplied rows (and optional schema) standing in for a table.
 Keyed by a table name; the key is normalized before matching.
@@ -41,7 +44,8 @@ literal double quotes (`'"OrderId"'`) is a quoted identifier, case-sensitive
 where the engine is, as a quoted mock key names a quoted table.
 
 **Real table** — a table reference in the query. Each is either *mocked* or
-left as *passthrough*.
+left as *passthrough*. A table-valued function in `FROM`
+(`generate_series(1, 3)`) is not one: it reads no table.
 
 **Mocked table** — a real table whose normalized name matched a mock, so it is
 replaced by an injected CTE. Reported by `RewritePlan.mocked`. The reference

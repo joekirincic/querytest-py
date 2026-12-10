@@ -317,6 +317,17 @@ class UnsupportedColumnError(QuerytestError, TypeError):
         )
 
 
+class UnsupportedStatementError(QuerytestError):
+    """Raised by `analyze` when the SQL is not a SELECT statement.
+
+    querytest tests SELECT statements: a ``SELECT`` (with or without
+    ``WITH``), a set operation such as ``UNION``, or ``VALUES``.
+    ``CREATE TABLE ... AS``, ``INSERT``, ``UPDATE``, ``DELETE``, ``MERGE`` and
+    other statements are not rewritten; for ``CREATE TABLE ... AS SELECT`` or
+    ``INSERT ... SELECT``, pass that ``SELECT`` on its own.
+    """
+
+
 class SchemaTypeError(InvalidSchemasError):
     """Raised by `analyze` when a `schemas` entry isn't a usable SQL type.
 
@@ -361,9 +372,8 @@ class UnknownCTEError(QuerytestError):
     """Raised when `select_cte` names no top-level CTE of the query.
 
     Either the name matched nothing, or the query has no top-level CTEs to
-    select from (e.g. a plain query with no `WITH`, or a DDL/DML wrapper whose
-    `WITH` isn't at the top). Inspect `RewritePlan.cte_names` for the names you
-    can select.
+    select from (a plain query with no `WITH`). Inspect `RewritePlan.cte_names`
+    for the names you can select.
     """
 
 

@@ -25,6 +25,7 @@ from .errors import (
     UnknownCTEError,
     UnmockedTableError,
     UnsupportedColumnError,
+    UnsupportedStatementError,
     UnusedSchemaError,
 )
 from .plan import RewritePlan, analyze
@@ -60,6 +61,7 @@ __all__ = [
     "UnsupportedColumnError",
     "UnknownCTEError",
     "UnmockedTableError",
+    "UnsupportedStatementError",
     "UnusedSchemaError",
     "analyze",
     "assert_query_result",

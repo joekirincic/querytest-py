@@ -342,6 +342,13 @@ query so each mocked table is replaced by an injected CTE built from the
 mock rows. The output is a single self-contained statement — no temp
 tables, no schema setup, no DB state to clean up.
 
+querytest tests SELECT statements: a `SELECT` (with or without `WITH`), a
+set operation such as `UNION`, or `VALUES`. `CREATE TABLE ... AS SELECT`,
+`INSERT`, `UPDATE`, `DELETE` and other statements raise
+`UnsupportedStatementError`; to test the `SELECT` a `CREATE TABLE ... AS` or
+`INSERT` runs, pass that `SELECT` on its own. A table-valued function in
+`FROM`, such as Postgres `generate_series`, is not a table and needs no mock.
+
 Mocks are meant to be small. Every mock row becomes a line of SQL, so a
 handful of rows that exercise the logic is the intended use. Rendering stays
 fast well beyond that (10,000 rows take about a tenth of a second), but the
