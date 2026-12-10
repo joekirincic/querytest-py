@@ -14,6 +14,11 @@ break).
   `querytest`; the members are the same. There is no alias: the old name
   raises `ImportError` or `AttributeError`. The R package names the same
   thing `querytest_type()`.
+- **A `schemas` entry can't be a sqlglot `exp.DataType` any more**, only a
+  type string or a `QueryTestType` member. Write the type as a string:
+  `"DECIMAL(18, 4)"` instead of `exp.DataType.build("DECIMAL(18, 4)")`. A
+  `DataType` raises `SchemaTypeError`, whose message gives the string to
+  write. `SchemaType` is `QueryTestType | str`.
 - **`run_mocked` renders in the dialect of the database it runs on, worked out
   from the connection.** With no `connection` (an in-memory DuckDB database)
   or a DuckDB connection, that is DuckDB; with a `sqlite3.Connection`, SQLite;
@@ -70,6 +75,10 @@ break).
 
 ### Changed
 
+- **Dialect arguments are documented by name, not as sqlglot dialects**, and
+  a new user-guide page, Dialects, lists the names querytest accepts and the
+  settings a name can carry after a comma
+  (`"duckdb, normalization_strategy = case_sensitive"`).
 - **The API reference documents each parameter, return value and error** of
   `run_mocked`, `render_mocked`, `analyze`, `RewritePlan.to_sql` and
   `RewritePlan.translation_gaps`. Summaries that were cut mid-sentence on the

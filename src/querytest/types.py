@@ -161,10 +161,10 @@ else:
         "``DECIMAL(18, 2)`` or ``VARCHAR(10)``, give the type as a string."
     )
 
-SchemaType = QueryTestType | exp.DataType | str
+SchemaType = QueryTestType | str
 """What a schema may give as a column's type.
 
-A `QueryTestType` member, a sqlglot ``exp.DataType`` (which may carry
-parameters, e.g. ``DECIMAL(18, 2)``), or a type string read in the query's
-source dialect, e.g. ``"NUMERIC(18, 2)"`` or ``"INT[]"``.
+A `QueryTestType` member, or a type string read in the query's source
+dialect, which may carry parameters: ``"NUMERIC(18, 2)"``, ``"VARCHAR(10)"``,
+``"INT[]"``.
 """

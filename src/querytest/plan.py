@@ -159,7 +159,8 @@ class RewritePlan:
         Parameters
         ----------
         target_dialect
-            The sqlglot dialect to render in. Defaults to the source dialect.
+            The dialect to render in, named as for `source_dialect`. Defaults
+            to the source dialect.
         select_cte
             Return the rows of this top-level CTE (``SELECT * FROM <cte>``)
             instead of the query's final ``SELECT``, keeping every CTE
@@ -196,8 +197,8 @@ class RewritePlan:
         Parameters
         ----------
         target_dialect
-            The sqlglot dialect to translate to. Defaults to the source
-            dialect, for which there are no gaps.
+            The dialect to translate to, named as for `source_dialect`.
+            Defaults to the source dialect, for which there are no gaps.
 
         Returns
         -------
@@ -399,10 +400,10 @@ def _parse_one_statement(sql: str, dialect: str) -> exp.Expression:
 def _resolve_schema(label: str, schema: Any, dialect: str) -> dict[str, exp.DataType]:
     """Resolve one table's schema to ``{column: DataType}``.
 
-    A type may be a `QueryTestType` member, an ``exp.DataType`` (copied, so the
-    caller's object is never attached to the rendered tree), or a type string
-    parsed in `dialect`. Anything else raises `SchemaTypeError` naming the
-    table (as the user wrote its key), the column and the value.
+    A type may be a `QueryTestType` member or a type string parsed in
+    `dialect`. Anything else raises `SchemaTypeError` naming the table (as the
+    user wrote its key), the column and the value; a sqlglot ``exp.DataType``,
+    which schemas took before, gets a message spelling it as a string.
     """
     if not isinstance(schema, Mapping):
         raise SchemaTypeError(
@@ -417,7 +418,14 @@ def _resolve_schema(label: str, schema: Any, dialect: str) -> dict[str, exp.Data
         if isinstance(value, QueryTestType):
             dtype = exp.DataType(this=value.value)
         elif isinstance(value, exp.DataType):
-            dtype = value.copy()
+            raise SchemaTypeError(
+                f"schemas key {label!r} column {column!r}: write the type as a "
+                f"string, {value.sql(dialect=dialect)!r}, or as a QueryTestType "
+                "member. Schemas don't take sqlglot DataType objects.",
+                key=label,
+                column=column,
+                value=value,
+            )
         elif isinstance(value, str) and value.strip():
             try:
                 dtype = exp.DataType.build(value, dialect=dialect)
@@ -426,8 +434,8 @@ def _resolve_schema(label: str, schema: Any, dialect: str) -> dict[str, exp.Data
         if dtype is None:
             raise SchemaTypeError(
                 f"schemas key {label!r} column {column!r}: {value!r} is not a SQL "
-                "type. Give a QueryTestType member, a sqlglot DataType, or a type "
-                f"string in the {dialect} dialect such as 'DECIMAL(18, 2)'.",
+                "type. Give a QueryTestType member or a type string in the "
+                f"{dialect} dialect, such as 'DECIMAL(18, 2)'.",
                 key=label,
                 column=column,
                 value=value,
@@ -483,12 +491,15 @@ def analyze(
         Rows for each table to replace, keyed by the table's name as the query
         writes it, such as ``"analytics.events"``.
     source_dialect
-        The sqlglot dialect `sql` is written in.
+        The dialect `sql` is written in: a dialect name such as
+        ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
+        by settings. The user guide's Dialects page lists the names and
+        settings.
     schemas
-        Column types for mocked tables, keyed like `mocks`: a `QueryTestType`
-        member, a sqlglot ``exp.DataType``, or a type string read in
-        `source_dialect`. Types with parameters (``"DECIMAL(18, 2)"``,
-        ``"VARCHAR(10)"``, ``"INT[]"``) are cast to as given.
+        Column types for mocked tables, keyed like `mocks`: a type string read
+        in `source_dialect`, or a `QueryTestType` member. A string may carry
+        parameters (``"DECIMAL(18, 2)"``, ``"VARCHAR(10)"``, ``"INT[]"``),
+        which the cast keeps.
 
     Returns
     -------

@@ -1,0 +1,53 @@
+---
+title: Dialects
+---
+
+querytest reads your SQL in the dialect you name. Every function that takes
+SQL takes that name as `source_dialect`, and `RewritePlan.to_sql` and
+`RewritePlan.translation_gaps` take the name of a dialect to render in. A
+dialect is named by a lower-case string such as `"postgres"`, `"bigquery"` or
+`"snowflake"`, optionally followed by settings. querytest parses and
+translates SQL with [sqlglot](https://github.com/tobymao/sqlglot), and the
+names and settings on this page are sqlglot's.
+
+## Dialect names
+
+These are the names querytest accepts with the version of sqlglot it is
+tested against (30.7.0); a newer sqlglot may add more:
+
+```text
+athena      bigquery    clickhouse  databricks  doris       dremio
+drill       druid       duckdb      dune        exasol      fabric
+hive        materialize mysql       oracle      postgres    presto
+prql        redshift    risingwave  singlestore snowflake   solr
+spark       spark2      sqlite      starrocks   tableau     teradata
+trino       tsql
+```
+
+Name the dialect your SQL is written for, not the engine the test runs on.
+`run_mocked` translates the query to DuckDB when it runs on DuckDB, and to
+SQLite on a `sqlite3` connection (see
+[Dialect translation](../index.qmd#dialect-translation)). A name querytest
+doesn't know raises `InvalidArgumentError`, which suggests the nearest names.
+
+## Settings
+
+A dialect name can carry settings after a comma, each written as
+`setting = value` and separated by commas, as in
+`"duckdb, normalization_strategy = case_sensitive"`. There are two:
+
+- `normalization_strategy`: how unquoted names are folded, and so which mock
+  key a table in the query matches. One of `lowercase`, `uppercase`,
+  `case_sensitive`, `case_insensitive` and `case_insensitive_uppercase`. Each
+  dialect has its own default: lower case for Postgres and DuckDB, upper case
+  for Snowflake.
+- `version`: the version of the engine, which some dialects take into
+  account.
+
+For example, DuckDB treats `Orders` and `orders` as one table, but with
+case-sensitive names they are two, and a mock keyed `"Orders"` replaces only
+the first:
+
+{{< include ../examples/dialects/case_sensitive.py >}}
+
+A setting querytest doesn't know raises `InvalidArgumentError`.

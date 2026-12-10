@@ -101,9 +101,9 @@ does not change it.
 
 Without a schema, each mock value is emitted as a bare literal and the engine
 infers its type. Pass `schemas` to pin a column's type: every value is then
-wrapped in a `CAST`. A type is a `QueryTestType` member, a sqlglot
-`exp.DataType`, or a type string read in `source_dialect`, so parameterized
-types copied from `information_schema` work as written:
+wrapped in a `CAST`. A type is a type string read in `source_dialect`, so
+parameterized types copied from `information_schema` work as written, or a
+`QueryTestType` member:
 
 ```python
 from querytest import QueryTestType, run_mocked

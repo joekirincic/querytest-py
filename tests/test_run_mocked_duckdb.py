@@ -3,12 +3,13 @@ from __future__ import annotations
 import datetime
 import math
 from decimal import Decimal
+from typing import Any
 
 import duckdb
 import pytest
 from sqlglot import exp
 
-from querytest import QueryTestType, run_mocked
+from querytest import QueryTestType, SchemaTypeError, run_mocked
 
 
 def test_multi_row_typed_column_keeps_type() -> None:
@@ -313,7 +314,6 @@ def test_awkward_mock_column_names_in_an_empty_mock() -> None:
         ("numeric(10,3)", "2.5", Decimal("2.500"), "DECIMAL(10,3)"),
         ("varchar(10)", "abc", "abc", "VARCHAR"),
         ("timestamp(3)", "2020-01-01 00:00:00.123", None, "TIMESTAMP_MS"),
-        (exp.DataType.build("DECIMAL(18,4)"), 0.0001, Decimal("0.0001"), None),
         (QueryTestType.BIGINT, 7, 7, "BIGINT"),
     ],
 )
@@ -341,16 +341,17 @@ def test_schema_type_string_is_read_in_the_source_dialect() -> None:
     assert rows == [{"x": 1.5}]
 
 
-def test_schema_data_type_is_not_mutated() -> None:
-    dtype = exp.DataType.build("DECIMAL(18,4)")
-    before = dtype.sql()
-    run_mocked(
-        "SELECT x FROM t",
-        mocks={"t": [{"x": 1}, {"x": 2}]},
-        schemas={"t": {"x": dtype}},
-        source_dialect="duckdb",
-    )
-    assert dtype.sql() == before and dtype.parent is None
+def test_a_sqlglot_data_type_is_not_a_schema_type() -> None:
+    # Schemas take a type string or a QueryTestType member; the message spells
+    # the DataType as the string to write instead.
+    dtype: Any = exp.DataType.build("DECIMAL(18,4)")  # no longer a SchemaType
+    with pytest.raises(SchemaTypeError, match="write the type as a string, 'DECIMAL"):
+        run_mocked(
+            "SELECT x FROM t",
+            mocks={"t": [{"x": 1}]},
+            schemas={"t": {"x": dtype}},
+            source_dialect="duckdb",
+        )
 
 
 def test_two_unaliased_mocks_sharing_a_table_name() -> None:
