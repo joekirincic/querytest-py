@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import sys
 
@@ -34,11 +35,7 @@ def test_rewriting_does_not_need_duckdb(no_duckdb: None) -> None:
 
 
 def test_explicit_connection_does_not_need_duckdb(no_duckdb: None) -> None:
-    rows = run_mocked(
-        SQL,
-        mocks=MOCKS,
-        source_dialect="sqlite",
-        connection=sqlite3.connect(":memory:"),
-    )
+    with contextlib.closing(sqlite3.connect(":memory:")) as conn:
+        rows = run_mocked(SQL, mocks=MOCKS, source_dialect="sqlite", connection=conn)
 
     assert rows == [{"a": 1}]
