@@ -95,6 +95,13 @@ run_mocked(sql, mocks, "bigquery", schemas=schemas, connection=con)
 Any other connection you pass runs in whatever zone its session has; querytest
 does not change it.
 
+Because the zone is the connection's, reading a local date or time from such a
+value is not a translation gap. A source type that keeps each value's own UTC
+offset is: Snowflake `TIMESTAMP_TZ`, T-SQL `DATETIMEOFFSET`, and Trino, Presto,
+Athena and Oracle `TIMESTAMP WITH TIME ZONE` lose the offset in DuckDB's
+`TIMESTAMPTZ`, so querytest reports one gap for the type wherever the query or
+a schema uses it.
+
 ## Pinning column types with a schema
 
 Without a schema, each mock value is emitted as a bare literal and the engine

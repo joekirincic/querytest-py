@@ -155,8 +155,16 @@ query is worse than one that errors.
 and `strict_translation` raises `UnfaithfulTranslationError` on them: integer
 divisions it can't prove integer, and every construct sqlglot's generator says
 may not keep its meaning in the target (e.g. "RANDOM with seed is not supported
-in DuckDB"; "EXTRACT from TIMESTAMPTZ / TIMESTAMPLTZ may produce different
-results …"), returned verbatim and deduplicated instead of being logged.
+in DuckDB"), returned verbatim and deduplicated instead of being logged.
+**Time zones** follow one rule (`docs/adr/0002-time-zone-reads-and-translation-gaps.md`):
+reading a local date or time from a value that holds an instant (Postgres
+`TIMESTAMPTZ`, BigQuery `TIMESTAMP`, Snowflake `TIMESTAMP_LTZ`, ...) happens in
+the session's time zone on both engines, so it is never a gap, and sqlglot's
+message about `EXTRACT` from a `TIMESTAMPTZ` is dropped; a source type that keeps
+each value's own offset (Snowflake `TIMESTAMP_TZ`, T-SQL `DATETIMEOFFSET`,
+Trino, Presto, Athena and Oracle `TIMESTAMP WITH TIME ZONE`) loses it in the
+translation, which is one gap for the type wherever the query or a schema uses
+it.
 sqlglot sees mock columns' types (from the schema's CAST or the literal values)
 for this, so a construct on a mocked column is flagged as it would be on a
 typed literal. When

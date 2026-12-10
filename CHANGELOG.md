@@ -62,6 +62,20 @@ break).
   "Required module 'pytz' failed to import" unless pytz happened to be
   installed. The `duckdb` extra now installs pytz. DuckDB 2.x does not need
   it. (#26)
+- **Time-zone translation gaps follow one rule.** sqlglot reported a gap for
+  `EXTRACT` from a timestamp-with-zone only, so a first ordinary BigQuery or
+  Postgres timestamp query on the default connection drew a
+  `TranslationGapWarning` (and failed under `strict_translation=True`), while
+  `DATE(ts)`, `CAST(ts AS DATE)` and `date_trunc`, which depend on the session
+  zone in the same way, reported nothing. Now reading a local date or time
+  from a value that holds an instant is never a gap: it happens in the
+  session's time zone on both engines, and that zone is the connection's (UTC
+  on the default one). A source type that keeps each value's own UTC offset,
+  which DuckDB's `TIMESTAMPTZ` cannot (Snowflake `TIMESTAMP_TZ`, T-SQL
+  `DATETIMEOFFSET`, Trino, Presto, Athena and Oracle `TIMESTAMP WITH TIME
+  ZONE`), is one gap for the type wherever the query or a mock's schema uses
+  it, whatever reads it. See
+  `docs/adr/0002-time-zone-reads-and-translation-gaps.md`. (#50)
 
 ### Added
 
