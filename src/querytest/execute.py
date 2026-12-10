@@ -3,6 +3,8 @@ from __future__ import annotations
 from typing import Any
 
 from ._engines import engine
+from ._options import connection_factory
+from .errors import InvalidArgumentError
 
 _NO_DUCKDB = (
     "run_mocked() with no `connection` runs the query on an in-memory DuckDB "
@@ -37,8 +39,27 @@ def _default_connection() -> Any:
 
 
 def connect(connection: Any | None) -> Any:
-    """`connection`, or a fresh default connection when it is None."""
-    return _default_connection() if connection is None else connection
+    """`connection`; when it is None, a connection from the `connection`
+    option's factory, or else a fresh default connection."""
+    if connection is not None:
+        return connection
+    factory = connection_factory()
+    if factory is None:
+        return _default_connection()
+    made = factory()
+    found = engine(made)
+    if found is None or found[0] != "duckdb":
+        close = getattr(made, "close", None)
+        if callable(close):
+            close()
+        raise InvalidArgumentError(
+            "The `connection` option configures the default in-memory DuckDB "
+            "database, so it must return a DuckDB connection, not a "
+            f"{type(made).__name__}. To run on another database, pass "
+            "`connection`.",
+            argument="connection",
+        )
+    return made
 
 
 def run(

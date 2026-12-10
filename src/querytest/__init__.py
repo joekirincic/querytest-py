@@ -1,6 +1,7 @@
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _version
 
+from ._options import Options, options
 from .api import render_mocked, run_mocked
 from .errors import (
     AmbiguousTypeError,
@@ -61,5 +62,7 @@ __all__ = [
     "UnusedSchemaError",
     "analyze",
     "render_mocked",
+    "options",
+    "Options",
     "run_mocked",
 ]

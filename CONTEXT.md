@@ -194,6 +194,12 @@ offline by running the case against the real source engine (Postgres or
 Redshift). Goldens are the oracle the DuckDB-only test suite compares against,
 so users never need a source engine in their own pipelines.
 
+**Option** — a project-wide default set with `querytest.options`
+(`source_dialect`, `strict`, `strict_translation`, `connection`). An argument
+left as None takes its option, and an unset option its built-in default; an
+argument you pass always wins. The R package's `options(querytest.* = )` are the
+same settings. `source_dialect` has no built-in default: unset, it is an error.
+
 ## Policy: `strict`
 
 `strict=True`, the default on `render_mocked` / `run_mocked` (as in the R
