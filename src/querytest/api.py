@@ -234,8 +234,9 @@ def run_mocked(
     ModuleNotFoundError
         With no `connection`, if DuckDB isn't installed.
     """
-    target, where = _run_target(source_dialect, connection)
+    # analyze first: it checks every argument, source_dialect included.
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
+    target, where = _run_target(source_dialect, connection)
     _guard_strict(plan, strict)
     sql_out = plan.to_sql(target, select_cte=select_cte, pretty=pretty)
     _guard_translation(plan, target, strict_translation)

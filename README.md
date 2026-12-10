@@ -1,5 +1,7 @@
 # querytest
 
+<img src="https://raw.githubusercontent.com/joekirincic/querytest-py/main/assets/logo.png" align="right" height="139" alt="" />
+
 Unit-test SQL queries by replacing real table references with CTEs built
 from Python-supplied mock data. The rewritten query is self-contained, so
 it runs against any DB-API connection — or just gets handed off to your
@@ -167,6 +169,17 @@ Pass `strict=True` to `run_mocked` or `render_mocked` to turn an unused mock int
 of a silently wrong result. Passthrough tables are
 always allowed — leaving real tables to resolve against your connection is a
 supported workflow, not an error.
+
+## Errors
+
+Every error querytest raises is a `QuerytestError`, so one `except` clause
+catches every failure querytest can explain. Malformed input gets a specific
+class: `ParseError` for SQL that doesn't parse, `InvalidArgumentError` for an
+unknown dialect (with a suggestion: `"pg"` gives *Did you mean "postgres"?*),
+`InvalidMocksError` and `InvalidSchemasError` for containers of the wrong
+shape, and `UnsupportedColumnError` for a mock value querytest can't write as
+SQL. The R package raises the same classes, as `querytest_parse_error` and so
+on.
 
 ## How it works
 

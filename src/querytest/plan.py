@@ -25,10 +25,18 @@ from ._ast import (
 )
 from ._body import has_text_bodies, render_text_bodies
 from ._translate import annotate_column_types, fix_integer_division
+from ._validate import (
+    check_dialect,
+    check_mocks,
+    check_schemas,
+    check_sql,
+    strip_ansi,
+)
 from .errors import (
     LargeMockWarning,
     MockKeyError,
     MultipleStatementsError,
+    ParseError,
     SchemaTypeError,
     UnknownCTEError,
 )
@@ -231,6 +239,8 @@ class RewritePlan:
         cache_key = (target, target_cte, pretty)
         if cache_key in self._render_cache:
             return self._render_cache[cache_key]
+        if target_dialect is not None:
+            check_dialect(target_dialect, "target_dialect")
 
         self._warn_large_mocks()
 
@@ -361,10 +371,18 @@ def _parse_one_statement(sql: str, dialect: str) -> exp.Expression:
     against real tables; more than one statement raises
     `MultipleStatementsError` instead.
     """
+    try:
+        parsed = sqlglot.parse(sql, read=dialect)
+        if not any(s is not None and not isinstance(s, exp.Semicolon) for s in parsed):
+            # Nothing to rewrite: let sqlglot say why, as it does for "".
+            sqlglot.parse_one(sql, read=dialect)
+    except (sqlglot.errors.ParseError, sqlglot.errors.TokenError) as e:
+        raise ParseError(
+            f"`sql` could not be parsed as {dialect} SQL: {strip_ansi(str(e))}",
+            errors=getattr(e, "errors", None),
+        ) from e
     statements = [
-        s
-        for s in sqlglot.parse(sql, read=dialect)
-        if s is not None and not isinstance(s, exp.Semicolon)
+        s for s in parsed if s is not None and not isinstance(s, exp.Semicolon)
     ]
     if len(statements) > 1:
         kinds = ", ".join(s.key.upper() for s in statements)
@@ -373,8 +391,7 @@ def _parse_one_statement(sql: str, dialect: str) -> exp.Expression:
             f"({kinds}). Run setup statements yourself and pass the query on "
             "its own."
         )
-    if not statements:
-        # Nothing to rewrite: let sqlglot raise its usual ParseError.
+    if not statements:  # parse_one accepted it after all
         return cast(exp.Expression, sqlglot.parse_one(sql, read=dialect))
     return cast(exp.Expression, statements[0])
 
@@ -455,7 +472,8 @@ def analyze(
 
     Parses the query, finds its real-table references and matches them
     against the mocks. The mock CTEs are built later, by
-    `RewritePlan.to_sql`, so malformed mock rows don't fail the analysis.
+    `RewritePlan.to_sql`, so a mock value that can't be rendered doesn't fail
+    the analysis.
 
     Parameters
     ----------
@@ -479,16 +497,29 @@ def analyze(
 
     Raises
     ------
-    MultipleStatementsError
-        If `sql` holds more than one statement.
+    InvalidArgumentError
+        If `sql` isn't a string or `source_dialect` isn't a dialect name; the
+        message suggests the nearest names.
+    InvalidMocksError
+        If `mocks` isn't a mapping of table names to sequences of rows.
+    MockShapeError
+        If a row's column name isn't a non-empty string.
+    InvalidSchemasError
+        If `schemas` isn't a mapping of table names to column types.
+    SchemaTypeError
+        If a `schemas` entry isn't a SQL type.
     MockKeyError
         If a key of `mocks` or `schemas` isn't exactly one table name, or two
         keys of one argument name the same table.
-    SchemaTypeError
-        If a `schemas` entry isn't a SQL type.
-    sqlglot.errors.ParseError
+    ParseError
         If `sql` can't be parsed in `source_dialect`.
+    MultipleStatementsError
+        If `sql` holds more than one statement.
     """
+    check_sql(sql, mocks)
+    check_mocks(mocks)
+    check_schemas(schemas)
+    check_dialect(source_dialect, "source_dialect")
     schemas = schemas or {}
 
     norm_mocks, mock_labels = _normalize_keys(mocks, source_dialect, "mocks")

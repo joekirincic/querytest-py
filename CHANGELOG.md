@@ -42,6 +42,32 @@ break).
   it now raises `TypeError`. Name the arguments: `schemas=...`, `strict=...`.
   (#25)
 
+- **Malformed input raises querytest's own errors, all `QuerytestError`s.**
+  Each new class matches one in the R package (#32, #48):
+  - `ParseError` for SQL that doesn't parse, instead of sqlglot's
+    `ParseError` or `TokenError`, which it keeps as `__cause__`. The message
+    no longer carries sqlglot's terminal colour codes. It is also a
+    `sqlglot.errors.ParseError`, so `except sqlglot.errors.ParseError` still
+    catches it; `except sqlglot.errors.TokenError` no longer does.
+  - `InvalidArgumentError` for an unknown dialect name, instead of
+    `ValueError: Unknown dialect`, suggesting the nearest names (`"pg"` and
+    `"Postgres"` suggest `"postgres"`, `"mssql"` suggests `"tsql"`), and for
+    `sql` that isn't a string. It is also a `ValueError` and a `TypeError`,
+    and carries `argument` and `dialect`. `RewritePlan.to_sql` and
+    `translation_gaps` check their dialect the same way.
+  - `InvalidMocksError` (a `ValueError`) for `mocks` that isn't a dict of
+    lists of row dicts, instead of `KeyError` or `AttributeError`; and
+    `MockShapeError` for a column name that isn't a non-empty string,
+    instead of sqlglot's `ValueError`.
+  - `InvalidSchemasError` (a `ValueError`) for `schemas` that isn't a dict,
+    instead of `AttributeError`. `SchemaTypeError` is now a subclass.
+  - `UnsupportedColumnError` (also a `TypeError`) for a mock value with no
+    text that means its value: bytes, sets, and objects whose type defines
+    neither `__str__` nor `__repr__`. Before, these raised
+    `AmbiguousTypeError` without a schema, and with one were silently
+    written as their Python repr (`b'x'`, `<object object at 0x...>`).
+    Convert such values first. It carries `column` and `column_class`.
+
 ### Changed
 
 - **The API reference documents each parameter, return value and error** of
@@ -92,6 +118,12 @@ break).
   of `TypedDict` rows type-checks. `run_mocked` returns
   `list[dict[str, Any]]`. `QueryTestType` members such as `QueryTestType.DATE`
   are visible to type checkers. (#31)
+- Exceptions `ParseError`, `InvalidArgumentError`, `InvalidMocksError`,
+  `InvalidSchemasError` and `UnsupportedColumnError`, described under
+  Breaking, so that `except QuerytestError` catches every failure querytest
+  can explain. (#32, #48)
+- `docs/adr/0002-error-classes-follow-the-r-package.md` records how the
+  classes map to the R package's.
 
 ## [0.2.0] - 2026-12-06
 

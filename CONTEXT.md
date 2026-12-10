@@ -84,6 +84,13 @@ Anything else — an alias, a second table, a clause, a fourth part — raises
 `MockKeyError` from `analyze`, as do two keys of one argument that normalize
 to the same name.
 
+**Unsupported value** — a mock value with no text that means its value
+(bytes, a set, an object whose type defines neither `__str__` nor `__repr__`).
+querytest writes a value as a literal, or under a schema's CAST as its text, so
+it can write such a value neither way: `UnsupportedColumnError`, raised when
+the mock is rendered. Distinct from an ambiguous value (a date, a list), which
+a schema entry makes writable.
+
 **Large mock** — a mock of 100,000 rows or more. Mocks are meant to be small,
 so rendering one draws a `LargeMockWarning`; the render still happens. Separate
 from an engine's own limit: a SQLite target takes at most 500 rows in one mock

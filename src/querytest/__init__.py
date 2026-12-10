@@ -4,18 +4,23 @@ from importlib.metadata import version as _version
 from .api import render_mocked, run_mocked
 from .errors import (
     AmbiguousTypeError,
+    InvalidArgumentError,
+    InvalidMocksError,
+    InvalidSchemasError,
     LargeMockWarning,
     MissingSchemaError,
     MockKeyError,
     MockShapeError,
     MockTooLargeError,
     MultipleStatementsError,
+    ParseError,
     QuerytestError,
     SchemaTypeError,
     TranslationGapWarning,
     UnfaithfulTranslationError,
     UnknownCTEError,
     UnmockedTableError,
+    UnsupportedColumnError,
     UnusedSchemaError,
 )
 from .plan import RewritePlan, analyze
@@ -29,12 +34,16 @@ except PackageNotFoundError:  # running from a source tree that isn't installed
 
 __all__ = [
     "AmbiguousTypeError",
+    "InvalidArgumentError",
+    "InvalidMocksError",
+    "InvalidSchemasError",
     "LargeMockWarning",
     "MissingSchemaError",
     "MockKeyError",
     "MockShapeError",
     "MockTooLargeError",
     "MultipleStatementsError",
+    "ParseError",
     "QuerytestError",
     "RewritePlan",
     "SchemaType",
@@ -42,6 +51,7 @@ __all__ = [
     "QueryTestType",
     "TranslationGapWarning",
     "UnfaithfulTranslationError",
+    "UnsupportedColumnError",
     "UnknownCTEError",
     "UnmockedTableError",
     "UnusedSchemaError",
