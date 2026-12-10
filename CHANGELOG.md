@@ -214,6 +214,9 @@ break).
     instead of DuckDB's Monday-based one, and `EXTRACT(ISOWEEK ...)`, which
     DuckDB rejected, works.
   - Reported as translation gaps, so `strict_translation` raises on them:
+    Postgres and Redshift division with a `NUMERIC` operand (it stays
+    `NUMERIC` there and becomes a `DOUBLE` on DuckDB, so `NUMERIC(12, 2) / 3`
+    differs after its 16th digit),
     Postgres `NUMERIC` without a precision (unbounded there), BigQuery
     `BIGNUMERIC`, a date format element sqlglot does not translate (Postgres
     `to_char(d, 'Mon YYYY')` printed `Mon 2024`), Postgres one-argument

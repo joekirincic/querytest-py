@@ -27,6 +27,9 @@ Fixed, for a DuckDB target:
 
 Reported as gaps:
 
+* Postgres and Redshift division with a ``NUMERIC`` operand, which stays
+  ``NUMERIC`` there and becomes a ``DOUBLE`` on DuckDB.
+
 * Postgres ``NUMERIC`` without precision (unbounded), and BigQuery
   ``BIGNUMERIC`` (more digits than DuckDB's 38).
 * A date format element sqlglot did not translate (Postgres
@@ -290,6 +293,35 @@ def _guard_division_by_zero(
         div.set("expression", guarded)
 
 
+# --- Decimal division ------------------------------------------------------------
+
+
+def _decimal_division_gaps(
+    tree: exp.Expression,
+    source_name: str,
+    target_dialect: str,
+    gaps: set[str],
+    annotate: Annotate,
+) -> None:
+    """Postgres and Redshift divide a NUMERIC by anything and keep a NUMERIC,
+    with its own scale; DuckDB divides a DECIMAL as a DOUBLE, so the result
+    differs after its 15th or 16th digit (``NUMERIC(12, 2) / 3`` is
+    3.3333333333333333 there, 3.3333333333333335 on DuckDB). Reported for each
+    division with an operand typed DECIMAL; operands of unknown type are not
+    reported."""
+    divs = list(tree.find_all(exp.Div))
+    operands = [op for div in divs for op in (div.this, div.expression)]
+    types = _types(tree, operands, target_dialect, annotate)
+    for i, div in enumerate(divs):
+        left, right = types[2 * i], types[2 * i + 1]
+        if any(t is not None and t.is_type(exp.DType.DECIMAL) for t in (left, right)):
+            gaps.add(
+                f"division {div.sql('duckdb')}: a NUMERIC divided in "
+                f"{source_name} stays NUMERIC, while duckdb divides a DECIMAL "
+                "as a DOUBLE, so the digits after the 15th or 16th differ"
+            )
+
+
 # --- Date functions that return a DATE -----------------------------------------
 
 _DATE_UNITS = {"DAY", "WEEK", "ISOWEEK", "MONTH", "QUARTER", "YEAR", "ISOYEAR"}
@@ -498,6 +530,8 @@ def fix_known_differences(
         if isinstance(source, BigQuery):
             _fix_bigquery_weeks(tree, gaps)
         _fix_decimals(tree, source, gaps, source_name)
+        if isinstance(source, Postgres):  # Redshift is a Postgres
+            _decimal_division_gaps(tree, source_name, target_dialect, gaps, annotate)
         if isinstance(source, _DIVISION_RAISES):
             _guard_division_by_zero(tree, source_name, gaps)
     elif isinstance(target, SQLite):
