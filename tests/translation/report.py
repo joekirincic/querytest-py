@@ -19,7 +19,7 @@ import corpus
 import normalize
 from corpus import Case
 
-from querytest import render_mocked, run_mocked
+from querytest import analyze, run_mocked
 
 HERE = Path(__file__).parent
 REPORT = HERE.parent.parent / ".scratch" / "sql-translation-fidelity" / "findings.md"
@@ -59,21 +59,20 @@ class Outcome:
 
 def classify(case: Case, goldens: dict[str, dict]) -> Outcome:
     try:
-        translated = render_mocked(
+        translated = analyze(
             case.sql,
             case.mocks,
             source_dialect=case.dialect,
-            target_dialect="duckdb",
             schemas=case.schemas,
-        )
+        ).to_sql("duckdb")
     except Exception as e:  # report any transpile/parse failure (T1)
         return Outcome(case, "T1", None, f"{type(e).__name__}: {e}", "R2/upstream")
     try:
+        # No connection: runs on DuckDB, so translates to it.
         rows = run_mocked(
             case.sql,
             case.mocks,
             source_dialect=case.dialect,
-            target_dialect="duckdb",
             schemas=case.schemas,
         )
     except Exception as e:  # report any DuckDB execution failure (T2)

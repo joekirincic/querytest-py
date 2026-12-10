@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from querytest import MockTooLargeError, SqlglotType, render_mocked, run_mocked
+from querytest import MockTooLargeError, SqlglotType, analyze, render_mocked, run_mocked
 
 
 def test_sqlite_connection() -> None:
@@ -114,8 +114,16 @@ def test_sqlite_row_limit_applies_whenever_sqlite_is_the_target() -> None:
     mocks = {"Orders": [{"id": i} for i in range(501)]}
 
     with pytest.raises(MockTooLargeError, match="'Orders'"):
-        render_mocked("SELECT * FROM orders", mocks, "duckdb", target_dialect="sqlite")
+        analyze("SELECT * FROM orders", mocks, "duckdb").to_sql("sqlite")
+    # A SQLite connection makes SQLite the target, whatever the source.
+    with pytest.raises(MockTooLargeError, match="'Orders'"):
+        run_mocked(
+            "SELECT * FROM orders",
+            mocks,
+            "duckdb",
+            connection=sqlite3.connect(":memory:"),
+        )
 
     # Any other target takes the same mock.
     assert render_mocked("SELECT * FROM orders", mocks, "duckdb")
-    assert render_mocked("SELECT * FROM orders", mocks, "sqlite", "duckdb")
+    assert analyze("SELECT * FROM orders", mocks, "sqlite").to_sql("duckdb")

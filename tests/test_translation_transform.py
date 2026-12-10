@@ -21,24 +21,18 @@ from querytest import (
 INT = {"t": {"a": SqlglotType.INT, "b": SqlglotType.INT}}
 
 
-def _run(sql, mocks, schemas=None, target="duckdb"):
-    return run_mocked(
-        sql,
-        mocks,
-        source_dialect="postgres",
-        target_dialect=target,
-        schemas=schemas or {},
-    )
+def _run(sql, mocks, schemas=None):
+    # No connection: run_mocked runs on DuckDB, so it translates to DuckDB.
+    return run_mocked(sql, mocks, source_dialect="postgres", schemas=schemas or {})
 
 
 def test_integer_division_rewritten_to_floordiv() -> None:
-    out = render_mocked(
+    out = analyze(
         "SELECT a / b AS c FROM t",
         {"t": [{"a": 7, "b": 2}]},
         source_dialect="postgres",
-        target_dialect="duckdb",
         schemas=INT,
-    )
+    ).to_sql("duckdb")
     assert "//" in out
     assert _run("SELECT a / b AS c FROM t", {"t": [{"a": 7, "b": 2}]}, INT) == [
         {"c": 3}
@@ -57,13 +51,12 @@ def test_integer_division_truncates_toward_zero_on_negatives() -> None:
 
 def test_float_division_not_rewritten() -> None:
     schemas = {"t": {"a": SqlglotType.DOUBLE, "b": SqlglotType.INT}}
-    out = render_mocked(
+    out = analyze(
         "SELECT a / b AS c FROM t",
         {"t": [{"a": 7.0, "b": 2}]},
         source_dialect="postgres",
-        target_dialect="duckdb",
         schemas=schemas,
-    )
+    ).to_sql("duckdb")
     assert "//" not in out
     assert _run("SELECT a / b AS c FROM t", {"t": [{"a": 7.0, "b": 2}]}, schemas) == [
         {"c": 3.5}
@@ -75,12 +68,12 @@ def test_literal_integer_division() -> None:
 
 
 def test_not_rewritten_when_not_translating() -> None:
-    # postgres -> postgres: both use integer division, so leave '/' untouched.
+    # render_mocked renders postgres as postgres: both use integer division,
+    # so '/' is left untouched.
     out = render_mocked(
         "SELECT a / b AS c FROM t",
         {"t": [{"a": 7, "b": 2}]},
         source_dialect="postgres",
-        target_dialect="postgres",
         schemas=INT,
     )
     assert "//" not in out
@@ -105,27 +98,26 @@ def test_passthrough_division_is_a_gap() -> None:
 
 
 def test_strict_translation_raises_on_gap() -> None:
+    # Raised before the query runs, so the missing real_table never matters.
     with pytest.raises(UnfaithfulTranslationError):
-        render_mocked(
+        run_mocked(
             "SELECT a / b AS c FROM real_table",
             {},
             source_dialect="postgres",
-            target_dialect="duckdb",
             strict_translation=True,
         )
 
 
 def test_strict_translation_passes_when_provable() -> None:
     # No gap -> strict_translation does not raise.
-    out = render_mocked(
+    rows = run_mocked(
         "SELECT a / b AS c FROM t",
         {"t": [{"a": 7, "b": 2}]},
         source_dialect="postgres",
-        target_dialect="duckdb",
         schemas=INT,
         strict_translation=True,
     )
-    assert "//" in out
+    assert rows == [{"c": 3}]
 
 
 # --- #15: sqlglot's own "may not keep its meaning" messages are gaps --------
@@ -155,11 +147,10 @@ def test_sqlglot_messages_and_integer_division_gaps_combine_sorted() -> None:
     # Snowflake `/` is not integer division, so only sqlglot's message here.
     assert plan.translation_gaps("duckdb") == frozenset({RANDOM_GAP})
     with pytest.raises(UnfaithfulTranslationError) as excinfo:
-        render_mocked(
+        run_mocked(
             EXTRACT_SQL + " CROSS JOIN (SELECT RANDOM(42) AS r) AS z",
             {"t": [{"ts": "2024-01-01 10:30:00+00"}]},
             source_dialect="snowflake",
-            target_dialect="duckdb",
             strict_translation=True,
         )
     assert str(excinfo.value) == (
@@ -177,11 +168,8 @@ def test_sqlglot_messages_returned_as_gaps_are_not_logged(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     with caplog.at_level("WARNING", logger="sqlglot"):
-        render_mocked(
-            "SELECT RANDOM(42) AS r",
-            {},
-            source_dialect="snowflake",
-            target_dialect="duckdb",
+        analyze("SELECT RANDOM(42) AS r", {}, source_dialect="snowflake").to_sql(
+            "duckdb"
         )
     assert [r.getMessage() for r in caplog.records] == []
 
