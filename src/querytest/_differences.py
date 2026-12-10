@@ -13,8 +13,11 @@ Fixed, for a DuckDB target:
   precision and scale are written out: BigQuery ``NUMERIC`` (38, 9), Redshift
   and SQL Server (18, 0), MySQL and Spark (10, 0).
 * Division by zero raises in Postgres, Redshift, Snowflake and BigQuery; in
-  DuckDB ``/`` returns infinity and ``//`` NULL. A divisor that is not a
-  non-zero literal is wrapped so that zero raises.
+  DuckDB ``/`` returns infinity and ``//`` NULL. A divisor that can be zero
+  is wrapped so that zero raises, when it is safe to write twice (columns,
+  literals, arithmetic, deterministic functions, plain aggregates); any other
+  divisor (a bind parameter, a subquery, ``RANDOM()``) is a gap instead,
+  since testing it would evaluate or bind it a second time.
 * BigQuery's and Snowflake's date arithmetic and truncation on a ``DATE``
   return a ``DATE``; DuckDB's return a ``TIMESTAMP``. Cast back.
 * BigQuery's ``WEEK`` starts on Sunday (``WEEK(<day>)`` on that day), DuckDB's
@@ -188,11 +191,90 @@ def _nonzero_literal(node: exp.Expression) -> bool:
         return False
 
 
-def _guard_division_by_zero(tree: exp.Expression) -> None:
+# A divisor the guard may write twice: the zero test and the division must
+# see the same value, bind no parameter twice and do the work only once more
+# on something cheap. So: columns, literals, arithmetic, casts, deterministic
+# scalar functions and plain aggregates (``x / COUNT(*)``). A parameter, a
+# subquery, a volatile function (``RANDOM()``) or anything else is not.
+_REPEAT_SAFE: tuple[type[exp.Expression], ...] = (
+    exp.Column,
+    exp.Identifier,
+    exp.Star,
+    exp.Literal,
+    exp.Null,
+    exp.Boolean,
+    exp.Paren,
+    exp.Neg,
+    exp.Cast,
+    exp.TryCast,
+    exp.DataType,
+    exp.DataTypeParam,
+    exp.Add,
+    exp.Sub,
+    exp.Mul,
+    exp.Div,
+    exp.IntDiv,
+    exp.Mod,
+    exp.Abs,
+    exp.Coalesce,
+    exp.Nullif,
+    exp.Greatest,
+    exp.Least,
+    exp.Round,
+    exp.Floor,
+    exp.Ceil,
+    exp.Sum,
+    exp.Count,
+    exp.Avg,
+    exp.Min,
+    exp.Max,
+    exp.Distinct,
+)
+
+
+def _repeat_safe(node: exp.Expression) -> bool:
+    return all(isinstance(n, _REPEAT_SAFE) for n in node.walk())
+
+
+def _cannot_be_zero(node: exp.Expression) -> bool:
+    """A non-zero number, or ``NULLIF(x, 0)``, the usual guard against
+    dividing by zero (NULL, never zero)."""
+    while isinstance(node, exp.Paren):
+        node = node.this
+    if _nonzero_literal(node):
+        return True
+    return isinstance(node, exp.Nullif) and _is_zero(node.expression)
+
+
+def _is_zero(node: exp.Expression) -> bool:
+    while isinstance(node, exp.Paren):
+        node = node.this
+    if not (isinstance(node, exp.Literal) and not node.is_string):
+        return False
+    try:
+        return float(node.this) == 0
+    except ValueError:
+        return False
+
+
+def _guard_division_by_zero(
+    tree: exp.Expression, source_name: str, gaps: set[str]
+) -> None:
+    """Make a zero divisor raise, as it does in the source engine, where the
+    divisor can be tested without evaluating or binding it twice; report a
+    gap for every other divisor."""
     for div in list(tree.find_all(exp.Div, exp.IntDiv)):
-        if div.args.get("safe") or _nonzero_literal(div.expression):
-            continue
         divisor = div.expression
+        if div.args.get("safe") or _cannot_be_zero(divisor):
+            continue
+        if not _repeat_safe(divisor):
+            gaps.add(
+                f"division by {divisor.sql('duckdb')}: a zero divisor raises "
+                f"an error in {source_name} and gives NULL or infinity on "
+                "duckdb, and this divisor cannot be tested for zero without "
+                "evaluating it twice"
+            )
+            continue
         guarded = exp.Case(
             ifs=[
                 exp.If(
@@ -417,7 +499,7 @@ def fix_known_differences(
             _fix_bigquery_weeks(tree, gaps)
         _fix_decimals(tree, source, gaps, source_name)
         if isinstance(source, _DIVISION_RAISES):
-            _guard_division_by_zero(tree)
+            _guard_division_by_zero(tree, source_name, gaps)
     elif isinstance(target, SQLite):
         _at_time_zone_gaps(tree, gaps)
     return tree, frozenset(gaps)

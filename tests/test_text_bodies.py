@@ -6,6 +6,7 @@ most tests here render the same statement both ways and compare.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import logging
 import math
@@ -221,12 +222,13 @@ def test_the_result_is_right_when_executed() -> None:
         (day, sum(vs), len(vs)) for day, vs in sorted(expected.items())
     ]
 
-    count = run_mocked(
-        "SELECT COUNT(*) AS n, SUM(id) AS s FROM t",
-        {"t": [{"id": row["id"], "v": row["v"]} for row in rows]},
-        "sqlite",
-        connection=sqlite3.connect(":memory:"),
-    )
+    with contextlib.closing(sqlite3.connect(":memory:")) as conn:
+        count = run_mocked(
+            "SELECT COUNT(*) AS n, SUM(id) AS s FROM t",
+            {"t": [{"id": row["id"], "v": row["v"]} for row in rows]},
+            "sqlite",
+            connection=conn,
+        )
     assert count == [{"n": 200, "s": sum(range(200))}]
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from typing import Any
 
@@ -108,9 +109,8 @@ def test_a_wrong_number_of_values_is_the_engine_error() -> None:
     ids=["pyformat", "format"],
 )
 def test_postgres_placeholders_on_sqlite(sql: str, params: Any) -> None:
-    rows = run_mocked(
-        sql, ORDERS, "postgres", params=params, connection=sqlite3.connect(":memory:")
-    )
+    with contextlib.closing(sqlite3.connect(":memory:")) as conn:
+        rows = run_mocked(sql, ORDERS, "postgres", params=params, connection=conn)
     assert rows == [{"id": 1}, {"id": 3}]
 
 
