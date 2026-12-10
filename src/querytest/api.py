@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import warnings
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from sqlglot.dialects.dialect import Dialect
@@ -129,10 +130,10 @@ def _warn_translation_gaps(
 
 def render_mocked(
     sql: str,
-    mocks: dict[str, list[dict[str, Any]]],
+    mocks: Mapping[str, Sequence[Mapping[str, object]]],
     source_dialect: str,
     *,
-    schemas: dict[str, dict[str, SchemaType]] | None = None,
+    schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
     strict: bool = True,
     select_cte: str | None = None,
     pretty: bool = False,
@@ -162,16 +163,16 @@ def render_mocked(
 
 def run_mocked(
     sql: str,
-    mocks: dict[str, list[dict[str, Any]]],
+    mocks: Mapping[str, Sequence[Mapping[str, object]]],
     source_dialect: str,
     *,
-    schemas: dict[str, dict[str, SchemaType]] | None = None,
+    schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
     strict: bool = True,
     strict_translation: bool = False,
     select_cte: str | None = None,
     connection: Any | None = None,
     pretty: bool = False,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Rewrite `sql` against `mocks`, execute it, and return the result rows.
 
     Rewrites `sql` so each mocked table becomes an injected CTE, then executes

@@ -36,7 +36,7 @@ def _default_connection() -> Any:
     return connection
 
 
-def execute(rewritten_sql: str, connection: Any | None = None) -> list[dict]:
+def execute(rewritten_sql: str, connection: Any | None = None) -> list[dict[str, Any]]:
     if connection is None:
         connection = _default_connection()
 
