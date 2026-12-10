@@ -1,3 +1,6 @@
+import sqlglot.errors as _sqlglot_errors
+
+
 class QuerytestError(Exception):
     """Base class for every error querytest raises."""
 
@@ -119,12 +122,111 @@ class MultipleStatementsError(QuerytestError):
     """
 
 
-class SchemaTypeError(QuerytestError, ValueError):
+class ParseError(QuerytestError, _sqlglot_errors.ParseError):
+    """Raised when `sql` can't be parsed in `source_dialect`.
+
+    Wraps sqlglot's own ``ParseError`` or ``TokenError``, kept as
+    ``__cause__``, with sqlglot's terminal colour codes removed from the
+    message. Also a ``sqlglot.errors.ParseError``, so existing handlers for
+    that still catch it; ``errors`` holds sqlglot's structured error list.
+    """
+
+
+class InvalidArgumentError(QuerytestError, ValueError, TypeError):
+    """Raised when an argument has the wrong type, or a dialect name is unknown.
+
+    For an unknown dialect the message suggests the nearest names (an alias
+    such as ``"pg"`` for ``"postgres"``, a case slip, or a close spelling).
+    Also a `ValueError` and a `TypeError`, the exceptions such input raised
+    before.
+
+    Attributes:
+        argument: the name of the argument at fault, e.g. ``"source_dialect"``.
+        dialect: the dialect as given, for a dialect error; else None.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        argument: str | None = None,
+        dialect: object = None,
+    ) -> None:
+        super().__init__(message)
+        self.argument = argument
+        self.dialect = dialect
+
+    def __reduce__(self):  # keep the attributes through pickling
+        return (
+            _rebuild,
+            (
+                type(self),
+                str(self),
+                {"argument": self.argument, "dialect": self.dialect},
+            ),
+        )
+
+
+class InvalidMocksError(QuerytestError, ValueError):
+    """Raised when `mocks` doesn't have the shape querytest needs.
+
+    `mocks` is a dict mapping each table name to a list of rows, each row a
+    dict of column values. A bad *key* raises `MockKeyError` instead, whose
+    ``argument`` is ``"mocks"``.
+    """
+
+
+class InvalidSchemasError(QuerytestError, ValueError):
+    """Raised when `schemas` doesn't have the shape querytest needs.
+
+    `schemas` is a dict mapping each table name to a dict of column types.
+    `SchemaTypeError`, for a type that isn't a SQL type, is a subclass. A bad
+    *key* raises `MockKeyError` instead, whose ``argument`` is ``"schemas"``.
+    """
+
+
+class UnsupportedColumnError(QuerytestError, TypeError):
+    """Raised when a mock value has a type querytest can't write as SQL.
+
+    querytest writes a value as a SQL literal, or under a schema's CAST as its
+    text. Bytes, sets and objects with no text form of their own (a plain
+    ``object()``, a class without ``__str__``) have no text that means their
+    value, so they can't be written either way. Convert them first.
+
+    Attributes:
+        column: the mock column holding the value.
+        column_class: the name of the value's type, e.g. ``"bytes"``.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        column: str | None = None,
+        column_class: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.column = column
+        self.column_class = column_class
+
+    def __reduce__(self):  # keep the attributes through pickling
+        return (
+            _rebuild,
+            (
+                type(self),
+                str(self),
+                {"column": self.column, "column_class": self.column_class},
+            ),
+        )
+
+
+class SchemaTypeError(InvalidSchemasError):
     """Raised by `analyze` when a `schemas` entry isn't a usable SQL type.
 
     A schema maps each table to ``{column: type}``, where a type is a
     `SqlglotType` member, a sqlglot ``exp.DataType``, or a type string such as
-    ``"DECIMAL(18, 2)"`` read in the source dialect. Also a `ValueError`.
+    ``"DECIMAL(18, 2)"`` read in the source dialect. A subclass of
+    `InvalidSchemasError`, and so also a `ValueError`.
 
     Attributes:
         key: the `schemas` key (the table) as the user wrote it.

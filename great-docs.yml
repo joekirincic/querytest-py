@@ -104,6 +104,11 @@ reference:
       - UnusedSchemaError
       - UnknownCTEError
       - UnfaithfulTranslationError
+      - ParseError
+      - InvalidArgumentError
+      - InvalidMocksError
+      - InvalidSchemasError
+      - UnsupportedColumnError
       - LargeMockWarning
       - TranslationGapWarning
 

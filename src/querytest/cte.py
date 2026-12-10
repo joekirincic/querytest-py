@@ -12,6 +12,7 @@ from .errors import (
     MissingSchemaError,
     MockShapeError,
     MockTooLargeError,
+    UnsupportedColumnError,
 )
 from .types import SqlglotType
 
@@ -109,8 +110,28 @@ def _render_non_finite(value: float, dialect: str | None, where: str) -> exp.Exp
     return exp.Literal.string(inf if value > 0 else neg_inf)
 
 
+# Values whose text is not their value: bytes print as b'...', and a set's
+# order is arbitrary.
+_NO_TEXT_FORM = (bytes, bytearray, memoryview, set, frozenset)
+
+
+def _has_no_text_form(value: Any) -> bool:
+    """Whether `value` has no text that means its value: bytes-like and set
+    values, and objects whose type defines neither ``__str__`` nor
+    ``__repr__`` (``<object object at 0x...>``)."""
+    if isinstance(value, _NO_TEXT_FORM):
+        return True
+    t = type(value)
+    return t.__str__ is object.__str__ and t.__repr__ is object.__repr__
+
+
 def _render(
-    value: Any, *, strict: bool, where: str = "", dialect: str | None = None
+    value: Any,
+    *,
+    strict: bool,
+    where: str = "",
+    dialect: str | None = None,
+    column: str | None = None,
 ) -> exp.Expression:
     """Render a single Python value as a SQL literal expression.
 
@@ -134,6 +155,17 @@ def _render(
         return exp.Literal.number(value)
     if isinstance(value, str):
         return exp.Literal.string(value)
+    if _has_no_text_form(value):
+        name = type(value).__name__
+        raise UnsupportedColumnError(
+            f"{where}value {value!r} of type {name} cannot be written as SQL: "
+            "querytest writes a value as a literal, or as its text under a "
+            f"schema's CAST, and a {name} has no text that means its value. "
+            "Convert it first (to a str, an int or a list, say) and add a "
+            "schema entry if the type matters.",
+            column=column,
+            column_class=name,
+        )
     if strict:
         raise AmbiguousTypeError(
             f"{where}cannot render value {value!r} of type "
@@ -149,6 +181,7 @@ def _encode_column(
     *,
     where: str = "",
     dialect: str | None = None,
+    column: str | None = None,
 ) -> list[exp.Expression]:
     """Render one column's values as SQL expressions, one per row.
 
@@ -166,12 +199,14 @@ def _encode_column(
     a bare string literal widens to VARCHAR, silently mistyping the column.
     """
     if sql_type is None:
-        return [_render(v, strict=True, where=where) for v in values]
+        return [_render(v, strict=True, where=where, column=column) for v in values]
 
     to = _data_type(sql_type)
     return [
         exp.Cast(
-            this=_render(value, strict=False, where=where, dialect=dialect),
+            this=_render(
+                value, strict=False, where=where, dialect=dialect, column=column
+            ),
             to=to.copy(),
         )
         for value in values
@@ -193,9 +228,13 @@ def _encode_text_body(
     def renderer(col: Column):
         where = f"mock table {label!r} column {col.name!r}: "
         if col.type is None:
-            return (lambda value: _render(value, strict=True, where=where)), None
+            return (
+                lambda value: _render(value, strict=True, where=where, column=col.name)
+            ), None
         return (
-            lambda value: _render(value, strict=False, where=where, dialect=dialect)
+            lambda value: _render(
+                value, strict=False, where=where, dialect=dialect, column=col.name
+            )
         ), _data_type(col.type)
 
     return encode_body(
@@ -317,6 +356,7 @@ def build_cte(
             [row[col.name] for row in rows],
             col.type,
             where=f"mock table {label!r} column {col.name!r}: ",
+            column=col.name,
             dialect=dialect,
         )
         for col in columns
