@@ -110,7 +110,12 @@ def _render_non_finite(value: float, dialect: str | None, where: str) -> exp.Exp
 
 
 def _render(
-    value: Any, *, strict: bool, where: str = "", dialect: str | None = None
+    value: Any,
+    *,
+    strict: bool,
+    where: str = "",
+    dialect: str | None = None,
+    escape_percent: bool = False,
 ) -> exp.Expression:
     """Render a single Python value as a SQL literal expression.
 
@@ -122,6 +127,10 @@ def _render(
 
     NaN and infinite floats have no bare-literal form, so `strict=True` rejects
     them; under a CAST they render as the target `dialect`'s string spelling.
+
+    `escape_percent` doubles each ``%`` in a string literal, for a driver that
+    reads ``%`` as the start of a placeholder (DB-API paramstyle ``format`` or
+    ``pyformat``) and turns ``%%`` back into ``%``.
     """
     if value is None:
         return exp.Null()
@@ -133,14 +142,18 @@ def _render(
     elif isinstance(value, (int, float)):
         return exp.Literal.number(value)
     if isinstance(value, str):
-        return exp.Literal.string(value)
+        return _string(value, escape_percent)
     if strict:
         raise AmbiguousTypeError(
             f"{where}cannot render value {value!r} of type "
             f"{type(value).__name__} as a SQL literal without a schema. "
             "Provide a schema entry for this column."
         )
-    return exp.Literal.string(str(value))
+    return _string(str(value), escape_percent)
+
+
+def _string(text: str, escape_percent: bool) -> exp.Literal:
+    return exp.Literal.string(text.replace("%", "%%") if escape_percent else text)
 
 
 def _encode_column(
@@ -149,6 +162,7 @@ def _encode_column(
     *,
     where: str = "",
     dialect: str | None = None,
+    escape_percent: bool = False,
 ) -> list[exp.Expression]:
     """Render one column's values as SQL expressions, one per row.
 
@@ -166,12 +180,21 @@ def _encode_column(
     a bare string literal widens to VARCHAR, silently mistyping the column.
     """
     if sql_type is None:
-        return [_render(v, strict=True, where=where) for v in values]
+        return [
+            _render(v, strict=True, where=where, escape_percent=escape_percent)
+            for v in values
+        ]
 
     to = _data_type(sql_type)
     return [
         exp.Cast(
-            this=_render(value, strict=False, where=where, dialect=dialect),
+            this=_render(
+                value,
+                strict=False,
+                where=where,
+                dialect=dialect,
+                escape_percent=escape_percent,
+            ),
             to=to.copy(),
         )
         for value in values
@@ -189,6 +212,7 @@ def _encode_text_body(
     rows: Sequence[Mapping[str, Any]],
     label: str,
     dialect: str | None,
+    escape_percent: bool = False,
 ) -> Any:
     """Encode `rows` for text rendering (see `_body`): the same cells
     :func:`_encode_column` builds, but one per distinct value."""
@@ -196,9 +220,19 @@ def _encode_text_body(
     def renderer(col: Column):
         where = f"mock table {label!r} column {col.name!r}: "
         if col.type is None:
-            return (lambda value: _render(value, strict=True, where=where)), None
+            return (
+                lambda value: _render(
+                    value, strict=True, where=where, escape_percent=escape_percent
+                )
+            ), None
         return (
-            lambda value: _render(value, strict=False, where=where, dialect=dialect)
+            lambda value: _render(
+                value,
+                strict=False,
+                where=where,
+                dialect=dialect,
+                escape_percent=escape_percent,
+            )
         ), _data_type(col.type)
 
     return encode_body(
@@ -271,6 +305,7 @@ def build_cte(
     label: str | None = None,
     dialect: str | None = None,
     text_body: bool = False,
+    escape_percent: bool = False,
 ) -> exp.CTE:
     """Build the mock CTE named `name` from `rows` (and optional `schema`).
 
@@ -291,7 +326,8 @@ def build_cte(
     built out in full. The CTE holds only the rows type inference needs, and
     carries the encoded mock in ``.meta`` for `_body.render_text_bodies` to
     write as text. The caller must then generate the tree through that
-    function.
+    function. `escape_percent` doubles ``%`` in string literals (see
+    :func:`_render`).
     """
     label = name if label is None else label
     columns = resolve_mock(label, rows, schema)
@@ -306,7 +342,7 @@ def build_cte(
         )
 
     if text_body and columns and len(rows) >= TEXT_BODY_MIN_ROWS:
-        mock_body = _encode_text_body(columns, rows, label, dialect)
+        mock_body = _encode_text_body(columns, rows, label, dialect, escape_percent)
         cte = exp.CTE(
             this=mock_body.union(mock_body.type_rows),
             alias=exp.TableAlias(this=exp.to_identifier(name, quoted=False)),
@@ -321,6 +357,7 @@ def build_cte(
             col.type,
             where=f"mock table {label!r} column {col.name!r}: ",
             dialect=dialect,
+            escape_percent=escape_percent,
         )
         for col in columns
     }

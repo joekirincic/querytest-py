@@ -1,0 +1,190 @@
+"""Bind parameters: `run_mocked(..., params=...)` (#30)."""
+
+from __future__ import annotations
+
+import sqlite3
+from typing import Any
+
+import duckdb
+import pytest
+
+from querytest import run_mocked
+
+# This module stands in for a DB-API driver: `_FakeConnection` is defined
+# here, and querytest finds a connection's paramstyle on its class's module.
+paramstyle = "pyformat"
+
+ORDERS = {
+    "orders": [
+        {"id": 1, "customer_id": 7, "note": "50% off"},
+        {"id": 2, "customer_id": 8, "note": "full price"},
+        {"id": 3, "customer_id": 7, "note": "100%"},
+    ]
+}
+
+
+class _FakeCursor:
+    def __init__(self, calls: list[tuple[Any, ...]]) -> None:
+        self._calls = calls
+        self.description = [("id",)]
+
+    def execute(self, *args: Any) -> None:
+        self._calls.append(args)
+
+    def fetchall(self) -> list[tuple[Any, ...]]:
+        return [(1,)]
+
+
+class _FakeConnection:
+    """Records what run_mocked passes to cursor.execute."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+
+    def cursor(self) -> _FakeCursor:
+        return _FakeCursor(self.calls)
+
+
+# --- DuckDB: placeholders are translated ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    "sql, params",
+    [
+        ("SELECT id FROM orders WHERE customer_id = %(c)s ORDER BY id", {"c": 7}),
+        ("SELECT id FROM orders WHERE customer_id = %s ORDER BY id", [7]),
+        ("SELECT id FROM orders WHERE customer_id = $1 ORDER BY id", [7]),
+        ("SELECT id FROM orders WHERE customer_id = :c ORDER BY id", {"c": 7}),
+    ],
+    ids=["pyformat", "format", "numeric", "named"],
+)
+def test_postgres_placeholders_on_duckdb(sql: str, params: Any) -> None:
+    rows = run_mocked(sql, ORDERS, "postgres", params=params)
+    assert rows == [{"id": 1}, {"id": 3}]
+
+
+def test_params_on_a_duckdb_connection() -> None:
+    connection = duckdb.connect()
+    rows = run_mocked(
+        "SELECT id FROM orders WHERE customer_id = %(c)s ORDER BY id",
+        ORDERS,
+        "postgres",
+        params={"c": 8},
+        connection=connection,
+    )
+    assert rows == [{"id": 2}]
+
+
+def test_a_tuple_of_values() -> None:
+    sql = "SELECT id FROM orders WHERE customer_id = %s AND id > %s"
+    assert run_mocked(sql, ORDERS, "postgres", params=(7, 1)) == [{"id": 3}]
+
+
+def test_a_percent_in_a_mock_value_is_left_alone_on_duckdb() -> None:
+    rows = run_mocked(
+        "SELECT note FROM orders WHERE id = %(id)s",
+        ORDERS,
+        "postgres",
+        params={"id": 1},
+    )
+    assert rows == [{"note": "50% off"}]
+
+
+def test_a_wrong_number_of_values_is_the_engine_error() -> None:
+    with pytest.raises(duckdb.InvalidInputException):
+        run_mocked("SELECT id FROM orders WHERE id = %s", ORDERS, "postgres", params=[])
+
+
+# --- SQLite: placeholders are translated ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    "sql, params",
+    [
+        ("SELECT id FROM orders WHERE customer_id = %(c)s ORDER BY id", {"c": 7}),
+        ("SELECT id FROM orders WHERE customer_id = %s ORDER BY id", [7]),
+    ],
+    ids=["pyformat", "format"],
+)
+def test_postgres_placeholders_on_sqlite(sql: str, params: Any) -> None:
+    rows = run_mocked(
+        sql, ORDERS, "postgres", params=params, connection=sqlite3.connect(":memory:")
+    )
+    assert rows == [{"id": 1}, {"id": 3}]
+
+
+# --- Any other connection: placeholders and values as given -------------------
+
+
+def test_other_drivers_get_the_sql_and_params_as_written() -> None:
+    connection = _FakeConnection()
+    run_mocked(
+        "SELECT id FROM orders WHERE customer_id = %(c)s",
+        {"orders": [{"id": 1, "customer_id": 7}]},
+        "postgres",
+        params={"c": 7},
+        connection=connection,
+    )
+    ((sql, params),) = connection.calls
+    assert "customer_id = %(c)s" in sql
+    assert params == {"c": 7}
+
+
+def test_without_params_execute_gets_the_sql_alone() -> None:
+    # A pyformat driver reads `%` only when it is given parameters.
+    connection = _FakeConnection()
+    run_mocked("SELECT id FROM orders", ORDERS, "postgres", connection=connection)
+    ((sql,),) = connection.calls
+    assert "'50% off'" in sql
+
+
+def test_percent_in_mock_values_is_doubled_for_a_pyformat_driver() -> None:
+    connection = _FakeConnection()
+    run_mocked(
+        "SELECT id FROM orders WHERE customer_id = %(c)s AND note LIKE '%%off'",
+        ORDERS,
+        "postgres",
+        schemas={"orders": {"note": "TEXT"}},
+        params={"c": 7},
+        connection=connection,
+    )
+    ((sql, _),) = connection.calls
+    # The mock values are doubled; the query's own text is left as written.
+    assert "'50%% off'" in sql
+    assert "'100%%'" in sql
+    assert "LIKE '%%off'" in sql
+    assert "%(c)s" in sql
+
+
+def test_percent_doubling_covers_large_mocks() -> None:
+    # Mocks of 20 rows or more are written as text, by another path.
+    connection = _FakeConnection()
+    rows = [{"id": i, "note": f"{i}%"} for i in range(30)]
+    run_mocked(
+        "SELECT id FROM orders WHERE id = %s",
+        {"orders": rows},
+        "postgres",
+        params=[1],
+        connection=connection,
+    )
+    ((sql, _),) = connection.calls
+    assert "'29%%'" in sql
+    assert "'29%'" not in sql
+
+
+def test_no_doubling_for_a_driver_that_does_not_read_percent() -> None:
+    connection = _FakeConnection()
+    global paramstyle
+    paramstyle = "qmark"
+    try:
+        run_mocked(
+            "SELECT id FROM orders WHERE id = ?",
+            ORDERS,
+            "postgres",
+            params=[1],
+            connection=connection,
+        )
+    finally:
+        paramstyle = "pyformat"
+    ((sql, _),) = connection.calls
+    assert "'50% off'" in sql

@@ -103,3 +103,34 @@ def test_two_unaliased_mocks_sharing_a_table_name(pg_conn: object) -> None:
         connection=pg_conn,
     )
     assert rows == [{"x": 1, "y": 2, "ka": 1}]
+
+
+def test_params_with_percent_in_mocks_and_query(pg_conn: object) -> None:
+    # psycopg reads `%` once it has parameters: the query's own `%%` is the
+    # user's escape, and the `%` in mock values is doubled by querytest.
+    rows = run_mocked(
+        "SELECT id, note FROM orders "
+        "WHERE customer_id = %(c)s AND note LIKE '%%off' ORDER BY id",
+        mocks={
+            "orders": [
+                {"id": 1, "customer_id": 7, "note": "50% off"},
+                {"id": 2, "customer_id": 7, "note": "full price"},
+                {"id": 3, "customer_id": 8, "note": "10% off"},
+            ]
+        },
+        source_dialect="postgres",
+        params={"c": 7},
+        connection=pg_conn,
+    )
+    assert rows == [{"id": 1, "note": "50% off"}]
+
+
+def test_positional_params_untranslated(pg_conn: object) -> None:
+    rows = run_mocked(
+        "SELECT a / %s AS q FROM t",
+        mocks={"t": [{"a": 7}]},
+        source_dialect="postgres",
+        params=[2],
+        connection=pg_conn,
+    )
+    assert rows == [{"q": 3}]

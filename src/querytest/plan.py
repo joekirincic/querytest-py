@@ -78,7 +78,7 @@ class RewritePlan:
     _norm_mocks: dict[str, Sequence[Mapping[str, Any]]]
     _norm_schemas: dict[str, dict[str, exp.DataType]]
     _mocked_order: list[str]
-    _render_cache: dict[tuple[str, str | None, bool], tuple[str, frozenset[str]]]
+    _render_cache: dict[tuple[str, str | None, bool, bool], tuple[str, frozenset[str]]]
     _gaps_cache: dict[str, frozenset[str]]
     _warned_large: set[str]
 
@@ -221,14 +221,21 @@ class RewritePlan:
         return target
 
     def _render(
-        self, target_dialect: str | None, select_cte: str | None, pretty: bool
+        self,
+        target_dialect: str | None,
+        select_cte: str | None,
+        pretty: bool,
+        escape_percent: bool = False,
     ) -> tuple[str, frozenset[str]]:
+        """The rendered SQL and the translation gaps. `escape_percent` doubles
+        ``%`` in the mock literals, for a driver of paramstyle ``format`` or
+        ``pyformat`` that is given parameters (see `run_mocked`)."""
         # Validate before caching so an unknown CTE always raises, and so the
         # cache key is the normalized name.
         target_cte = self._resolve_cte(select_cte) if select_cte is not None else None
 
         target = target_dialect or self._source_dialect
-        cache_key = (target, target_cte, pretty)
+        cache_key = (target, target_cte, pretty, escape_percent)
         if cache_key in self._render_cache:
             return self._render_cache[cache_key]
 
@@ -237,9 +244,11 @@ class RewritePlan:
         # Large mocks are written as text, which is checked against sqlglot's
         # own output on every render; if the two ever differ, the statement
         # is rendered again as a tree.
-        result = self._render_once(target, target_cte, pretty, text_bodies=True)
+        result = self._render_once(target, target_cte, pretty, True, escape_percent)
         if result is None:
-            result = self._render_once(target, target_cte, pretty, text_bodies=False)
+            result = self._render_once(
+                target, target_cte, pretty, False, escape_percent
+            )
         assert result is not None
         self._render_cache[cache_key] = result
         if target_cte is None:
@@ -264,7 +273,12 @@ class RewritePlan:
             )
 
     def _render_once(
-        self, target: str, target_cte: str | None, pretty: bool, text_bodies: bool
+        self,
+        target: str,
+        target_cte: str | None,
+        pretty: bool,
+        text_bodies: bool,
+        escape_percent: bool = False,
     ) -> tuple[str, frozenset[str]] | None:
         """One render. None when `text_bodies` was asked for and the text path
         could not reproduce sqlglot's output."""
@@ -278,6 +292,7 @@ class RewritePlan:
                 self._mock_labels,
                 target,
                 text_bodies=text_bodies,
+                escape_percent=escape_percent,
             )
         else:
             tree = self._tree.copy()

@@ -36,7 +36,14 @@ def _default_connection() -> Any:
     return connection
 
 
-def execute(rewritten_sql: str, connection: Any | None = None) -> list[dict[str, Any]]:
+def execute(
+    rewritten_sql: str,
+    connection: Any | None = None,
+    params: Any | None = None,
+) -> list[dict[str, Any]]:
+    # Without parameters, call execute(sql) alone: some drivers read `%` in
+    # the SQL as a placeholder only when they are given parameters.
+    args = (rewritten_sql,) if params is None else (rewritten_sql, params)
     if connection is None:
         connection = _default_connection()
 
@@ -46,10 +53,10 @@ def execute(rewritten_sql: str, connection: Any | None = None) -> list[dict[str,
         # a new connection to the same database, with default settings. The
         # caller's `SET TimeZone`, TEMP tables and variables would be lost, so
         # run on the connection itself, which DuckDB lets you do directly.
-        cursor = connection.execute(rewritten_sql)
+        cursor = connection.execute(*args)
     else:
         # For other drivers a cursor shares its connection's session.
         cursor = connection.cursor()
-        cursor.execute(rewritten_sql)
+        cursor.execute(*args)
     columns = [d[0] for d in cursor.description]
     return [dict(zip(columns, row)) for row in cursor.fetchall()]

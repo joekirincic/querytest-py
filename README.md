@@ -117,6 +117,32 @@ run_mocked(
 A schema is required for a mock with zero rows, and for a column whose values
 are all `None`, a `date`, a `Decimal`, or a NaN or infinite float.
 
+## Bind parameters
+
+Application SQL usually has placeholders. Pass their values as `params`:
+
+```python
+from querytest import run_mocked
+
+run_mocked(
+    "SELECT id FROM orders WHERE customer_id = %(customer_id)s ORDER BY id",
+    mocks={"orders": [{"id": 1, "customer_id": 7}, {"id": 2, "customer_id": 8}]},
+    source_dialect="postgres",
+    params={"customer_id": 7},
+)
+# [{'id': 1}]
+```
+
+The values go to the driver's `execute` as given: a sequence for positional
+placeholders, a mapping for named ones. When `run_mocked` translates the query,
+it translates the placeholders too: on DuckDB `%(name)s` becomes `$name` and
+`%s` becomes `?`; on SQLite `%(name)s` becomes `:name` and `%s` becomes `?`. On
+any other connection the query keeps the placeholders you wrote. A driver such
+as psycopg reads `%` as the start of a placeholder once it has parameters, so
+querytest writes each `%` in a mock value as `%%`, which the driver turns back
+into `%`; a literal `%` in your own SQL needs `%%` there, as it does in
+production.
+
 ## Just the rewritten SQL
 
 If you want the rewritten query as a string — for example, to run it from
