@@ -98,6 +98,13 @@ break).
 
 ### Changed
 
+- **A user-guide page, What a passing test shows,** lists what a green test
+  does not cover: the differences between engines that querytest corrects or
+  reports, dialect by dialect, and where their behaviour comes from; result
+  types that differ while values compare equal; session settings (time zone,
+  collation); mocks standing in for the schema; and rows that can't expose a
+  bug. Its examples live in `examples/passing-tests/`, and a test runs them.
+  (#37)
 - **Dialect arguments are documented by name, not as sqlglot dialects**, and
   a new user-guide page, Dialects, lists the names querytest accepts and the
   settings a name can carry after a comma

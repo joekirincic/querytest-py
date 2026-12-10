@@ -312,5 +312,5 @@ your dialect: querytest fixes some known differences and reports others as
 translation gaps, but not every difference between two engines is known.
 Mocks also define the columns, so a column renamed in production doesn't fail
 a test. Run the queries that matter on your real engine as well, as above.
-[#37](https://github.com/joekirincic/querytest-py/issues/37) tracks a fuller
-page on what a test does and doesn't prove, per dialect.
+[What a passing test shows](what-a-passing-test-shows.qmd) lists what a
+green test doesn't cover, dialect by dialect.

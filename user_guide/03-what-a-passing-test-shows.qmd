@@ -1,0 +1,84 @@
+---
+title: What a passing test shows
+---
+
+A passing test shows one thing: for the mock rows you wrote, the query
+returned the rows you expected on the engine that ran it. That engine is
+usually DuckDB, running your query after translation from your dialect. This
+page lists what a green test does not cover, so you know where to look when
+production disagrees.
+
+## The engine that ran it
+
+`run_mocked` translates your SQL to the engine it runs on. querytest corrects
+the differences between engines that it knows of, and reports others as
+translation gaps: a `TranslationGapWarning`, or an
+`UnfaithfulTranslationError` with `strict_translation=True`. A difference it
+doesn't know of passes silently. These are the known ones, for a DuckDB
+target:
+
+| Your dialect | Corrected | Reported as a gap |
+|---|---|---|
+| Postgres | integer division (`7 / 2` is `3`); division by zero raises | `NUMERIC` without a precision; one-argument `ROUND` on a value not known to be `numeric` or an integer; date formats DuckDB doesn't translate (`to_char(d, 'Mon YYYY')`) |
+| Redshift | integer division; division by zero raises; a bare `DECIMAL` is `DECIMAL(18, 0)` | |
+| BigQuery | division by zero raises; a bare `NUMERIC` is `NUMERIC(38, 9)`; `DATE_ADD`, `DATE_SUB` and `DATE_TRUNC` on a `DATE` return a `DATE`; `WEEK` starts on Sunday | `BIGNUMERIC`; a date function on a value whose type querytest can't see |
+| Snowflake | division by zero raises; `DATEADD` and `DATE_TRUNC` on a `DATE` return a `DATE` | `TIMESTAMP_TZ`, which keeps each value's offset; `FLATTEN`; a date function on a value whose type querytest can't see |
+| SQL Server, MySQL, Spark | a bare `DECIMAL` takes the engine's default precision | SQL Server `DATETIMEOFFSET` |
+| Trino, Presto, Athena, Oracle | | `TIMESTAMP WITH TIME ZONE`, which keeps each value's offset |
+| any | | `HASH`, which every engine computes differently |
+
+Where those corrections come from matters too. The Postgres cases are checked
+against a real Postgres 16. The Redshift ones are checked against expected
+results written by hand. Every other engine's behaviour is taken from its
+documentation, not from running it. For a SQLite target only part of this
+applies: division by zero gives `NULL` there, where your engine may raise.
+
+To find out what a green test would miss, run your important queries on your
+real engine as well (see
+[Running on your own database](testing-with-pytest.qmd#running-on-your-own-database)).
+
+## Values that compare equal
+
+DuckDB can return a different Python type for the same value. Postgres
+returns `AVG` over integers as `numeric`, which psycopg gives you as a
+`Decimal`; DuckDB returns a `DOUBLE`:
+
+{{< include ../examples/passing-tests/result_types.py >}}
+
+A test that compares with `==` is then exact about the type's precision. If
+your application relies on getting a `Decimal`, a test on DuckDB doesn't show
+that it does. The same goes for a `DATE` that one engine returns as a
+`TIMESTAMP`.
+
+## Session settings
+
+Some answers depend on the session, not on the SQL:
+
+- **Time zone.** Reading a date or an hour from a timestamp with time zone
+  gives the answer in the session's zone. querytest's own connection uses UTC;
+  see [Time zones](testing-with-pytest.qmd#time-zones).
+- **Collation.** DuckDB sorts text by its bytes, so `ORDER BY name` puts
+  `Zoe` before `adam`. Postgres with a linguistic collation, such as
+  `en-US`, puts `adam` first:
+
+{{< include ../examples/passing-tests/text_order.py >}}
+
+## The mocks are the schema
+
+A mock's columns are the columns of its table, as far as the test knows. A
+column renamed or dropped in production doesn't fail a test whose mock still
+has it, and a column whose type you didn't pin in `schemas` has whatever type
+DuckDB infers from its values. Keep the schemas next to the tests close to
+the real tables.
+
+## A test only exposes the bug its rows contain
+
+A fixture tests what its rows can show. This query sums each order's amount
+once per refund, because joining refunds repeats the order. With one refund
+per order its result is right, and only a second refund shows the bug:
+
+{{< include ../examples/passing-tests/fan_out.py >}}
+
+Write rows that make a wrong query give a wrong answer: a duplicate where a
+join could fan out, a `NULL` where a join could drop a row, a timestamp near
+midnight where a date could shift.
