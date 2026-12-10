@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import datetime
+import uuid
 from typing import cast
 
 import pytest
@@ -16,6 +16,9 @@ from querytest.errors import (
     UnmockedTableError,
 )
 from querytest.matching import normalize_table
+
+# A value with no SQL literal and no type querytest infers (#41).
+UUID_VALUE = uuid.UUID("12345678-1234-5678-1234-567812345678")
 
 
 def _parsed(out: str, dialect: str = "postgres") -> tuple[list[str], list[str]]:
@@ -163,7 +166,7 @@ def test_rendering_is_linear_in_row_count() -> None:
             MockShapeError,
         ),
         (
-            {"Analytics.Events": [{"x": datetime.date(2020, 1, 1)}]},
+            {"Analytics.Events": [{"x": UUID_VALUE}]},
             None,
             AmbiguousTypeError,
         ),
@@ -186,7 +189,7 @@ def test_ambiguous_type_error_names_the_column() -> None:
     with pytest.raises(AmbiguousTypeError, match="column 'd'"):
         render_mocked(
             "SELECT * FROM t",
-            {"t": [{"d": datetime.date(2020, 1, 1)}]},
+            {"t": [{"d": UUID_VALUE}]},
             source_dialect="duckdb",
         )
 

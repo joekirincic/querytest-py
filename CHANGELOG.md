@@ -118,6 +118,11 @@ break).
   To use another zone, pass your own DuckDB connection after running
   `SET TimeZone = '...'` on it; the query is translated to DuckDB for it just
   as for the default connection. (#26)
+- **A mock column of floats is a `DOUBLE`.** A bare `0.1` was a `DECIMAL` in
+  DuckDB (and a `NUMERIC` in Postgres), so `price * 3` came back as
+  `Decimal('0.3')` rather than the float Python would give. Floats are now
+  written as `CAST(0.1 AS DOUBLE)`, and a NaN or infinite float needs no
+  schema entry. (#41)
 
 ### Fixed
 
@@ -174,6 +179,11 @@ break).
     as SQL DuckDB cannot run), `AT TIME ZONE` for a SQLite target, and
     BigQuery or Snowflake date functions on an operand whose type querytest
     cannot see.
+- **`None` inside a list or dict mock value is `NULL`.** Under an `ARRAY` or
+  `STRUCT` schema, a nested value was cast from its Python repr, so `None`
+  became the string `'None'` (or a conversion error in an `INT64` field). It
+  is now written as an array or struct literal, typed for BigQuery
+  (`ARRAY<STRING>['a', NULL]`). (#34)
 
 ### Added
 
@@ -233,6 +243,18 @@ break).
   does. (#33)
 - `run_mocked` logs the SQL it is about to run at DEBUG level on the
   `querytest` logger. (#33)
+- **`date`, `datetime` and `Decimal` mock values need no schema entry.** A
+  `date` is a `DATE`, a naive `datetime` a `TIMESTAMP`, an aware one a
+  `TIMESTAMPTZ` (querytest-r types an R `POSIXct` as a `TIMESTAMP`; see
+  `docs/adr/0008-datetime-mock-types-differ-from-r.md`), and a `Decimal`
+  column the narrowest `DECIMAL` that holds its values. Values querytest still can't type (a `UUID`, a `dict`, a mix of
+  naive and aware datetimes) raise one `AmbiguousTypeError` naming every such
+  column, with a `schemas={...}` to start from, instead of one column per run.
+  (#41)
+- **A mock column key written with double quotes is a quoted, case-sensitive
+  name**: `{'"OrderId"': 1}` matches `SELECT "OrderId"` on Postgres, the way a
+  quoted mock key names a quoted table. Bare keys, mixed-case ones included,
+  are unchanged. (#12)
 
 ## [0.2.0] - 2026-12-06
 

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import datetime as dt
 import math
 from collections.abc import Mapping, Sequence
+from decimal import Decimal
 from typing import Any, NamedTuple
 
 from sqlglot import exp
@@ -60,7 +62,13 @@ def _column_identifier(name: str, dialect: str | None) -> exp.Identifier:
     in the query. On Postgres a mock column `OrderId` is therefore `orderid`,
     matching an unquoted ``OrderId`` in the query but not a quoted
     ``"OrderId"``.
+
+    A name written with literal double quotes, ``'"OrderId"'``, is a quoted
+    identifier, case-sensitive where the engine is (#12), the way a quoted
+    mock key names a quoted table. A doubled quote inside stands for one.
     """
+    if len(name) > 2 and name[0] == name[-1] == '"':
+        return exp.to_identifier(name[1:-1].replace('""', '"'), quoted=True)
     ident = exp.to_identifier(name)
     if dialect == "sqlite" and name.upper() in _SQLITE_KEYWORDS:
         ident.set("quoted", True)
@@ -176,6 +184,40 @@ def _render(
             f"{where}cannot render value {value!r} of type "
             f"{type(value).__name__} as a SQL literal without a schema. "
             "Provide a schema entry for this column."
+        )
+    # Under a CAST to an ARRAY or STRUCT type, a list or dict is written as an
+    # array or struct literal, element by element, so that None inside it is
+    # NULL (#34). Its string form would carry None as the text 'None'.
+    if isinstance(value, (list, tuple)):
+        return exp.Array(
+            expressions=[
+                _render(
+                    v,
+                    strict=False,
+                    where=where,
+                    dialect=dialect,
+                    escape_percent=escape_percent,
+                    column=column,
+                )
+                for v in value
+            ]
+        )
+    if isinstance(value, dict):
+        return exp.Struct(
+            expressions=[
+                exp.PropertyEQ(
+                    this=exp.to_identifier(str(k)),
+                    expression=_render(
+                        v,
+                        strict=False,
+                        where=where,
+                        dialect=dialect,
+                        escape_percent=escape_percent,
+                        column=column,
+                    ),
+                )
+                for k, v in value.items()
+            ]
         )
     return _string(str(value), escape_percent)
 
@@ -335,7 +377,130 @@ def resolve_mock(
                 "a schema entry to pin its type."
             )
 
-    return [Column(col, schema.get(col)) for col in columns]
+    return [
+        Column(
+            col,
+            schema[col] if col in schema else infer_type([row[col] for row in rows]),
+        )
+        for col in columns
+    ]
+
+
+# DuckDB's (and Snowflake's, BigQuery NUMERIC's) largest DECIMAL precision.
+_MAX_DECIMAL_PRECISION = 38
+
+
+def _value_class(value: Any) -> str:
+    # bool before int and datetime before date: each is a subclass of the
+    # other.
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int):
+        return "int"
+    if isinstance(value, float):
+        return "float"
+    if isinstance(value, dt.datetime):
+        return "naive" if value.utcoffset() is None else "aware"
+    if isinstance(value, dt.date):
+        return "date"
+    if isinstance(value, Decimal):
+        return "decimal"
+    return "other"
+
+
+def _decimal_type(values: list[Any]) -> exp.DataType | None:
+    """DECIMAL(p, s) holding every value exactly, or None if none can."""
+    whole, scale = 1, 0
+    for value in values:
+        if isinstance(value, int):
+            whole = max(whole, len(str(abs(value))))
+            continue
+        if not value.is_finite():
+            return None
+        _, digits, exponent = value.as_tuple()
+        assert isinstance(exponent, int)
+        scale = max(scale, -exponent)
+        whole = max(whole, len(digits) + exponent)
+    if whole + scale > _MAX_DECIMAL_PRECISION:
+        return None
+    return exp.DataType.build(f"DECIMAL({whole + scale}, {scale})")
+
+
+def infer_type(values: list[Any]) -> exp.DataType | None:
+    """The type a column with no schema entry takes from its values (#41), or
+    None when its values are bare literals that type themselves.
+
+    A value that a bare literal would mistype, or that has no literal at all,
+    gets a CAST instead: a float is a DOUBLE (a bare ``0.1`` is a DECIMAL in
+    DuckDB and a NUMERIC in Postgres), a ``date`` a DATE, a naive ``datetime``
+    a TIMESTAMP, an aware one a TIMESTAMPTZ, and a ``Decimal`` the narrowest
+    DECIMAL that holds every value. Integers mixed in are fine; any other mix
+    stays untyped, and an unrenderable value then needs a schema entry.
+    """
+    present = [v for v in values if v is not None]
+    classes = {_value_class(v) for v in present}
+    if classes in ({"float"}, {"float", "int"}):
+        return exp.DataType.build("DOUBLE")
+    if classes in ({"decimal"}, {"decimal", "int"}):
+        return _decimal_type(present)
+    if len(classes) == 1:
+        kind = next(iter(classes))
+        name = {"date": "DATE", "naive": "TIMESTAMP", "aware": "TIMESTAMPTZ"}.get(kind)
+        if name is not None:
+            return exp.DataType.build(name)
+    return None
+
+
+def _renders_bare(value: Any) -> bool:
+    if value is None or isinstance(value, (bool, int, str)):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
+
+
+def needs_schema(
+    label: str,
+    rows: Sequence[Mapping[str, Any]],
+    schema: Mapping[str, ColumnType] | None,
+) -> list[tuple[str, Any]]:
+    """The columns of a mock that no type can be inferred for, each with its
+    first value that has no literal but would render under a schema's CAST:
+    ``(column, value)``. Raises the mock's
+    shape errors, as rendering it would."""
+    found = []
+    for col in resolve_mock(label, rows, schema):
+        if col.type is not None:
+            continue
+        for row in rows:
+            value = row[col.name]
+            # A value with no text form is unsupported, schema or not: it is
+            # left for rendering to raise UnsupportedColumnError.
+            if not _renders_bare(value) and not _has_no_text_form(value):
+                found.append((col.name, value))
+                break
+    return found
+
+
+def raise_needs_schema(missing: list[tuple[str, str, Any]]) -> None:
+    """Raise one AmbiguousTypeError for every ``(mock, column, value)`` that
+    needs a schema entry, with a `schemas` argument to start from."""
+    if not missing:
+        return
+    lines = [
+        f"  mock table {label!r} column {col!r}: {value!r} ({type(value).__name__})"
+        for label, col, value in missing
+    ]
+    snippet: dict[str, dict[str, str]] = {}
+    for label, col, _ in missing:
+        snippet.setdefault(label, {})[col] = "<TYPE>"
+    n = len(missing)
+    raise AmbiguousTypeError(
+        f"{n} mock column{'s' if n > 1 else ''} cannot be rendered without a "
+        "schema entry, because querytest cannot tell the SQL type of "
+        f"{'their' if n > 1 else 'its'} values:\n"
+        + "\n".join(lines)
+        + "\nAdd a type for each to `schemas` (merged with any entries you "
+        f"already pass), for example:\n  schemas={snippet!r}"
+    )
 
 
 def build_cte(

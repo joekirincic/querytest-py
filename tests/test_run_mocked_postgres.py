@@ -81,6 +81,58 @@ def test_awkward_mock_column_names(pg_conn: object) -> None:
     assert rows == [row]
 
 
+def test_a_quoted_mock_column_key_is_case_sensitive(pg_conn: object) -> None:
+    # #12: a key written with literal double quotes is a quoted identifier,
+    # as a quoted mock key names a quoted table.
+    rows = run_mocked(
+        'SELECT "OrderId", plain FROM t',
+        mocks={"t": [{'"OrderId"': 1, "plain": 2}]},
+        source_dialect="postgres",
+        connection=pg_conn,
+    )
+    assert rows == [{"OrderId": 1, "plain": 2}]
+
+
+def test_values_without_a_schema_take_their_type(pg_conn: object) -> None:
+    # #41: dates, datetimes, Decimals and floats need no schema entry.
+    import datetime as dt
+    from decimal import Decimal
+
+    row = {
+        "d": dt.date(2024, 3, 9),
+        "ts": dt.datetime(2024, 3, 9, 10, 30),
+        "tz": dt.datetime(2024, 3, 9, 10, 30, tzinfo=dt.timezone.utc),
+        "amount": Decimal("19.99"),
+        "price": 0.1,
+    }
+    rows = run_mocked(
+        "SELECT d, ts, tz, amount, price * 3 AS p3, pg_typeof(price)::text AS pt "
+        "FROM t",
+        mocks={"t": [row]},
+        source_dialect="postgres",
+        connection=pg_conn,
+    )
+    got = rows[0]
+    assert (got["d"], got["ts"], got["tz"], got["amount"]) == (
+        row["d"],
+        row["ts"],
+        row["tz"],
+        row["amount"],
+    )
+    assert got["p3"] == 0.1 * 3 and got["pt"] == "double precision"
+
+
+def test_none_in_an_array_mock_is_null(pg_conn: object) -> None:
+    rows = run_mocked(
+        "SELECT tags, tags[2] IS NULL AS second_is_null FROM t",
+        mocks={"t": [{"tags": ["a", None]}]},
+        schemas={"t": {"tags": "TEXT[]"}},
+        source_dialect="postgres",
+        connection=pg_conn,
+    )
+    assert rows == [{"tags": ["a", None], "second_is_null": True}]
+
+
 def test_mixed_case_mock_column_folds_like_an_unquoted_name(pg_conn: object) -> None:
     # Known limitation (#6): a mock column name is emitted unquoted when it can
     # be, so Postgres folds `OrderId` to `orderid`, as it would an unquoted

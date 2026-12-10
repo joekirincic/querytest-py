@@ -16,8 +16,11 @@ Keyed by a table name; the key is normalized before matching.
 
 **Mock shape** — the ordered columns and resolved types a Mock resolves to,
 after coherence checks. Columns come from the first row (or the schema, when
-there are no rows); a column's type is its schema entry, or *inferred* (a bare
-literal, no CAST) when unschema'd. A schema entry is a `QueryTestType` member
+there are no rows); a column's type is its schema entry, or *inferred* from its
+values when unschema'd (`cte.infer_type`): a bare literal, no CAST, for
+integers, strings and booleans; a CAST to `DOUBLE` for floats, `DATE` for
+dates, `TIMESTAMP` or `TIMESTAMPTZ` for naive or aware datetimes, and the
+narrowest `DECIMAL` for Decimals. A schema entry is a `QueryTestType` member
 or a type string read in the source dialect; a string may carry parameters
 (`DECIMAL(18, 2)`), emitted in the CAST as given. A
 schema entry that isn't a SQL type raises `SchemaTypeError` from `analyze`. Produced by `cte.resolve_mock` and consumed
@@ -25,14 +28,17 @@ by `cte.build_cte`. Its failure modes are `MockShapeError` (rows and schema are
 incoherent — a row's keys don't match, or the schema names a column the rows
 lack) and `MissingSchemaError` (a type can't be inferred — zero rows without a
 schema, or an all-NULL unschema'd column). Distinct from whether the mock's
-*values* can render, which surfaces as `AmbiguousTypeError` at emission time.
+*values* can render, which surfaces as one `AmbiguousTypeError` naming every
+column that needs a schema entry, at emission time.
 
 **Mock column name** — a key of a mock row, emitted as the mock CTE's column
 alias. Names are data, so one that can't be a bare identifier (a space, a
 leading digit, a keyword the target rejects) is quoted. Otherwise it is
 emitted bare, and a case-folding engine folds it as it would an unquoted name:
 on Postgres a mock column `OrderId` is `orderid`, so the query's unquoted
-`OrderId` matches it but a quoted `"OrderId"` does not (a known limitation).
+`OrderId` matches it but a quoted `"OrderId"` does not. A key written with
+literal double quotes (`'"OrderId"'`) is a quoted identifier, case-sensitive
+where the engine is, as a quoted mock key names a quoted table.
 
 **Real table** — a table reference in the query. Each is either *mocked* or
 left as *passthrough*.

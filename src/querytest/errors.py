@@ -108,8 +108,9 @@ class ExecutionError(QuerytestError):
 class AmbiguousTypeError(QuerytestError):
     """Raised when a mock value can't render as a SQL literal without a schema.
 
-    For example a date or Decimal in an unschema'd column; add a schema entry
-    to pin the column's type so the value can be cast.
+    For example a UUID, a dict, or a column mixing naive and aware datetimes;
+    add a schema entry to pin the column's type so the value can be cast. One
+    error names every such column, with a `schemas` argument to start from.
     """
 
 

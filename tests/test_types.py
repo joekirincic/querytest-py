@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import math
+import uuid
 
 import pytest
 from sqlglot import exp
@@ -36,10 +37,8 @@ def test_first_row_cast_per_dialect() -> None:
 
 
 def test_unsupported_value_without_schema_raises() -> None:
-    import datetime
-
     with pytest.raises(AmbiguousTypeError):
-        build_cte("t", [{"d": datetime.date(2020, 1, 1)}])
+        build_cte("t", [{"d": uuid.UUID(int=1)}])
 
 
 def test_unsupported_value_with_schema_works() -> None:
@@ -67,12 +66,10 @@ def test_partial_schema_infers_remaining_columns() -> None:
 
 
 def test_partial_schema_with_unsupported_value_in_unschemaed_col_errors() -> None:
-    import datetime
-
     with pytest.raises(AmbiguousTypeError):
         build_cte(
             "t",
-            [{"id": 1, "d": datetime.date(2020, 1, 1)}],
+            [{"id": 1, "d": uuid.UUID(int=1)}],
             schema={"id": QueryTestType.BIGINT},
         )
 
@@ -135,12 +132,18 @@ def test_encode_column_empty_values_is_empty() -> None:
 NON_FINITE = [float("nan"), float("inf"), float("-inf")]
 
 
-@pytest.mark.parametrize("value", NON_FINITE)
-def test_non_finite_float_without_schema_raises(value: float) -> None:
-    # No bare literal spells NaN or infinity; emitting `nan` made the engine
-    # read a column reference.
-    with pytest.raises(AmbiguousTypeError, match="Provide a schema entry"):
-        build_cte("t", [{"x": 1.5}, {"x": value}])
+@pytest.mark.parametrize(
+    ("value", "spelling"), zip(NON_FINITE, ["'NaN'", "'Infinity'", "'-Infinity'"])
+)
+def test_non_finite_float_without_schema_is_a_double(
+    value: float, spelling: str
+) -> None:
+    # No bare literal spells NaN or infinity (emitting `nan` made the engine
+    # read a column reference). A float column is typed DOUBLE without a
+    # schema (#41), so they render under its CAST.
+    sql = build_cte("t", [{"x": 1.5}, {"x": value}], dialect="duckdb").sql("duckdb")
+    assert f"CAST({spelling} AS DOUBLE)" in sql
+    assert "CAST(1.5 AS DOUBLE)" in sql
 
 
 @pytest.mark.parametrize(
