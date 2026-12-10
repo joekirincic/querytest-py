@@ -137,18 +137,22 @@ here the schemas. Rows compare in order, which works because the query has an
 compare by value, so the `Decimal` DuckDB returns equals a `Decimal` or a
 `float` you expect.
 
-**Typed columns need a schema.** Without one, each mock value is written as a
-bare literal and the engine guesses its type: `"2024-03-01 09:00:00+00"` and
-`"20.00"` would both be text. `SCHEMAS` pins each column to its type in the
-real table. Types are read in the source dialect, so you can copy them from
-`information_schema` as they are.
+**Pin column types with a schema.** A mock value with no schema entry is
+written with the type of its Python value: `int`, `str` and `bool` as bare
+literals, a `float` as `DOUBLE`, a `date` as `DATE`, a `datetime` as
+`TIMESTAMP` (`TIMESTAMPTZ` when it has a time zone), and a `Decimal` as the
+narrowest `DECIMAL` that holds the column. A string is only text, though:
+`"2024-03-01 09:00:00+00"` and `"20.00"` would both be `VARCHAR`. `SCHEMAS`
+pins each column to its type in the real table, which casts strings like
+these and gives the column its real precision: `NUMERIC(10, 2)`, where
+`Decimal("19.99")` alone would make it `DECIMAL(4, 2)`. Types are read in the
+source dialect, so you can copy them from `information_schema` as they are.
 
-Some Python values can't be written without a schema at all. A `datetime`,
-`date` or `Decimal` in a column with no schema entry raises
-`AmbiguousTypeError`. A `float` with no schema entry becomes a DuckDB
-`DECIMAL`, so `{"price": 0.1}` with `price * 3` returns `Decimal('0.3')`,
-and `== 0.3` is false. Give float columns a schema such as
-`DOUBLE PRECISION`, and compare floats with `pytest.approx`.
+A value querytest can't give a type, such as a `UUID` or a `dict`, or a column
+that mixes naive and aware datetimes, needs a schema entry;
+`AmbiguousTypeError` names every such column at once. Floats are `DOUBLE`, so
+compare them with `pytest.approx`: `{"price": 0.1}` with `price * 3` gives
+`0.30000000000000004`.
 
 ## Bind parameters
 
