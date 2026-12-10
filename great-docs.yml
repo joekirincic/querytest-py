@@ -27,15 +27,16 @@ dynamic: true
 
 # Logo & Favicon
 # ---------------
-# Point to a single logo file (replaces the text title in the navbar):
-# logo: assets/logo.svg
-#
-# For light/dark variants:
-# logo:
-#   light: assets/logo-light.svg
-#   dark: assets/logo-dark.svg
-#
-# To show the text title alongside the logo, add: show_title: true
+# The hex sticker sits in the navbar next to the text title. The favicon is
+# generated from it.
+logo:
+  light: assets/logo.svg
+  dark: assets/logo.svg
+  show_title: true
+
+# The README already carries the sticker beside its title, so the landing
+# page skips the hero banner that a logo would otherwise switch on.
+hero: false
 
 # Author Information
 # ------------------
@@ -122,6 +123,13 @@ reference:
 #   toc: true                  # Show table of contents (default: true)
 #   toc-depth: 2               # TOC heading depth (default: 2)
 #   toc-title: On this page    # TOC title (default: "On this page")
+
+# Agent Skill
+# -----------
+# A hand-written SKILL.md instead of the generated one, whose install line is
+# a bare `pip install querytest` (the quick start needs the duckdb extra).
+skill:
+  file: docs/skill/SKILL.md
 
 # Jupyter Kernel
 # --------------

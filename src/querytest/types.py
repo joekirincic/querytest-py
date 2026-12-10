@@ -155,7 +155,9 @@ else:
     )
 
 SchemaType = SqlglotType | exp.DataType | str
-"""What a schema may give as a column's type: a `SqlglotType` member, a sqlglot
-``exp.DataType`` (which may carry parameters, e.g. ``DECIMAL(18, 2)``), or a
-type string read in the query's source dialect, e.g. ``"NUMERIC(18, 2)"`` or
-``"INT[]"``."""
+"""What a schema may give as a column's type.
+
+A `SqlglotType` member, a sqlglot ``exp.DataType`` (which may carry
+parameters, e.g. ``DECIMAL(18, 2)``), or a type string read in the query's
+source dialect, e.g. ``"NUMERIC(18, 2)"`` or ``"INT[]"``.
+"""
