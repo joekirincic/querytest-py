@@ -26,6 +26,12 @@ from .errors import (
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
+# The docs page listing the dialect names querytest accepts, and the settings
+# that may follow a name after a comma.
+_DIALECTS_PAGE = "https://joekirincic.github.io/querytest-py/user-guide/dialects.html"
+DIALECT_NAMES_URL = f"{_DIALECTS_PAGE}#dialect-names"
+DIALECT_SETTINGS_URL = f"{_DIALECTS_PAGE}#settings"
+
 # Names people reach for that sqlglot spells differently. Suggestions only:
 # querytest never rewrites the dialect you passed. The R package's list.
 _DIALECT_ALIASES = {
@@ -147,13 +153,14 @@ def check_dialect(dialect: Any, argument: str) -> None:
     if name not in valid:
         near = _suggest(name, valid)
         raise InvalidArgumentError(
-            f'`{argument}` is "{dialect}", which is not a sqlglot dialect.'
+            f'`{argument}` is "{dialect}", which is not a dialect name querytest '
+            "knows."
             + (
                 " Did you mean " + " or ".join(f'"{n}"' for n in near) + "?"
                 if near
                 else ""
             )
-            + " The names are the keys of `sqlglot.dialects.Dialect.classes`.",
+            + f" The accepted names are listed at {DIALECT_NAMES_URL}.",
             argument=argument,
             dialect=dialect,
         )
@@ -161,7 +168,8 @@ def check_dialect(dialect: Any, argument: str) -> None:
         Dialect.get_or_raise(dialect)
     except ValueError as e:  # an unknown or malformed setting
         raise InvalidArgumentError(
-            f'`{argument}` is "{dialect}": {strip_ansi(str(e))}',
+            f'`{argument}` is "{dialect}": {strip_ansi(str(e))} The settings a '
+            f"dialect name takes are listed at {DIALECT_SETTINGS_URL}.",
             argument=argument,
             dialect=dialect,
         ) from e
