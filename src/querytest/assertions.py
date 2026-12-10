@@ -16,6 +16,7 @@ from decimal import Decimal
 from typing import Any, cast
 
 from ._engines import reads_percent
+from ._options import resolve_source_dialect
 from .api import _run_target, run_mocked
 from .plan import analyze
 from .types import SchemaType
@@ -32,11 +33,11 @@ def assert_query_result(
     sql: str,
     mocks: Mapping[str, Sequence[Mapping[str, object]]],
     expected: Sequence[Mapping[str, object]],
-    source_dialect: str,
+    source_dialect: str | None = None,
     *,
     schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
-    strict: bool = True,
-    strict_translation: bool = False,
+    strict: bool | None = None,
+    strict_translation: bool | None = None,
     select_cte: str | None = None,
     connection: Any | None = None,
     params: Sequence[Any] | Mapping[str, Any] | None = None,
@@ -79,14 +80,16 @@ def assert_query_result(
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
         by settings. The user guide's Dialects page lists the names and
-        settings.
+        settings. Left out, the `source_dialect` option (see `options`), as
+        for `run_mocked`.
     schemas
         Column types for mocked tables, as for `run_mocked`.
     strict
-        As for `run_mocked`: on by default, so that a mock or schema key that
-        matches nothing fails the test instead of testing the wrong table.
+        As for `run_mocked`: left out, the `strict` option, which is on unless
+        set, so that a mock or schema key that matches nothing fails the test
+        instead of testing the wrong table.
     strict_translation
-        As for `run_mocked`.
+        As for `run_mocked`: left out, the `strict_translation` option.
     select_cte
         As for `run_mocked`: compare the rows of this top-level CTE.
     connection
@@ -128,6 +131,9 @@ def assert_query_result(
         pretty=pretty,
     )
 
+    # run_mocked took the option if source_dialect was left out; so does the
+    # rendering of the SQL that ran, for a failure.
+    source_dialect = resolve_source_dialect(source_dialect)
     diff = _diff(actual, expected_rows, ignore_row_order, ignore_col_order)
     if not diff:
         return actual

@@ -67,6 +67,41 @@ jobs:
       # Includes the Postgres tests: the runner has Docker, for testcontainers.
       - run: uv run --no-sync pytest -rs
 
+  example:
+    # The user guide is built from examples/pytest-suite; this keeps its code
+    # running against the querytest in this repository (a uv path source).
+    name: Example project (examples/pytest-suite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: examples/pytest-suite
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync
+      - name: Run the example's tests, warnings as errors
+        run: uv run pytest -W error
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      - name: Run them again in another time zone
+        run: uv run pytest -W error
+        env:
+          TZ: Asia/Tokyo
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+
   package:
     name: Build and install
     runs-on: ubuntu-latest
