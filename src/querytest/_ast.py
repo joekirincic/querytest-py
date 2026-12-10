@@ -181,6 +181,7 @@ def _splice_mock_ctes(
     labels: dict[str, str] | None = None,
     dialect: str | None = None,
     text_bodies: bool = False,
+    escape_percent: bool = False,
 ) -> exp.Expression:
     """Return a copy of `tree` rewritten so each mocked table is a mock CTE.
 
@@ -219,6 +220,7 @@ def _splice_mock_ctes(
             label=(labels or {}).get(qname, qname),
             dialect=dialect,
             text_body=text_bodies,
+            escape_percent=escape_percent,
         )
         for qname in mocked_order
     ]

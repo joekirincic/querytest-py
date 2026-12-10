@@ -174,6 +174,17 @@ break).
 
 ### Added
 
+- **`run_mocked(..., params=...)` passes bind parameters** to the driver's
+  `execute`: a sequence for positional placeholders, a mapping for named
+  ones. When the query is translated to DuckDB or SQLite, its placeholders
+  are translated too (`%(name)s` becomes `$name` on DuckDB and `:name` on
+  SQLite; `%s` becomes `?`). On any other connection they stay as written,
+  and for a driver of paramstyle `format` or `pyformat` (psycopg, psycopg2,
+  PyMySQL) querytest writes each `%` in a mock value as `%%`, so the driver
+  doesn't misread it. Without `params`, `execute` is called with the SQL
+  alone, as before. (#30)
+- `docs/adr/0005-bind-parameters.md` records how parameters and
+  placeholders are handled.
 - `TranslationGapWarning` (a `UserWarning`): when `run_mocked` translated a
   query to the dialect of the database it runs on and the translation left
   gaps, it warns, naming them, unless `strict_translation=True`, which raises

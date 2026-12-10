@@ -9,6 +9,7 @@ from typing import Any
 from sqlglot.dialects.dialect import Dialect
 
 from ._engines import engine as _engine
+from ._engines import reads_percent as _reads_percent
 from ._execution import ExecutionInfo, execution_error
 from ._suggest import (
     describe_mock_suggestions,
@@ -208,6 +209,7 @@ def run_mocked(
     strict_translation: bool = False,
     select_cte: str | None = None,
     connection: Any | None = None,
+    params: Sequence[Any] | Mapping[str, Any] | None = None,
     pretty: bool = False,
 ) -> list[dict[str, Any]]:
     """Rewrite `sql` against `mocks`, execute it, and return the result rows.
@@ -264,6 +266,18 @@ def run_mocked(
         A DB-API 2.0 connection to run the query on. Tables left unmocked
         are read from its database; with no `connection`, a table with no
         mock raises `PassthroughError`, since the in-memory database is empty.
+    params
+        Values for the query's placeholders, passed to the driver's
+        ``execute`` as given: a sequence for positional placeholders (``%s``,
+        ``?``, ``$1``) and a mapping for named ones (``%(name)s``, ``:name``).
+        When the query is translated, its placeholders are too: on DuckDB
+        ``%(name)s`` becomes ``$name`` and ``%s`` becomes ``?``; on SQLite
+        ``%(name)s`` becomes ``:name``, ``%s`` becomes ``?`` and ``$1``
+        becomes ``@1``, which takes a mapping such as ``{"1": value}``. On
+        any other connection the query keeps its placeholders. If that
+        connection's driver reads ``%`` as a placeholder (paramstyle
+        ``format`` or ``pyformat``, as psycopg does), each ``%`` in a mock
+        value is written as ``%%``, which the driver turns back into ``%``.
     pretty
         Format the executed SQL over multiple lines (useful in driver logs).
         The SQL about to run is also logged at DEBUG level on the
@@ -294,7 +308,13 @@ def run_mocked(
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
     target, where = _run_target(source_dialect, connection)
     _guard_strict(plan, strict)
-    sql_out = plan.to_sql(target, select_cte=select_cte, pretty=pretty)
+    # A driver that reads `%` once it has parameters would misread a `%` in a
+    # mock value; double them, and it turns each `%%` back into `%`.
+    escape_percent = params is not None and _reads_percent(connection)
+    if escape_percent:
+        sql_out = plan._render(target, select_cte, pretty, escape_percent=True)[0]
+    else:
+        sql_out = plan.to_sql(target, select_cte=select_cte, pretty=pretty)
     _guard_translation(plan, target, strict_translation)
     if where is not None and not strict_translation:
         _warn_translation_gaps(plan, source_dialect, target, where)
@@ -302,7 +322,7 @@ def run_mocked(
     conn = _connect(connection)
     _log.debug("run_mocked SQL (%s):\n%s", target, sql_out)
     try:
-        return _run(sql_out, conn)
+        return _run(sql_out, conn, params)
     except Exception as e:
         info = ExecutionInfo(
             mock_columns=plan._mock_columns(),
