@@ -1,0 +1,5 @@
+# The examples are user projects: querytest is a third-party import there.
+extend = "../pyproject.toml"
+
+[lint.isort]
+known-third-party = ["querytest"]

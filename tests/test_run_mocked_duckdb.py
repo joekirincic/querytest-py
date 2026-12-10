@@ -337,7 +337,6 @@ def test_schema_type_string_is_read_in_the_source_dialect() -> None:
         mocks={"t": [{"x": 1.5}]},
         schemas={"t": {"x": "double precision"}},
         source_dialect="postgres",
-        target_dialect="duckdb",
     )
     assert rows == [{"x": 1.5}]
 

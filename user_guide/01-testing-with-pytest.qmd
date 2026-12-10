@@ -1,0 +1,313 @@
+---
+title: Testing with pytest
+---
+
+The quick start runs one query against one set of mock rows. This page shows
+how to turn that into a test suite a team can maintain: a `conftest.py` that
+every test shares, queries kept in `.sql` files, and a GitHub Actions workflow
+that runs them.
+
+All the code on this page comes from a small working project,
+[`examples/pytest-suite`](https://github.com/joekirincic/querytest-py/tree/main/examples/pytest-suite)
+in the querytest repository. Copy it as a starting point.
+
+::: {.callout-note}
+This page describes querytest as it is on GitHub, ahead of the 0.2.0 release
+on PyPI. Until the next release, install it from GitHub:
+`uv add --dev "querytest[duckdb] @ git+https://github.com/joekirincic/querytest-py"`.
+:::
+
+## The layout
+
+```text
+pyproject.toml
+sql/
+  daily_revenue.sql
+  orders_by_hour.sql
+  customer_orders.sql
+tests/
+  conftest.py
+  test_daily_revenue.py
+  test_orders_by_hour.py
+  test_customer_orders.py
+  test_on_postgres.py
+  snapshots/
+    daily_revenue.sql
+.github/workflows/test.yml
+```
+
+The queries live in `.sql` files that your application or warehouse jobs also
+read, so the tests check the same text that ships. Add the test dependencies
+with:
+
+```bash
+uv add --dev "querytest[duckdb]" pytest
+```
+
+Add `"psycopg[binary]"` as well if you also want to run tests on Postgres (see
+[Running on your own database](#running-on-your-own-database)).
+
+## conftest.py
+
+{{< include ../examples/pytest-suite/tests/conftest.py >}}
+
+Most tests use `run_sql`, which loads `sql/<name>.sql` and hands it to
+`run_mocked` with the same settings every time. What those settings do, and
+why:
+
+**Name the dialect you write.** `SOURCE_DIALECT` is the dialect of your SQL:
+`"postgres"`, `"bigquery"`, `"snowflake"` and so on. You don't name the
+engine: `run_mocked` sees a DuckDB connection and translates the query to
+DuckDB, so your dialect's meaning carries over (Postgres `7 / 2` is still
+`3`).
+
+**Turn on strict mode.** With `strict=True`, a mock key that matches no table
+in the query raises `UnmockedTableError`, which names the key:
+
+```text
+UnmockedTableError: strict mode: mock keys that matched no table: shop.order
+```
+
+Without it, the mistyped mock is ignored, the real table name is left in the
+query, and the first sign of trouble is the engine's error:
+
+```text
+_duckdb.CatalogException: Catalog Error: Table with name "shop.orders" does not
+exist because schema "shop" does not exist.
+```
+
+**Make translation gaps errors.** Where querytest can't promise that a
+construct keeps its meaning on DuckDB, `run_mocked` warns with
+`TranslationGapWarning` and runs the query anyway. pytest lists warnings in
+its summary, where they are easy to miss, and if you run with warnings as
+errors (`-W error`, or `filterwarnings = ["error"]` in your pytest settings),
+the warning fails the test with a long message. With `strict_translation=True`
+the gap is an `UnfaithfulTranslationError` that names the construct, so you
+look at it once and decide. A test that accepts a gap it has checked passes
+`strict_translation=False` (see [Time zones](#time-zones) for the common
+case).
+
+**Share one connection.** With no `connection`, `run_mocked` opens a new
+DuckDB database for every query, which takes longer than rendering and
+running a small one: in one measurement, the quick start query took about
+12 ms that way and about 3 ms on a shared connection. The session-scoped
+`duckdb_connection` fixture opens one for the whole run. Tests can't leak into
+each other through it: the mocks are CTEs inside each statement, so nothing is
+written to the database.
+
+**Pin its time zone.** The connection `run_mocked` opens for you uses UTC, but
+one you open yourself uses the machine's time zone. See
+[Time zones](#time-zones).
+
+**Print the SQL.** `run_mocked` doesn't show the SQL it ran yet
+([#33](https://github.com/joekirincic/querytest-py/issues/33)), so `run_sql`
+prints the same query, rendered for DuckDB by `analyze(...).to_sql("duckdb")`.
+See [When a test fails](#when-a-test-fails).
+
+::: {.callout-tip}
+## Warehouse SQL
+
+For BigQuery or Snowflake SQL, set `SOURCE_DIALECT = "bigquery"` (or
+`"snowflake"`). Mock keys are the table names as the query writes them,
+without the quotes: a query that reads `` `my-project.sales.orders` `` takes
+the mock key `"my-project.sales.orders"`.
+:::
+
+## Testing a .sql file
+
+Here is the query:
+
+{{< include ../examples/pytest-suite/sql/daily_revenue.sql >}}
+
+And its first test:
+
+{{< include ../examples/pytest-suite/tests/test_daily_revenue.py lines="1-30" >}}
+
+`run_sql` takes the file name without `.sql`, the mock rows keyed by table
+name, and the schemas. The assertion compares whole rows in order, which works
+because the query has an `ORDER BY`. For a query without one, sort the rows
+before comparing.
+
+**Typed columns need a schema.** Without one, each mock value is written as a
+bare literal and the engine guesses its type: `"2024-03-01 09:00:00+00"` and
+`"20.00"` would both be text. `SCHEMAS` pins each column to its type in the
+real table. Types are read in the source dialect, so you can copy them from
+`information_schema` as they are.
+
+Some Python values can't be written without a schema at all. A `datetime`,
+`date` or `Decimal` in a column with no schema entry raises
+`AmbiguousTypeError`. A `float` with no schema entry becomes a DuckDB
+`DECIMAL`, so `{"price": 0.1}` with `price * 3` returns `Decimal('0.3')`,
+and `== 0.3` is false. Give float columns a schema such as
+`DOUBLE PRECISION`, and compare floats with `pytest.approx`.
+
+## Bind parameters
+
+Application SQL usually has placeholders:
+
+{{< include ../examples/pytest-suite/sql/customer_orders.sql >}}
+
+`run_mocked` can't pass parameter values yet
+([#30](https://github.com/joekirincic/querytest-py/issues/30)), so
+`conftest.py` has a second runner for these queries, `run_sql_with_params`:
+
+{{< include ../examples/pytest-suite/tests/test_customer_orders.py >}}
+
+It does by hand what `run_mocked` does: `analyze(...).to_sql("duckdb")`
+translates the query, placeholders included (`%(customer_id)s` becomes
+`$customer_id`, and `%s` becomes `?`), and the two assertions stand in for
+`strict` and `strict_translation`. Then it executes the SQL with the values,
+which DuckDB takes as a dict for named placeholders and a list for positional
+ones. Once `run_mocked` takes parameters, this runner can go.
+
+## When a test fails
+
+Both runners print the SQL they run. pytest captures that output and shows it
+only for a failing test, after the assertion:
+
+```text
+>       assert rows == [{"id": 3, "status": "pending"}]
+E       AssertionError: assert [{'id': 3, 's...tus': 'paid'}] == [{'id': 3, 's...': 'pending'}]
+E
+E         Left contains one more item: {'id': 1, 'status': 'paid'}
+E         Use -v to get more diff
+
+tests/test_customer_orders.py:16: AssertionError
+----------------------------- Captured stdout call -----------------------------
+WITH __qt_mock__shop__orders AS (
+  SELECT
+    1 AS id,
+    7 AS customer_id,
+    'paid' AS status,
+    CAST('2024-03-01' AS TIMESTAMP) AS created_at
+  UNION ALL
+  ...
+)
+/* One customer's orders, newest first, without cancelled ones. */
+SELECT
+  id,
+  status
+FROM __qt_mock__shop__orders AS orders
+WHERE
+  customer_id = $customer_id AND status <> 'cancelled'
+ORDER BY
+  created_at DESC NULLS FIRST
+```
+
+Errors from the engine show the SQL the same way. Errors querytest raises
+itself, such as an unused mock key or a value that needs a schema, say what to
+fix. To see the SQL of a passing test, run it with `uv run pytest -s`.
+
+## Time zones
+
+The second test puts an order at 23:30 UTC and expects it on 1 March:
+
+{{< include ../examples/pytest-suite/tests/test_daily_revenue.py lines="33-42" >}}
+
+Casting a `TIMESTAMPTZ` to `DATE` uses the session's time zone. In a session
+in Tokyo, that order is on 2 March, so a suite that leaves the zone to the
+machine passes on one machine and fails on another.
+
+The connection `run_mocked` opens when you pass none uses UTC. A DuckDB
+connection you open yourself starts in the machine's zone, so the
+`duckdb_connection` fixture sets it with `SET TimeZone`; set another zone there
+if your production sessions use one. On Postgres, the `postgres_connection`
+fixture does the same with `SET TIME ZONE`.
+
+The most common translation gap comes from the same place. `EXTRACT` from a
+`TIMESTAMPTZ` (a BigQuery `TIMESTAMP`, a Snowflake `TIMESTAMP_TZ`) is reported
+as a gap because DuckDB answers in the session's time zone, and querytest
+can't see which zone the production query runs in. With the session pinned to
+that zone, the answer matches, so a test can accept the gap, and say why:
+
+{{< include ../examples/pytest-suite/tests/test_orders_by_hour.py >}}
+
+Accept it only where the session's zone is the one production uses.
+
+To check that nothing depends on the machine, run the suite once in another
+zone:
+
+```bash
+TZ=Asia/Tokyo uv run pytest
+```
+
+## Asserting on a CTE
+
+When the final result hides the step you want to check, test the CTE
+directly. `select_cte` returns the rows of a top-level CTE instead of the
+query's final `SELECT`:
+
+{{< include ../examples/pytest-suite/tests/test_daily_revenue.py lines="45-58" >}}
+
+The name must match a CTE in the query; otherwise querytest raises
+`UnknownCTEError`.
+
+## Snapshotting the rewritten SQL
+
+A snapshot test saves the SQL that runs to a file and fails when it changes:
+
+{{< include ../examples/pytest-suite/tests/test_daily_revenue.py lines="61-69" >}}
+
+The `snapshot` fixture in `conftest.py` renders the query for DuckDB, as
+`run_sql` runs it, and compares it with `tests/snapshots/daily_revenue.sql`.
+Write or refresh the file with:
+
+```bash
+UPDATE_SNAPSHOTS=1 uv run pytest
+```
+
+and commit it. A snapshot doesn't check results. What it gives you is a diff,
+in code review, of exactly what the engine will run, and it changes when you
+upgrade querytest or sqlglot even if the results don't. Keep one or two for
+queries whose translation you want to watch, not one per test.
+
+## Running on your own database
+
+DuckDB is fast and needs no server, but it isn't your production engine.
+`run_sql_on_postgres` runs the same `.sql` files on a real Postgres:
+
+{{< include ../examples/pytest-suite/tests/test_on_postgres.py >}}
+
+It is `run_mocked` with a psycopg connection. querytest only recognizes DuckDB
+and SQLite connections, so it takes any other connection to speak your
+`SOURCE_DIALECT`, and runs the query untranslated. The `postgres_connection`
+fixture skips these tests unless `DATABASE_URL` is set, so the suite still
+runs on a laptop without Postgres. Three things to know when you pass your
+own connection:
+
+- **Use autocommit.** psycopg otherwise opens a transaction, and after one
+  failing query, every later query on that connection fails with
+  `InFailedSqlTransaction: current transaction is aborted`. One broken test
+  then fails the rest of the suite.
+- **Unmocked tables are real tables.** A table you don't mock is left in the
+  query and read from the database. That is useful for reference data, and
+  strict mode allows it.
+- **Parameters on psycopg.** To run a query with placeholders on Postgres,
+  render it with `render_mocked` (which keeps your dialect and your
+  placeholders) and execute it with `cursor.execute(sql, params)`. psycopg
+  then reads every `%` in the SQL, including any inside a mock string, so
+  write a literal `%` in a mock value as `%%`.
+
+## Running in CI
+
+This workflow runs the suite on every push to `main` and every pull request:
+
+{{< include ../examples/pytest-suite/.github/workflows/test.yml >}}
+
+- `uv sync --locked` installs exactly the versions in `uv.lock`, and fails if
+  the lockfile is out of date. Run `uv lock` and commit `uv.lock`.
+- The Postgres service and `DATABASE_URL` are only for `test_on_postgres.py`.
+  If everything runs on DuckDB, delete them.
+- The tests don't depend on the runner's time zone, because the connection
+  fixtures pin it.
+
+## What a passing test tells you
+
+A passing test means the query returned the expected rows, for these mock
+rows, on the engine that ran it. On DuckDB, that is after translation from
+your dialect: querytest fixes some known differences and reports others as
+translation gaps, but not every difference between two engines is known.
+Mocks also define the columns, so a column renamed in production doesn't fail
+a test. Run the queries that matter on your real engine as well, as above.
+[#37](https://github.com/joekirincic/querytest-py/issues/37) tracks a fuller
+page on what a test does and doesn't prove, per dialect.

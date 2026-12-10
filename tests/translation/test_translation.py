@@ -37,14 +37,17 @@ def _params() -> list:
     return params
 
 
+# The golden comparison below is the check; a case with a known gap would only
+# repeat it as a warning.
+@pytest.mark.filterwarnings("ignore::querytest.TranslationGapWarning")
 @pytest.mark.parametrize("case", _params())
 def test_translation_faithful(case: corpus.Case) -> None:
     # Reaching past this call proves T1/T2 pass (parsed, transpiled, executed).
+    # With no connection, run_mocked runs on DuckDB and so translates to it.
     rows = run_mocked(
         case.sql,
         case.mocks,
         source_dialect=case.dialect,
-        target_dialect="duckdb",
         schemas=case.schemas,
     )
     golden = GOLDENS.get(case.id)

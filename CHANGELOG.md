@@ -5,6 +5,73 @@ All notable changes to querytest are documented here. The format follows
 uses [Semantic Versioning](https://semver.org/) (pre-1.0: a minor bump may
 break).
 
+## [Unreleased]
+
+### Breaking
+
+- **`run_mocked` renders in the dialect of the database it runs on, worked out
+  from the connection.** With no `connection` (an in-memory DuckDB database)
+  or a DuckDB connection, that is DuckDB; with a `sqlite3.Connection`, SQLite;
+  any other connection is taken to speak `source_dialect`, and nothing is
+  translated. Before, `run_mocked` rendered in `source_dialect` unless told
+  otherwise, so a Postgres, BigQuery or Snowflake query ran on DuckDB
+  untranslated: sometimes an error, sometimes a silently wrong result that no
+  strict flag caught (Postgres `7 / 2` returned `3.5`, BigQuery's
+  `ORDER BY x` put `NULL` last). Now your dialect's semantics carry over as
+  far as the translation provides them, and `strict_translation` applies. A
+  source already in the engine's dialect is not translated. (#25)
+- **`target_dialect` is removed from `run_mocked` and `render_mocked`.**
+  Instead of `render_mocked(sql, mocks, "postgres", target_dialect="duckdb")`,
+  write `analyze(sql, mocks, "postgres").to_sql("duckdb")`, and
+  `.translation_gaps("duckdb")` on the same plan for what the translation
+  could not keep faithful. For `run_mocked`, drop the argument: the
+  connection decides the target. `RewritePlan.to_sql` and
+  `RewritePlan.translation_gaps` keep their dialect argument. (#25)
+- **`render_mocked` renders only in `source_dialect`, and no longer takes
+  `strict_translation`.** It rewrites, it does not translate, so it has no
+  translation gaps to be strict about. Drop the argument; for the check, use
+  `analyze(...).translation_gaps(dialect)`. (#25)
+- **Every argument of `run_mocked` and `render_mocked` after
+  `source_dialect` is keyword-only.** A 0.2.0 call that passed the target as
+  the fourth positional argument would otherwise have landed in `schemas`;
+  it now raises `TypeError`. Name the arguments: `schemas=...`, `strict=...`.
+  (#25)
+
+### Changed
+
+- **The default DuckDB connection's session time zone is now UTC.** Before,
+  it was the machine's zone, so a `TIMESTAMPTZ` (what BigQuery `TIMESTAMP`,
+  Postgres `TIMESTAMPTZ` and Snowflake `TIMESTAMP_TZ` translate to) was
+  bucketed, extracted and returned in local time, and the same test gave
+  different rows on a laptop and in CI: for `2024-03-01 23:30:00+00`,
+  `DATE(ts)` was `2024-03-02` and `EXTRACT(HOUR FROM ts)` was `8` under
+  `TZ=Asia/Tokyo`. Such a value now comes back as an aware `datetime` in UTC.
+  To use another zone, pass your own DuckDB connection after running
+  `SET TimeZone = '...'` on it; the query is translated to DuckDB for it just
+  as for the default connection. (#26)
+
+### Fixed
+
+- **A DuckDB connection you pass now runs the query itself, not
+  `connection.cursor()`.** In DuckDB, `cursor()` opens a new connection to the
+  same database with default settings, so `SET TimeZone`, `TEMP` tables and
+  `SET VARIABLE` values on your connection did not reach the query: a
+  passthrough to a `TEMP` table failed with "Table ... does not exist". Other
+  drivers still run on a cursor, which shares the connection's session. (#26)
+- **On DuckDB 1.x, a query returning a `TIMESTAMPTZ` value raised**
+  "Required module 'pytz' failed to import" unless pytz happened to be
+  installed. The `duckdb` extra now installs pytz. DuckDB 2.x does not need
+  it. (#26)
+
+### Added
+
+- `TranslationGapWarning` (a `UserWarning`): when `run_mocked` translated a
+  query to the dialect of the database it runs on and the translation left
+  gaps, it warns, naming them, unless `strict_translation=True`, which raises
+  `UnfaithfulTranslationError` as before. (#25)
+- `docs/adr/0001-the-connection-decides-the-target-dialect.md` records the
+  decision above.
+
 ## [0.2.0] - 2026-12-06
 
 ### Breaking
