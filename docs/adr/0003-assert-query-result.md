@@ -24,9 +24,11 @@ lists with no SQL. The public R and Python APIs are meant to be identical.
   test rather than testing the wrong table.
 - **The same comparison and message as R.** Numbers compare by value and
   floats within testthat's default tolerance (`sqrt(machine epsilon)`).
-  Column names and order, and row order, count unless
-  `ignore_column_order` or `ignore_row_order`. When only the row order
-  differs, the message says so. The message ends with the rewritten SQL that
+  Column names and order, and row order, count unless `ignore_col_order`
+  or `ignore_row_order` (named as in R). Ignoring column order puts the
+  query's columns in the order of `expected`, only when the names are the
+  same. The message gives a hint for each order that must be fixed and, with
+  the other fixed too, is enough to match. The message ends with the rewritten SQL that
   ran, pretty-printed and cut to 30 lines, and says where to see the rest.
 - **Python's own equality where R has none to mirror.** A `bool` is not a
   number (Python's `True == 1` would hide a type difference R reports), a

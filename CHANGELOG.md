@@ -79,7 +79,7 @@ break).
   difference it raises `AssertionError` with the rows that differ and the
   rewritten SQL that ran (its first 30 lines). Numbers compare by value,
   floats within a relative tolerance of about 1.5e-8; column names and their
-  order, and row order, must match unless `ignore_column_order=True` or
+  order, and row order, must match unless `ignore_col_order=True` or
   `ignore_row_order=True`; when only the order differs, the failure says so.
   It is strict by default and takes `run_mocked`'s other arguments by name.
   The counterpart of the R package's `expect_query_result()`. (#47)

@@ -40,8 +40,9 @@ def assert_query_result(
     select_cte: str | None = None,
     connection: Any | None = None,
     params: Sequence[Any] | Mapping[str, Any] | None = None,
+    pretty: bool = False,
     ignore_row_order: bool = False,
-    ignore_column_order: bool = False,
+    ignore_col_order: bool = False,
 ) -> list[dict[str, Any]]:
     """Assert that a query, run against mocks, returns the expected rows.
 
@@ -59,10 +60,12 @@ def assert_query_result(
       one.
     - Any other difference of type counts, including ``True`` against ``1``
       and a ``date`` against the string of it.
-    - Column names and their order must match, unless `ignore_column_order`.
+    - Column names and their order must match, unless `ignore_col_order`.
     - Row order counts, because SQL only promises an order the query asks for
-      with ``ORDER BY``, unless `ignore_row_order`. If the rows match apart
-      from their order, the failure says so.
+      with ``ORDER BY``, unless `ignore_row_order`, which compares the rows
+      sorted by every column, ``None`` last.
+    - When the rows or the columns match apart from their order, the failure
+      says so.
 
     Parameters
     ----------
@@ -88,10 +91,13 @@ def assert_query_result(
         As for `run_mocked`. The dialect the query runs in follows from it.
     params
         As for `run_mocked`.
+    pretty
+        As for `run_mocked`.
     ignore_row_order
         Compare the rows in any order.
-    ignore_column_order
-        Compare the columns in any order; their names must still match.
+    ignore_col_order
+        Compare the columns in any order: when the names are the same, the
+        query's columns are put in the order of `expected` first.
 
     Returns
     -------
@@ -117,21 +123,29 @@ def assert_query_result(
         select_cte=select_cte,
         connection=connection,
         params=params,
+        pretty=pretty,
     )
 
-    diff = _diff(actual, expected_rows, ignore_row_order, ignore_column_order)
+    diff = _diff(actual, expected_rows, ignore_row_order, ignore_col_order)
     if not diff:
         return actual
 
     parts = ["The query's rows differ from `expected`."]
-    if not ignore_row_order and not _diff(
-        actual, expected_rows, True, ignore_column_order
-    ):
-        parts.append(
-            "They are the same rows in a different order. If the query should "
-            "fix the order, add an `ORDER BY` to it; if the order does not "
-            "matter, pass `ignore_row_order=True`."
-        )
+    # A hint for each order that has to be fixed and, with the other fixed
+    # too, is enough: then ignoring it is all that stands between.
+    if not _diff(actual, expected_rows, True, True):
+        if not ignore_col_order and _diff(actual, expected_rows, True, False):
+            parts.append(
+                "They are the same columns in a different order. If the order "
+                "does not matter, pass `ignore_col_order=True`; otherwise match "
+                "the query's `SELECT` list."
+            )
+        if not ignore_row_order and _diff(actual, expected_rows, False, True):
+            parts.append(
+                "They are the same rows in a different order. If the query "
+                "should fix the order, add an `ORDER BY` to it; if the order "
+                "does not matter, pass `ignore_row_order=True`."
+            )
     parts.append("\n".join(diff))
     rendered = _rendered_for_failure(
         sql, mocks, source_dialect, schemas, select_cte, connection, params
@@ -221,7 +235,7 @@ def _diff(
     actual: Sequence[Mapping[str, object]],
     expected: Sequence[Mapping[str, object]],
     ignore_row_order: bool,
-    ignore_column_order: bool,
+    ignore_col_order: bool,
 ) -> list[str]:
     """The differences between two sets of rows, as lines of a message;
     empty when there are none."""
@@ -231,11 +245,13 @@ def _diff(
     if actual_cols is not None and expected_cols is not None:
         same_columns = (
             sorted(actual_cols) == sorted(expected_cols)
-            if ignore_column_order
+            if ignore_col_order
             else actual_cols == expected_cols
         )
         if not same_columns:
             return [f"Columns: actual has {actual_cols}, expected has {expected_cols}."]
+        if ignore_col_order:
+            columns = expected_cols  # the query's columns, in expected's order
     for label, rows in (("actual", actual), ("expected", expected)):
         for i, row in enumerate(rows):
             if sorted(row.keys()) != sorted(columns):

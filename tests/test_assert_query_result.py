@@ -95,16 +95,15 @@ def test_column_order_counts_unless_ignored() -> None:
     expected = [{"total": 25, "status": "paid"}, {"total": 7, "status": "refunded"}]
     message = _failure(TOTALS_SQL, ORDERS, expected, "postgres")
     assert "Columns: actual has ['status', 'total'], expected has" in message
-    assert_query_result(
-        TOTALS_SQL, ORDERS, expected, "postgres", ignore_column_order=True
-    )
+    assert "They are the same columns in a different order." in message
+    assert "pass `ignore_col_order=True`" in message
+    assert "different order. If the query" not in message  # rows are in order
+    assert_query_result(TOTALS_SQL, ORDERS, expected, "postgres", ignore_col_order=True)
 
 
 def test_column_names_count_even_when_order_is_ignored() -> None:
     expected = [{"status": "paid", "sum": 25}, {"status": "refunded", "sum": 7}]
-    message = _failure(
-        TOTALS_SQL, ORDERS, expected, "postgres", ignore_column_order=True
-    )
+    message = _failure(TOTALS_SQL, ORDERS, expected, "postgres", ignore_col_order=True)
     assert "Columns:" in message
 
 
@@ -218,3 +217,32 @@ def test_ignoring_row_order_numbers_rows_as_sorted() -> None:
     )
     assert "Rows are compared sorted, and numbered in that order.\n" in message
     assert "Row 2, 'a': actual 2, expected 3" in message
+
+
+def test_both_orders_differ_and_both_hints_show() -> None:
+    expected = [{"total": 7, "status": "refunded"}, {"total": 25, "status": "paid"}]
+    message = _failure(TOTALS_SQL, ORDERS, expected, "postgres")
+    assert "They are the same columns in a different order." in message
+    assert "They are the same rows in a different order." in message
+    assert_query_result(
+        TOTALS_SQL,
+        ORDERS,
+        expected,
+        "postgres",
+        ignore_row_order=True,
+        ignore_col_order=True,
+    )
+
+
+def test_no_order_hint_when_values_differ_too() -> None:
+    expected = [{"total": 7, "status": "refunded"}, {"total": 26, "status": "paid"}]
+    message = _failure(TOTALS_SQL, ORDERS, expected, "postgres")
+    assert "same columns" not in message and "same rows" not in message
+
+
+def test_rows_come_back_in_the_query_column_order() -> None:
+    expected = [{"total": 25, "status": "paid"}, {"total": 7, "status": "refunded"}]
+    rows = assert_query_result(
+        TOTALS_SQL, ORDERS, expected, "postgres", ignore_col_order=True
+    )
+    assert [list(row) for row in rows] == [["status", "total"]] * 2
