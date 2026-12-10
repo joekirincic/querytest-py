@@ -173,27 +173,31 @@ three tiers of increasing danger: **T1** — transpile or parse raises; **T2** �
 the translated SQL is emitted but fails to execute on the target; **T3** — the
 translated SQL executes yet is semantically divergent from the source. T3 is
 silent and the highest priority: a test that passes against a T3-mistranslated
-query is worse than one that errors. `RewritePlan.translation_gaps(target)`
-reports the gaps querytest can detect, and `strict_translation` raises
-`UnfaithfulTranslationError` on them: integer divisions it can't prove integer,
-and every construct sqlglot's generator says may not keep its meaning in the
-target (e.g. "RANDOM with seed is not supported in DuckDB"), returned verbatim
-and deduplicated instead of being logged, and the known differences querytest
-detects but cannot fix (`_differences.py`: Postgres and Redshift `NUMERIC`
-division, `NUMERIC` without precision, BigQuery `BIGNUMERIC`, untranslated date
-format elements, Postgres `ROUND` on a possible double, `HASH`, Snowflake
-`FLATTEN`, `AT TIME ZONE` for SQLite, a division by zero whose divisor can't be
-tested without evaluating it twice). **Time zones** follow one rule
-(`docs/adr/0004-time-zone-reads-and-translation-gaps.md`): reading a local date
-or time from a value that holds an instant (Postgres `TIMESTAMPTZ`, BigQuery
-`TIMESTAMP`, Snowflake `TIMESTAMP_LTZ`, ...) happens in the session's time zone
-on both engines, so it is never a gap, and sqlglot's message about `EXTRACT`
-from a `TIMESTAMPTZ` is dropped; a source type that keeps each value's own
-offset (Snowflake `TIMESTAMP_TZ`, T-SQL `DATETIMEOFFSET`, Trino, Presto, Athena
-and Oracle `TIMESTAMP WITH TIME ZONE`) loses it in the translation, which is
-one gap for the type wherever the query or a schema uses it. sqlglot sees mock
-columns' types (from the schema's CAST or the literal values) for this, so a
-construct on a mocked column is flagged as it would be on a typed literal. When
+query is worse than one that errors.
+
+`RewritePlan.translation_gaps(target)` reports the gaps querytest can detect,
+and `strict_translation` raises `UnfaithfulTranslationError` on them: integer
+divisions it can't prove integer, and every construct sqlglot's generator says
+may not keep its meaning in the target (e.g. "RANDOM with seed is not supported
+in DuckDB"), returned verbatim and deduplicated instead of being logged, and the
+known differences querytest detects but cannot fix (`_differences.py`: Postgres
+and Redshift `NUMERIC` division, `NUMERIC` without precision, BigQuery
+`BIGNUMERIC`, untranslated date format elements, Postgres `ROUND` on a possible
+double, `HASH`, Snowflake `FLATTEN`,
+`AT TIME ZONE` for SQLite, a division by zero whose divisor can't be tested
+without evaluating it twice).
+**Time zones** follow one rule (`docs/adr/0004-time-zone-reads-and-translation-gaps.md`):
+reading a local date or time from a value that holds an instant (Postgres
+`TIMESTAMPTZ`, BigQuery `TIMESTAMP`, Snowflake `TIMESTAMP_LTZ`, ...) happens in
+the session's time zone on both engines, so it is never a gap, and sqlglot's
+message about `EXTRACT` from a `TIMESTAMPTZ` is dropped; a source type that keeps
+each value's own offset (Snowflake `TIMESTAMP_TZ`, T-SQL `DATETIMEOFFSET`,
+Trino, Presto, Athena and Oracle `TIMESTAMP WITH TIME ZONE`) loses it in the
+translation, which is one gap for the type wherever the query or a schema uses
+it.
+sqlglot sees mock columns' types (from the schema's CAST or the literal values)
+for this, so a construct on a mocked column is flagged as it would be on a
+typed literal. When
 source and target are the same dialect nothing is translated, so there are no
 gaps. When `run_mocked` translated to the engine dialect and the translation
 left gaps, it emits a `TranslationGapWarning` naming them, since the caller
