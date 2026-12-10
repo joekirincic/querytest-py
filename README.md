@@ -401,7 +401,8 @@ precision gets the source engine's default instead of DuckDB's `DECIMAL(18,3)`
 Snowflake and BigQuery too; BigQuery's and Snowflake's date arithmetic and
 truncation on a `DATE` return a `DATE`; and BigQuery's Sunday-based `WEEK` is
 kept in `EXTRACT` and `DATE_TRUNC`. Differences it can detect but not fix are
-reported as translation gaps: Postgres `NUMERIC` without a precision
+reported as translation gaps: Postgres and Redshift division with a `NUMERIC`
+operand (a `DOUBLE` on DuckDB), Postgres `NUMERIC` without a precision
 (unbounded), BigQuery `BIGNUMERIC`, a date format element sqlglot does not
 translate (Postgres `to_char(d, 'Mon YYYY')`), Postgres `ROUND(x)` when `x`
 may be a `double precision` (Postgres rounds those half to even), `HASH`,

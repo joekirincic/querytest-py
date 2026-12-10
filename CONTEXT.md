@@ -181,8 +181,9 @@ divisions it can't prove integer, and every construct sqlglot's generator says
 may not keep its meaning in the target (e.g. "RANDOM with seed is not supported
 in DuckDB"), returned verbatim and deduplicated instead of being logged, and the
 known differences querytest detects but cannot fix (`_differences.py`: Postgres
-`NUMERIC` without precision, BigQuery `BIGNUMERIC`, untranslated date format
-elements, Postgres `ROUND` on a possible double, `HASH`, Snowflake `FLATTEN`,
+and Redshift `NUMERIC` division, `NUMERIC` without precision, BigQuery
+`BIGNUMERIC`, untranslated date format elements, Postgres `ROUND` on a possible
+double, `HASH`, Snowflake `FLATTEN`,
 `AT TIME ZONE` for SQLite, a division by zero whose divisor can't be tested
 without evaluating it twice).
 **Time zones** follow one rule (`docs/adr/0004-time-zone-reads-and-translation-gaps.md`):

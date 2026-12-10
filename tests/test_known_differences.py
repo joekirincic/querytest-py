@@ -311,3 +311,54 @@ def test_same_dialect_renders_are_untouched() -> None:
     plan = analyze(sql, {"t": [{"a": 1, "b": 2, "x": 1}]}, "postgres")
     assert plan.translation_gaps() == frozenset()
     assert "ERROR" not in plan.to_sql() and "NUMERIC(" not in plan.to_sql()
+
+
+# --- Decimal division ------------------------------------------------------------
+
+NUMERIC_GAP = "stays NUMERIC, while duckdb divides a DECIMAL as a DOUBLE"
+NUM_SCHEMA = {"t": {"amount": "NUMERIC(12, 2)", "n": "INT", "f": "DOUBLE PRECISION"}}
+NUM_ROWS = {"t": [{"amount": "10.00", "n": 3, "f": 1.5}]}
+
+
+@pytest.mark.parametrize("source", ["postgres", "redshift"])
+@pytest.mark.parametrize(
+    "expr", ["amount / 3", "amount / n", "n / amount", "amount / amount"]
+)
+def test_a_numeric_division_is_a_gap(source: str, expr: str) -> None:
+    found = gaps(f"SELECT {expr} AS q FROM t", NUM_ROWS, source, schemas=NUM_SCHEMA)
+    assert [g for g in found if NUMERIC_GAP in g] == [
+        f"division {expr}: a NUMERIC divided in {source} stays NUMERIC, while "
+        "duckdb divides a DECIMAL as a DOUBLE, so the digits after the 15th or "
+        "16th differ"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sql", "source"),
+    [
+        ("SELECT n / 2 AS q FROM t", "postgres"),
+        ("SELECT f / 2 AS q FROM t", "postgres"),
+        ("SELECT amount * 3 AS q FROM t", "postgres"),
+        ("SELECT amount / 3 AS q FROM t", "snowflake"),
+    ],
+)
+def test_other_divisions_are_not(sql: str, source: str) -> None:
+    found = gaps(sql, NUM_ROWS, source, schemas=NUM_SCHEMA)
+    assert not [g for g in found if NUMERIC_GAP in g]
+
+
+def test_an_operand_of_unknown_type_is_not_reported() -> None:
+    assert not [
+        g
+        for g in gaps("SELECT x / y AS q FROM real_t", {}, "postgres")
+        if NUMERIC_GAP in g
+    ]
+
+
+def test_the_issue_case_runs_as_a_double_and_is_strict() -> None:
+    sql = "SELECT amount / 3 AS q FROM t"
+    with pytest.warns(Warning, match="stays NUMERIC"):
+        rows = run_mocked(sql, NUM_ROWS, "postgres", schemas=NUM_SCHEMA)
+    assert rows == [{"q": 10 / 3}]
+    with pytest.raises(UnfaithfulTranslationError, match="stays NUMERIC"):
+        run(sql, NUM_ROWS, "postgres", schemas=NUM_SCHEMA)
