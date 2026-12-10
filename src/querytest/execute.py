@@ -41,7 +41,7 @@ def connect(connection: Any | None) -> Any:
     return _default_connection() if connection is None else connection
 
 
-def run(rewritten_sql: str, connection: Any) -> list[dict]:
+def run(rewritten_sql: str, connection: Any) -> list[dict[str, Any]]:
     """Execute `rewritten_sql` on `connection` and return its rows as dicts.
     Whatever the driver raises propagates."""
     found = engine(connection)
@@ -59,5 +59,5 @@ def run(rewritten_sql: str, connection: Any) -> list[dict]:
     return [dict(zip(columns, row)) for row in cursor.fetchall()]
 
 
-def execute(rewritten_sql: str, connection: Any | None = None) -> list[dict]:
+def execute(rewritten_sql: str, connection: Any | None = None) -> list[dict[str, Any]]:
     return run(rewritten_sql, connect(connection))

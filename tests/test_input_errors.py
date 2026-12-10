@@ -96,6 +96,16 @@ def test_rows_given_as_a_string() -> None:
         render_mocked(SQL, _bad({"t": "a"}), "duckdb")
 
 
+def test_rows_may_be_any_sequence_of_mappings() -> None:
+    # The annotations promise any Sequence of Mappings (#31), not just a list.
+    from collections import UserList
+    from types import MappingProxyType
+
+    rows = UserList([MappingProxyType({"a": 1})])
+
+    assert run_mocked(SQL, {"t": rows}, "duckdb") == [{"a": 1}]
+
+
 def test_sql_and_mocks_swapped() -> None:
     with pytest.raises(InvalidArgumentError, match="swap `sql` and `mocks`") as e:
         render_mocked(MOCKS, SQL, "duckdb")  # ty: ignore[invalid-argument-type]

@@ -10,7 +10,7 @@ and `InvalidSchemasError` for containers of the wrong shape, and
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import sqlglot.dialects
@@ -58,7 +58,7 @@ def check_sql(sql: object, mocks: object) -> None:
 
 
 def check_mocks(mocks: object) -> None:
-    """`mocks` is a mapping of table name to a list (or tuple) of row
+    """`mocks` is a mapping of table name to a sequence (not a string) of row
     mappings, each keyed by column name. Keys are checked later, as table
     names (`MockKeyError`)."""
     if not isinstance(mocks, Mapping):
@@ -72,7 +72,7 @@ def check_mocks(mocks: object) -> None:
             f"dicts, not {_describe(mocks)}.{hint}"
         )
     for key, rows in mocks.items():
-        if not isinstance(rows, (list, tuple)):
+        if isinstance(rows, (str, bytes)) or not isinstance(rows, Sequence):
             hint = " Wrap it in a list: `[{...}]`." if isinstance(rows, Mapping) else ""
             raise InvalidMocksError(
                 f"mock table {key!r} must be a list of row dicts, not "
