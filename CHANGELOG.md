@@ -73,6 +73,22 @@ break).
     written as their Python repr (`b'x'`, `<object object at 0x...>`).
     Convert such values first. It carries `column` and `column_class`.
 
+- **`strict` now defaults to `True` on `run_mocked` and `render_mocked`**,
+  as it does in the R package. A mock key that matches no table raises
+  `UnmockedTableError` and a `schemas` key with no mock raises
+  `UnusedSchemaError` unless you pass `strict=False`. Before, both were
+  silently ignored, and with no connection an unused mock usually surfaced
+  as the engine's "table does not exist". To keep 0.2.0's behaviour, pass
+  `strict=False`. (#28)
+- **`run_mocked` with no `connection` refuses a query that reads a table
+  with no mock**, raising the new `PassthroughError` before anything runs,
+  instead of DuckDB's `CatalogException`. With a `connection`, passthrough
+  tables are allowed as before. (#45)
+- The strict-mode messages changed to the R package's wording, naming what
+  each unused key was probably meant for. Code matching the old text
+  (`"strict mode: schema keys with no mock of that name: ..."`) must be
+  updated; better, read the new `unused` attribute. (#28)
+
 ### Changed
 
 - **Dialect arguments are documented by name, not as sqlglot dialects**, and
@@ -133,6 +149,16 @@ break).
   can explain. (#32, #48)
 - `docs/adr/0002-error-classes-follow-the-r-package.md` records how the
   classes map to the R package's.
+- `RewritePlan.suggestions`: each unused mock mapped to the passthrough
+  tables it was probably meant for, as mock keys you could write
+  (`{"invoices": ("billing.invoices",)}`), by the R package's rules. (#49)
+- `RewritePlan` has a printed form listing its source dialect, unused mocks
+  and schemas with suggestions, mocked and passthrough tables, and CTE names,
+  as the R package's plan does. (#49)
+- `UnmockedTableError.unused` and `UnusedSchemaError.unused`: the unused
+  keys, normalized and sorted. `PassthroughError.passthrough`: the tables
+  with no mock. (#28, #45)
+- `docs/adr/0003-strict-by-default.md` records the decisions above.
 
 ## [0.2.0] - 2026-12-06
 

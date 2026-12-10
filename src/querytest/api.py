@@ -8,7 +8,13 @@ from typing import Any
 from sqlglot.dialects.dialect import Dialect
 
 from ._engines import engine as _engine
+from ._suggest import (
+    describe_mock_suggestions,
+    describe_with_suggestions,
+    schema_suggestions,
+)
 from .errors import (
+    PassthroughError,
     TranslationGapWarning,
     UnfaithfulTranslationError,
     UnmockedTableError,
@@ -22,21 +28,50 @@ from .types import SchemaType
 def _guard_strict(plan: RewritePlan, strict: bool) -> None:
     """In strict mode, raise if anything passed went unused: a mock key that
     matched no table (a dead mock — usually a typo in the mock key), or a
-    schema key with no mock of that name. Passthrough tables are allowed:
-    leaving real tables to resolve against the connection is a supported
-    workflow."""
+    schema key with no mock of that name. Each names what it was probably
+    meant for. Passthrough tables are allowed: leaving real tables to resolve
+    against the connection is a supported workflow."""
     if not strict:
         return
     if plan.unused_mocks:
+        unused = tuple(sorted(plan.unused_mocks))
+        hints = describe_mock_suggestions(plan.suggestions)
         raise UnmockedTableError(
             "strict mode: mock keys that matched no table: "
-            + ", ".join(sorted(plan.unused_mocks))
+            + ", ".join(unused)
+            + "".join(f"\n{hint}" for hint in hints)
+            + "\nWith strict=False, unused mocks are allowed, so a shared "
+            "fixture dict can be passed whole.",
+            unused=unused,
         )
     if plan.unused_schemas:
+        unused = tuple(sorted(plan.unused_schemas))
+        near = schema_suggestions(unused, plan._mock_labels)
         raise UnusedSchemaError(
-            "strict mode: schema keys with no mock of that name: "
-            + ", ".join(sorted(plan.unused_schemas))
+            "strict mode: `schemas` keys that matched no mock: "
+            + ", ".join(describe_with_suggestions(unused, near))
+            + ". With strict=False, schemas for tables you did not mock are "
+            "allowed, so one shared schema dict can be passed whole.",
+            unused=unused,
         )
+
+
+def _guard_passthrough(plan: RewritePlan, connection: Any | None) -> None:
+    """With no `connection`, the query runs on an empty in-memory DuckDB
+    database, where a passthrough table can never resolve: refuse before
+    running, naming the tables and the mocks probably meant for them."""
+    if connection is not None or not plan.passthrough:
+        return
+    tables = tuple(sorted(plan.passthrough))
+    raise PassthroughError(
+        "The query reads table(s) with no mock: "
+        + ", ".join(f"`{t}`" for t in tables)
+        + ". With no `connection` the query runs on an empty in-memory DuckDB "
+        "database, so every table must be mocked. Add a mock, or pass a "
+        "`connection` where the table exists."
+        + "".join(f"\n{hint}" for hint in describe_mock_suggestions(plan.suggestions)),
+        passthrough=tables,
+    )
 
 
 def _guard_translation(
@@ -99,7 +134,7 @@ def render_mocked(
     source_dialect: str,
     *,
     schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
-    strict: bool = False,
+    strict: bool = True,
     select_cte: str | None = None,
     pretty: bool = False,
 ) -> str:
@@ -133,8 +168,8 @@ def render_mocked(
     strict
         Raise `UnmockedTableError` if a mock key matches no table in the
         query, and `UnusedSchemaError` if a schema key has no mock of that
-        name, instead of ignoring them. Tables left unmocked are allowed
-        either way.
+        name, each suggesting the name that was probably meant. On by
+        default; pass ``False`` to allow them.
     select_cte
         Return the rows of this top-level CTE instead of the query's final
         ``SELECT``.
@@ -148,6 +183,8 @@ def render_mocked(
 
     Raises
     ------
+    UnmockedTableError, UnusedSchemaError
+        With `strict`, if a mock or schema key matches nothing.
     UnknownCTEError
         If `select_cte` names no top-level CTE of the query.
     """
@@ -162,7 +199,7 @@ def run_mocked(
     source_dialect: str,
     *,
     schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
-    strict: bool = False,
+    strict: bool = True,
     strict_translation: bool = False,
     select_cte: str | None = None,
     connection: Any | None = None,
@@ -210,8 +247,8 @@ def run_mocked(
     strict
         Raise `UnmockedTableError` if a mock key matches no table in the
         query, and `UnusedSchemaError` if a schema key has no mock of that
-        name, instead of ignoring them. Tables left unmocked are allowed
-        either way.
+        name, each suggesting the name that was probably meant. On by
+        default; pass ``False`` to allow them.
     strict_translation
         Raise `UnfaithfulTranslationError` when translating the query leaves
         gaps, instead of warning with `TranslationGapWarning`.
@@ -220,7 +257,8 @@ def run_mocked(
         ``SELECT``.
     connection
         A DB-API 2.0 connection to run the query on. Tables left unmocked
-        are read from its database.
+        are read from its database; with no `connection`, a table with no
+        mock raises `PassthroughError`, since the in-memory database is empty.
     pretty
         Format the executed SQL over multiple lines (useful in driver logs).
 
@@ -231,6 +269,10 @@ def run_mocked(
 
     Raises
     ------
+    UnmockedTableError, UnusedSchemaError
+        With `strict`, if a mock or schema key matches nothing.
+    PassthroughError
+        With no `connection`, if the query reads a table that has no mock.
     UnfaithfulTranslationError
         With `strict_translation`, if the translation leaves gaps.
     UnknownCTEError
@@ -246,4 +288,5 @@ def run_mocked(
     _guard_translation(plan, target, strict_translation)
     if where is not None and not strict_translation:
         _warn_translation_gaps(plan, source_dialect, target, where)
+    _guard_passthrough(plan, connection)
     return _execute(sql_out, connection)

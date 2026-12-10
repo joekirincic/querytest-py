@@ -20,17 +20,63 @@ class MissingSchemaError(QuerytestError):
 class UnmockedTableError(QuerytestError):
     """Raised in strict mode when a mock key matched no table in the query.
 
-    An unused — usually mistyped — mock key. Only raised when `strict=True`;
-    tables left unmocked on purpose pass through without error.
+    An unused — usually mistyped — mock key. Raised when `strict=True`, the
+    default; tables left unmocked on purpose pass through without error. The
+    message suggests the table each key was probably meant for (see
+    `RewritePlan.suggestions`).
+
+    Attributes:
+        unused: the unused mock keys, normalized and sorted.
     """
+
+    def __init__(self, message: str, *, unused: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.unused = unused
+
+    def __reduce__(self):  # keep the attributes through pickling
+        return (_rebuild, (type(self), str(self), {"unused": self.unused}))
 
 
 class UnusedSchemaError(QuerytestError):
     """Raised in strict mode when a `schemas` key has no mock of that name.
 
-    Usually a typo in the schema key, so the type pin never applies. Only
-    raised when `strict=True`; `RewritePlan.unused_schemas` reports it always.
+    Usually a typo in the schema key, so the type pin never applies. Raised
+    when `strict=True`, the default; `RewritePlan.unused_schemas` reports it
+    always. The message suggests the mock each key was probably meant for.
+
+    Attributes:
+        unused: the unused schema keys, normalized and sorted.
     """
+
+    def __init__(self, message: str, *, unused: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.unused = unused
+
+    def __reduce__(self):  # keep the attributes through pickling
+        return (_rebuild, (type(self), str(self), {"unused": self.unused}))
+
+
+class PassthroughError(QuerytestError):
+    """Raised by `run_mocked` when a table has no mock and there is no connection.
+
+    The query reads a table that has no mock, and no `connection` was given.
+
+    With no `connection` the query runs on an empty in-memory DuckDB
+    database, where a passthrough table can never resolve, so querytest
+    refuses before running it. Add a mock, or pass a `connection` where the
+    table exists. The message suggests the mock each table was probably
+    meant to get.
+
+    Attributes:
+        passthrough: the tables with no mock, normalized and sorted.
+    """
+
+    def __init__(self, message: str, *, passthrough: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.passthrough = passthrough
+
+    def __reduce__(self):  # keep the attributes through pickling
+        return (_rebuild, (type(self), str(self), {"passthrough": self.passthrough}))
 
 
 class AmbiguousTypeError(QuerytestError):
