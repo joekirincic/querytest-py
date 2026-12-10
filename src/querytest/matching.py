@@ -46,15 +46,38 @@ _KEY_PARTS = {"this", "db", "catalog"}
 
 
 def normalize_key(key: str, dialect: str, *, argument: str = "mocks") -> str:
-    """Normalize a user-supplied mock key the same way we normalize table
-    refs in the parsed AST, so mock dict keys match regardless of quoting or
-    case variation in the SQL.
+    """Return the name a mock or schema key matches the query's tables by.
 
-    The key must be exactly one table name, ``[catalog.][schema.]table``, with
-    each part a plain or quoted identifier. Anything else — an alias, a second
-    table, a clause, a fourth part, a function call — raises
-    :class:`MockKeyError` quoting the key rather than being reinterpreted as
-    SQL. `argument` names the parameter the key came from, for the message.
+    Each part of the key is folded as `dialect` folds an identifier, honoring
+    quoting, and the parts are joined with dots: in Postgres
+    ``"Analytics.Orders"`` gives ``"analytics.orders"`` and ``'"Orders"'``
+    gives ``"Orders"``. Two keys match the same table exactly when they give
+    the same name, and the names in a `RewritePlan`'s sets are in this form,
+    so a wrapper can match keys the way querytest does.
+
+    Parameters
+    ----------
+    key
+        A key of `mocks` or `schemas`: exactly one table name,
+        ``[catalog.][schema.]table``, quoting any part that isn't a plain
+        identifier.
+    dialect
+        The dialect the key is read in, named as for `source_dialect`.
+    argument
+        The argument the key came from, ``"mocks"`` or ``"schemas"``, for the
+        error message.
+
+    Returns
+    -------
+    str
+        The normalized qualified name.
+
+    Raises
+    ------
+    MockKeyError
+        If `key` isn't exactly one table name (an alias, a second table, a
+        clause, a fourth part or a function call), rather than reinterpreting
+        it as SQL.
     """
     problem = f"{argument} key {key!r} is not a valid table name"
     if not isinstance(key, str):

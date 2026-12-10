@@ -28,6 +28,7 @@ from .errors import (
     UnsupportedStatementError,
     UnusedSchemaError,
 )
+from .matching import normalize_key
 from .plan import RewritePlan, analyze
 from .types import QueryTestType, SchemaType
 
@@ -65,6 +66,7 @@ __all__ = [
     "UnusedSchemaError",
     "analyze",
     "assert_query_result",
+    "normalize_key",
     "render_mocked",
     "options",
     "Options",

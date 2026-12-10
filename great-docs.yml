@@ -80,6 +80,7 @@ reference:
       - render_mocked
       - analyze
       - options
+      - normalize_key
 
   - title: Rewrite plan
     desc: The lazy result of analysing a query — which tables were mocked or passed through, which mocks and schemas went unused, plus its rendered SQL.

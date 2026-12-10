@@ -4,6 +4,7 @@ import os
 import warnings
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 from typing import Any, cast
 
 import sqlglot
@@ -19,6 +20,7 @@ from ._ast import (
     _mark_keep_cte_name,
     _mark_mocked,
     _mark_qualified_column,
+    _mock_cte_names,
     _mock_key_of,
     _select_cte,
     _splice_mock_ctes,
@@ -74,7 +76,8 @@ class RewritePlan:
     Table names in these sets are qualified names as the source dialect
     resolves them: unquoted parts folded to its case (lower case for Postgres,
     upper case for Snowflake), quoted parts as written, joined with dots, as
-    in ``"analytics.events"``. Printing a plan lists all of the above.
+    in ``"analytics.events"``; `normalize_key` gives a mock key's name in
+    this form. Printing a plan lists all of the above.
     """
 
     mocked: frozenset[str]
@@ -102,6 +105,11 @@ class RewritePlan:
     another case, or a name a few edits away. ``{"invoices":
     ("billing.invoices",)}`` when the query reads ``billing.invoices``. Unused
     mocks with no suggestion are left out. The strict-mode errors use it."""
+
+    mock_cte_names: Mapping[str, str]
+    """For each mocked table, the name of the CTE the rewrite injects for it,
+    such as ``{"analytics.orders": "__qt_mock__analytics__orders"}``: the name
+    an engine error mentions when it rejects the rewritten SQL. Read-only."""
 
     _tree: exp.Expression
     _mock_labels: dict[str, str]
@@ -139,6 +147,9 @@ class RewritePlan:
         self._mocked_order = mocked_order
 
         self.mocked = frozenset(mocked_order)
+        # Normalized mocked name -> the CTE name injected for it (#18): the
+        # names the rewrite uses, so callers need not re-derive the rule.
+        self.mock_cte_names = MappingProxyType(_mock_cte_names(tree, mocked_order))
         self.passthrough = passthrough
         self.unused_mocks = frozenset(norm_mocks) - self.mocked
         # Schema keys with no mock of that name: the type pin never applies.
