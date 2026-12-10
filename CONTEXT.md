@@ -184,10 +184,24 @@ so users never need a source engine in their own pipelines.
 
 ## Policy: `strict`
 
-`strict=True` on `render_mocked` / `run_mocked` means nothing you passed may go
-unused: it raises `UnmockedTableError` when `unused_mocks` is non-empty (a mock
-you supplied matched nothing), and `UnusedSchemaError` when `unused_schemas` is
-non-empty (a schema you supplied has no mock). It does **not** raise on
-passthrough tables; leaving real tables unmocked is
-intentional. Callers wanting finer policy inspect the `RewritePlan` directly
-(e.g. `assert plan.mocked == {...}`, `assert not plan.passthrough`).
+`strict=True`, the default on `render_mocked` / `run_mocked` (as in the R
+package), means nothing you passed may go unused: it raises
+`UnmockedTableError` when `unused_mocks` is non-empty (a mock you supplied
+matched nothing), and `UnusedSchemaError` when `unused_schemas` is non-empty
+(a schema you supplied has no mock), each with its `unused` keys and a
+**suggestion**. `strict=False` allows them. Strict does **not** raise on
+passthrough tables; leaving real tables unmocked is intentional. Callers
+wanting finer policy inspect the `RewritePlan` directly (e.g.
+`assert plan.mocked == {...}`, `assert not plan.passthrough`).
+
+**Suggestion** — for an unused mock, the passthrough tables it was probably
+meant for (`RewritePlan.suggestions`), as mock keys you could write: the first
+rule that finds any wins — the same table name, the same name ignoring case, a
+name a few edits away (none for names of three characters or fewer, one for
+up to five, else two). For an unused schema key, the mock keys a few edits
+away. The rules are the R package's.
+
+**Passthrough error** — `run_mocked` with no `connection` runs on an empty
+in-memory DuckDB database, where a passthrough table can never resolve, so it
+raises `PassthroughError` naming the tables (and suggestions) before running.
+With a `connection`, passthrough tables are allowed.

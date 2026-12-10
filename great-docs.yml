@@ -110,6 +110,7 @@ reference:
       - InvalidMocksError
       - InvalidSchemasError
       - UnsupportedColumnError
+      - PassthroughError
       - LargeMockWarning
       - TranslationGapWarning
 
