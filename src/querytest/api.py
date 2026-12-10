@@ -1,14 +1,12 @@
 from __future__ import annotations
 
 import os
-import sys
 import warnings
 from typing import Any
 
 from sqlglot.dialects.dialect import Dialect
-from sqlglot.dialects.duckdb import DuckDB
-from sqlglot.dialects.sqlite import SQLite
 
+from ._engines import engine as _engine
 from .errors import (
     TranslationGapWarning,
     UnfaithfulTranslationError,
@@ -54,33 +52,6 @@ def _guard_translation(
             "strict translation: constructs not provably faithful to "
             f"{target_dialect}: " + "; ".join(sorted(gaps))
         )
-
-
-# The engines run_mocked recognizes from the connection: (module, class name,
-# sqlglot dialect name, sqlglot dialect class, how to name the engine in a
-# message). Only these two: a DB-API driver names a wire protocol, not a
-# dialect (psycopg reaches Postgres, Redshift and CockroachDB; pyodbc reaches
-# anything), so guessing from any other driver could translate into the wrong
-# dialect without a word.
-_ENGINES = (
-    ("duckdb", "DuckDBPyConnection", "duckdb", DuckDB, "your DuckDB connection"),
-    ("sqlite3", "Connection", "sqlite", SQLite, "your SQLite connection"),
-)
-
-
-def _engine(connection: Any | None) -> tuple[str, type[Dialect], str] | None:
-    """The dialect of the engine `connection` reaches, when querytest can tell:
-    DuckDB for no connection (run_mocked opens an in-memory DuckDB database)
-    and for a DuckDB connection, SQLite for a `sqlite3.Connection`, else None.
-
-    Never imports a driver: a module that isn't loaded has no connections."""
-    if connection is None:
-        return "duckdb", DuckDB, "an in-memory DuckDB database (no `connection`)"
-    for module, cls_name, dialect, dialect_cls, where in _ENGINES:
-        cls = getattr(sys.modules.get(module), cls_name, None)
-        if isinstance(cls, type) and isinstance(connection, cls):
-            return dialect, dialect_cls, where
-    return None
 
 
 def _run_target(source_dialect: str, connection: Any | None) -> tuple[str, str | None]:
@@ -180,6 +151,12 @@ def run_mocked(
     and nothing is translated. If a translation leaves gaps, a
     `TranslationGapWarning` names them; with `strict_translation=True`,
     `UnfaithfulTranslationError` is raised instead.
+
+    The default connection's session time zone is UTC, whatever the machine's
+    zone. For another zone, pass your own DuckDB connection after running
+    `SET TimeZone` on it; the query is translated to DuckDB for it just the
+    same. A DuckDB connection runs the query itself rather than through
+    `cursor()`, so its session settings and TEMP tables apply.
 
     With `strict=True`, raises `UnmockedTableError` if any mock key matched
     no table in the query, or `UnusedSchemaError` if any schema key has no
