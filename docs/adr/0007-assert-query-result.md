@@ -39,5 +39,5 @@ lists with no SQL. The public R and Python APIs are meant to be identical.
 
 ## Consequences
 
-- R has no `params` argument yet and Python does (ADR 0002); the R helper
+- R has no `params` argument yet and Python does (ADR 0005); the R helper
   passes its `...` to `run_mocked()`, so it gains `params` with it.
