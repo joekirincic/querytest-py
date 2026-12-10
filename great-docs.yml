@@ -123,6 +123,13 @@ reference:
 #   toc-depth: 2               # TOC heading depth (default: 2)
 #   toc-title: On this page    # TOC title (default: "On this page")
 
+# Agent Skill
+# -----------
+# A hand-written SKILL.md instead of the generated one, whose install line is
+# a bare `pip install querytest` (the quick start needs the duckdb extra).
+skill:
+  file: docs/skill/SKILL.md
+
 # Jupyter Kernel
 # --------------
 # Jupyter kernel to use for executing code cells in .qmd files.

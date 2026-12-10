@@ -88,6 +88,12 @@ break).
 
 ### Changed
 
+- **The API reference documents each parameter, return value and error** of
+  `run_mocked`, `render_mocked`, `analyze`, `RewritePlan.to_sql` and
+  `RewritePlan.translation_gaps`. Summaries that were cut mid-sentence on the
+  site are whole sentences, and `RewritePlan`'s page no longer shows the
+  internal arguments `analyze` builds it with. The site's agent skill says to
+  install `querytest[duckdb]`. (#40)
 - **The default DuckDB connection's session time zone is now UTC.** Before,
   it was the machine's zone, so a `TIMESTAMPTZ` (what BigQuery `TIMESTAMP`,
   Postgres `TIMESTAMPTZ` and Snowflake `TIMESTAMP_TZ` translate to) was
@@ -155,6 +161,9 @@ break).
   `querytest` logger. (#33)
 
 ## [0.2.0] - 2026-12-06
+
+The first release on PyPI. The entries below compare it with 0.1.0, which
+was not published there.
 
 ### Breaking
 
@@ -301,4 +310,4 @@ what to change.
 
 ## [0.1.0]
 
-- Initial release.
+- Initial release (not published to PyPI).
