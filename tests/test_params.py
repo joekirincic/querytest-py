@@ -8,7 +8,7 @@ from typing import Any
 import duckdb
 import pytest
 
-from querytest import run_mocked
+from querytest import ExecutionError, run_mocked
 
 # This module stands in for a DB-API driver: `_FakeConnection` is defined
 # here, and querytest finds a connection's paramstyle on its class's module.
@@ -91,8 +91,9 @@ def test_a_percent_in_a_mock_value_is_left_alone_on_duckdb() -> None:
 
 
 def test_a_wrong_number_of_values_is_the_engine_error() -> None:
-    with pytest.raises(duckdb.InvalidInputException):
+    with pytest.raises(ExecutionError) as info:
         run_mocked("SELECT id FROM orders WHERE id = %s", ORDERS, "postgres", params=[])
+    assert isinstance(info.value.__cause__, duckdb.InvalidInputException)
 
 
 # --- SQLite: placeholders are translated ---------------------------------------
