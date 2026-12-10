@@ -168,11 +168,31 @@ def test_unknown_dialect_suggests_the_nearest_name(given: str, suggested: str) -
 
     message = str(excinfo.value)
     assert message.startswith(
-        f'`source_dialect` is "{given}", which is not a sqlglot dialect. '
+        f'`source_dialect` is "{given}", which is not a dialect name querytest '
+        "knows. "
         f"Did you mean {suggested}"
     )
     assert excinfo.value.argument == "source_dialect"
     assert excinfo.value.dialect == given
+
+
+def test_unknown_dialect_points_at_the_list_of_names() -> None:
+    with pytest.raises(InvalidArgumentError) as excinfo:
+        analyze(SQL, MOCKS, "pg")
+
+    assert str(excinfo.value).endswith(
+        " The accepted names are listed at "
+        "https://joekirincic.github.io/querytest-py/user-guide/dialects.html"
+        "#dialect-names."
+    )
+    assert "sqlglot" not in str(excinfo.value)
+
+
+def test_unknown_setting_points_at_the_list_of_settings() -> None:
+    with pytest.raises(InvalidArgumentError) as excinfo:
+        analyze(SQL, MOCKS, "duckdb, bogus = 1")
+
+    assert str(excinfo.value).endswith("dialects.html#settings.")
 
 
 def test_unknown_dialect_with_nothing_near_suggests_nothing() -> None:

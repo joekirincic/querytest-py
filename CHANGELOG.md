@@ -89,6 +89,13 @@ break).
   (`"strict mode: schema keys with no mock of that name: ..."`) must be
   updated; better, read the new `unused` attribute. (#28)
 
+- **An error from the database running the rewritten query is now an
+  `ExecutionError`** (a `QuerytestError`), not the driver's own exception,
+  which is kept as `__cause__`. `except duckdb.Error` (or your driver's
+  class) around `run_mocked` no longer catches it; catch `ExecutionError`
+  and read `__cause__` if you need the driver's. Opening the default
+  connection is unchanged. (#33)
+
 ### Changed
 
 - **Dialect arguments are documented by name, not as sqlglot dialects**, and
@@ -193,6 +200,13 @@ break).
   keys, normalized and sorted. `PassthroughError.passthrough`: the tables
   with no mock. (#28, #45)
 - `docs/adr/0003-strict-by-default.md` records the decisions above.
+- `ExecutionError` carries the rewritten SQL as `sql` and shows it in
+  tracebacks and pytest failures, translates mock CTE names in the
+  database's message back to table names, and adds hints (`hint`) where
+  querytest can be sure, as the R package's `querytest_execution_error`
+  does. (#33)
+- `run_mocked` logs the SQL it is about to run at DEBUG level on the
+  `querytest` logger. (#33)
 
 ## [0.2.0] - 2026-12-06
 

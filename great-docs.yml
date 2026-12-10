@@ -112,6 +112,7 @@ reference:
       - InvalidSchemasError
       - UnsupportedColumnError
       - PassthroughError
+      - ExecutionError
       - LargeMockWarning
       - TranslationGapWarning
 
