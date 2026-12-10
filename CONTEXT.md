@@ -57,6 +57,12 @@ b.orders`), the reference stays unaliased and schema-qualified columns are
 pointed at the mock CTE name instead, since a repeated alias is an error on
 Postgres.
 
+**Mock CTE name** — the name of the CTE injected for a mocked table:
+`__qt_mock__` plus its normalized name with `.` as `__` and other characters
+that can't be bare as `_`, and `_2`, `_3`, ... on a clash with another mock CTE,
+a CTE the query declares, or a table it references. `RewritePlan.mock_cte_names`
+maps each mocked table to it, so an engine error naming one can be traced back.
+
 **Passthrough table** — a real table left untouched because no mock matched it.
 It resolves against whatever connection runs the rewritten SQL. Passing some
 tables through to a real database while mocking others is a supported
@@ -84,7 +90,8 @@ schema whose mock exists but matched no table is not unused: the mock is.)
 
 **Normalized name** — the canonical qualified-name string used to match tables
 against mock keys, produced by `matching.normalize_table` /
-`normalize_key`. Folds case per dialect (e.g. Postgres lowercases unquoted
+`normalize_key` (public as `querytest.normalize_key`, for wrappers that need
+to match keys as querytest does). Folds case per dialect (e.g. Postgres lowercases unquoted
 identifiers) and joins catalog/db/table with dots. All four `RewritePlan`
 name sets report names in this form.
 

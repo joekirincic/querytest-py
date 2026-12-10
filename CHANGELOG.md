@@ -294,6 +294,13 @@ break).
   are unchanged. (#12)
 - `UnsupportedStatementError` (a `QuerytestError`), raised by `analyze` for a
   statement other than a SELECT. (#39)
+- **`querytest.normalize_key(key, dialect)`**, public: the normalized name a
+  `mocks` or `schemas` key matches tables by, as the plan's name sets report
+  it. Raises `MockKeyError` for a key that isn't one table name. (#18)
+- **`RewritePlan.mock_cte_names`**: a read-only mapping from each mocked
+  table's normalized name to the CTE the rewrite injects for it, so an engine
+  error naming `__qt_mock__analytics__orders` can be traced to
+  `analytics.orders` without re-deriving the naming rule. (#18)
 
 ## [0.2.0] - 2026-12-06
 

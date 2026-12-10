@@ -243,7 +243,10 @@ plan.unused_mocks  # frozenset()              — no dead mock keys
 
 `plan.unused_schemas` likewise lists schema keys with no mock of that name, and
 `plan.suggestions` maps each unused mock to the table it was probably meant
-for. Printing the plan shows all of it:
+for, and `plan.mock_cte_names` maps each mocked table to the CTE injected for
+it (`{'analytics.events': '__qt_mock__analytics__events'}`), which is the name
+an engine error mentions. `querytest.normalize_key(key, dialect)` gives the
+normalized name a mock key matches by. Printing the plan shows the rest:
 
 ```python
 from querytest import analyze
