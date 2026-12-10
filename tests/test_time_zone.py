@@ -200,8 +200,12 @@ class CursorOnlyConnection:
 
 def test_other_drivers_still_run_on_a_cursor() -> None:
     con = CursorOnlyConnection()
-
-    rows = run_mocked("SELECT a FROM t", {"t": [{"a": 1}]}, "sqlite", connection=con)
+    try:
+        rows = run_mocked(
+            "SELECT a FROM t", {"t": [{"a": 1}]}, "sqlite", connection=con
+        )
+    finally:
+        con._con.close()
 
     assert rows == [{"a": 1}]
     assert con.cursors_opened == 1

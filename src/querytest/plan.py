@@ -24,6 +24,7 @@ from ._ast import (
     _splice_mock_ctes,
 )
 from ._body import has_text_bodies, render_text_bodies
+from ._differences import fix_known_differences, fix_schema_decimals
 from ._suggest import (
     describe_mock_suggestions,
     describe_with_suggestions,
@@ -32,6 +33,7 @@ from ._suggest import (
 )
 from ._translate import (
     annotate_column_types,
+    annotated_copy,
     fix_integer_division,
     is_session_zone_message,
     zoned_value_gaps,
@@ -346,13 +348,16 @@ class RewritePlan:
     ) -> tuple[str, frozenset[str]] | None:
         """One render. None when `text_bodies` was asked for and the text path
         could not reproduce sqlglot's output."""
+        schemas, schema_gaps = fix_schema_decimals(
+            self._norm_schemas, self._source_dialect, target
+        )
         if self._mocked_order:
             # `_splice_mock_ctes` returns a fresh copy, safe to transform.
             tree = _splice_mock_ctes(
                 self._tree,
                 self._mocked_order,
                 self._norm_mocks,
-                self._norm_schemas,
+                schemas,
                 self._mock_labels,
                 target,
                 text_bodies=text_bodies,
@@ -375,6 +380,10 @@ class RewritePlan:
             self._source_dialect,
             target,
         )
+        tree, difference_gaps = fix_known_differences(
+            tree, self._source_dialect, target, annotated_copy
+        )
+        gaps |= schema_gaps | difference_gaps
         if target_cte is not None:
             tree = _select_cte(tree, target_cte, self._source_dialect)
         generated = _generate(tree, self._source_dialect, target, pretty)
