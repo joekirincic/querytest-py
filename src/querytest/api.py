@@ -281,7 +281,8 @@ def run_mocked(
         When the query is translated, its placeholders are too: on DuckDB
         ``%(name)s`` becomes ``$name`` and ``%s`` becomes ``?``; on SQLite
         ``%(name)s`` becomes ``:name``, ``%s`` becomes ``?`` and ``$1``
-        becomes ``@1``, which takes a mapping such as ``{"1": value}``. On
+        becomes ``?1``, which a sequence binds by number, in whatever order
+        the placeholders are written. On
         any other connection the query keeps its placeholders. If that
         connection's driver reads ``%`` as a placeholder (paramstyle
         ``format`` or ``pyformat``, as psycopg does), each ``%`` in a mock

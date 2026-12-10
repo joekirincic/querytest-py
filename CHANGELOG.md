@@ -250,7 +250,9 @@ break).
   `execute`: a sequence for positional placeholders, a mapping for named
   ones. When the query is translated to DuckDB or SQLite, its placeholders
   are translated too (`%(name)s` becomes `$name` on DuckDB and `:name` on
-  SQLite; `%s` becomes `?`). On any other connection they stay as written,
+  SQLite; `%s` becomes `?`; a numbered `$1` becomes `?1` on SQLite, so a
+  sequence binds it by number wherever it is written, #73). On any other
+  connection they stay as written,
   and for a driver of paramstyle `format` or `pyformat` (psycopg, psycopg2,
   PyMySQL) querytest writes each `%` in a mock value as `%%`, so the driver
   doesn't misread it. Without `params`, `execute` is called with the SQL

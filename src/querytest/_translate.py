@@ -27,6 +27,7 @@ from sqlglot.dialects.dialect import Dialect
 from sqlglot.dialects.oracle import Oracle
 from sqlglot.dialects.presto import Presto
 from sqlglot.dialects.snowflake import Snowflake
+from sqlglot.dialects.sqlite import SQLite
 from sqlglot.dialects.trino import Trino
 from sqlglot.dialects.tsql import TSQL
 from sqlglot.optimizer.annotate_types import annotate_types
@@ -243,6 +244,36 @@ def fix_integer_division(
 # TIMESTAMPLTZ with this message, and no other construct with the same
 # dependence. Under the rule above it is never a gap by itself.
 _SESSION_ZONE_MESSAGE = "EXTRACT from TIMESTAMPTZ / TIMESTAMPLTZ may produce"
+
+
+def number_sqlite_placeholders(
+    tree: exp.Expression, source_dialect: str, target_dialect: str
+) -> exp.Expression:
+    """Write numbered placeholders (``$1``, ``:1``) as ``?1`` when translating
+    to SQLite (#73).
+
+    sqlglot writes them for SQLite as ``@1`` or ``:1``. SQLite reads those as
+    parameters *named* "1", and Python's `sqlite3` binds a sequence to named
+    parameters in order of appearance (and refuses to from Python 3.14), so
+    ``$2`` written before ``$1`` took the first value. ``?1`` is SQLite's
+    numbered form: a sequence binds it by number, and a mapping keyed
+    ``"1"`` still works. Mutates and returns `tree`.
+    """
+    source = Dialect.get_or_raise(source_dialect)
+    target = Dialect.get_or_raise(target_dialect)
+    if not isinstance(target, SQLite) or source == target:
+        return tree
+    for node in list(tree.find_all(exp.Parameter, exp.Placeholder)):
+        this = node.this
+        if isinstance(node, exp.Parameter):
+            numbered = isinstance(this, exp.Literal) and this.is_int
+            number = this.name if numbered else ""
+        else:
+            number = this if isinstance(this, str) and this.isdigit() else ""
+        if number:
+            # A Var is written as its name, with no quoting.
+            node.replace(exp.var(f"?{number}"))
+    return tree
 
 
 def is_session_zone_message(message: str) -> bool:

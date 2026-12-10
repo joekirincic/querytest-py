@@ -39,6 +39,7 @@ from ._translate import (
     annotated_copy,
     fix_integer_division,
     is_session_zone_message,
+    number_sqlite_placeholders,
     zoned_value_gaps,
 )
 from ._validate import (
@@ -427,6 +428,7 @@ class RewritePlan:
             tree, self._source_dialect, target, annotated_copy
         )
         gaps |= schema_gaps | difference_gaps
+        tree = number_sqlite_placeholders(tree, self._source_dialect, target)
         if target_cte is not None:
             tree = _select_cte(tree, target_cte, self._source_dialect)
         generated = _generate(tree, self._source_dialect, target, pretty)
