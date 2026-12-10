@@ -166,7 +166,8 @@ in DuckDB"), returned verbatim and deduplicated instead of being logged, and the
 known differences querytest detects but cannot fix (`_differences.py`: Postgres
 `NUMERIC` without precision, BigQuery `BIGNUMERIC`, untranslated date format
 elements, Postgres `ROUND` on a possible double, `HASH`, Snowflake `FLATTEN`,
-`AT TIME ZONE` for SQLite).
+`AT TIME ZONE` for SQLite, a division by zero whose divisor can't be tested
+without evaluating it twice).
 **Time zones** follow one rule (`docs/adr/0004-time-zone-reads-and-translation-gaps.md`):
 reading a local date or time from a value that holds an instant (Postgres
 `TIMESTAMPTZ`, BigQuery `TIMESTAMP`, Snowflake `TIMESTAMP_LTZ`, ...) happens in
@@ -193,6 +194,12 @@ equivalent, so the gap must be *surfaced*, never silently mistranslated.
 offline by running the case against the real source engine (Postgres or
 Redshift). Goldens are the oracle the DuckDB-only test suite compares against,
 so users never need a source engine in their own pipelines.
+
+**Option** — a project-wide default set with `querytest.options`
+(`source_dialect`, `strict`, `strict_translation`, `connection`). An argument
+left as None takes its option, and an unset option its built-in default; an
+argument you pass always wins. The R package's `options(querytest.* = )` are the
+same settings. `source_dialect` has no built-in default: unset, it is an error.
 
 ## Policy: `strict`
 

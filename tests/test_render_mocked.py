@@ -151,25 +151,39 @@ def test_rendering_is_linear_in_row_count() -> None:
 # --- #3: mock errors name the mock key the user wrote, not the mock CTE ------
 
 
+# The schema-column error uses the R package's wording, which quotes names
+# with backticks; the others quote the key as Python does.
 @pytest.mark.parametrize(
-    ("mocks", "schemas", "error"),
+    ("mocks", "schemas", "error", "named"),
     [
-        ({"Analytics.Events": [{"x": None}]}, None, MissingSchemaError),
-        ({"Analytics.Events": []}, None, MissingSchemaError),
-        ({"Analytics.Events": [{"x": 1}, {"y": 2}]}, None, MockShapeError),
+        (
+            {"Analytics.Events": [{"x": None}]},
+            None,
+            MissingSchemaError,
+            "'Analytics.Events'",
+        ),
+        ({"Analytics.Events": []}, None, MissingSchemaError, "'Analytics.Events'"),
+        (
+            {"Analytics.Events": [{"x": 1}, {"y": 2}]},
+            None,
+            MockShapeError,
+            "'Analytics.Events'",
+        ),
         (
             {"Analytics.Events": [{"x": 1}]},
             {"Analytics.Events": {"ghost": QueryTestType.INT}},
             MockShapeError,
+            "`Analytics.Events`",
         ),
         (
             {"Analytics.Events": [{"x": datetime.date(2020, 1, 1)}]},
             None,
             AmbiguousTypeError,
+            "'Analytics.Events'",
         ),
     ],
 )
-def test_mock_errors_name_the_users_mock_key(mocks, schemas, error) -> None:
+def test_mock_errors_name_the_users_mock_key(mocks, schemas, error, named) -> None:
     with pytest.raises(error) as excinfo:
         render_mocked(
             "SELECT * FROM analytics.events",
@@ -178,7 +192,7 @@ def test_mock_errors_name_the_users_mock_key(mocks, schemas, error) -> None:
             schemas=schemas,
         )
     message = str(excinfo.value)
-    assert "'Analytics.Events'" in message
+    assert named in message
     assert "__qt_mock__" not in message
 
 

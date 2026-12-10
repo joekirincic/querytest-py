@@ -252,6 +252,34 @@ real tables to resolve against it is a supported workflow. With no
 real table exists, so a table with no mock raises `PassthroughError` before
 anything runs.
 
+## Project-wide defaults
+
+Set the arguments you would otherwise repeat on every call once, with
+`querytest.options`, for example at the top of pytest's `conftest.py`:
+
+```python
+import querytest
+
+querytest.options(source_dialect="postgres")
+```
+
+Then `source_dialect` can be left out: `run_mocked(sql, mocks)`. An argument
+you pass always wins over its option, and an option you haven't set takes the
+built-in default. The settings are `source_dialect` (unset: querytest never
+guesses a dialect), `strict` (`True`), `strict_translation` (`False`), and
+`connection`, a function that returns a DuckDB connection for the in-memory
+database `run_mocked` opens when you pass none. `querytest.options` returns
+the previous values, so it also works as a context manager:
+
+```python
+import querytest
+
+with querytest.options(strict=False):
+    ...  # unused mocks are allowed in this block only
+```
+
+The R package reads the same settings from `options(querytest.* = )`.
+
 ## Seeing the SQL that ran
 
 When the database rejects the rewritten query, `run_mocked` raises
@@ -349,7 +377,9 @@ reported as translation gaps: Postgres `NUMERIC` without a precision
 (unbounded), BigQuery `BIGNUMERIC`, a date format element sqlglot does not
 translate (Postgres `to_char(d, 'Mon YYYY')`), Postgres `ROUND(x)` when `x`
 may be a `double precision` (Postgres rounds those half to even), `HASH`,
-Snowflake `FLATTEN`, and `AT TIME ZONE` for SQLite.
+Snowflake `FLATTEN`, `AT TIME ZONE` for SQLite, and a division whose divisor
+could be zero but can't be tested without evaluating it twice (a bind
+parameter, a subquery, `RANDOM()`).
 
 Where faithfulness can't be guaranteed — say a division on a passthrough table
 whose column types are unknown, or a construct sqlglot itself reports it can't

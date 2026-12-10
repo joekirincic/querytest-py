@@ -131,6 +131,18 @@ break).
   To use another zone, pass your own DuckDB connection after running
   `SET TimeZone = '...'` on it; the query is translated to DuckDB for it just
   as for the default connection. (#26)
+- `source_dialect` is optional on `analyze`, `render_mocked` and
+  `run_mocked`: left out, it takes the `source_dialect` option, and with no option it is an
+  `InvalidArgumentError` saying how to set one. `strict` and
+  `strict_translation` default to None, meaning their options. (#46)
+- The in-memory DuckDB database `run_mocked` opens when you pass no
+  `connection` is now closed when the call returns. (#46)
+- A `schemas` column the mock doesn't have raises `MockShapeError` in the R
+  package's wording: every such column is named, with the mock column it was
+  probably meant for, and the mock's columns are listed
+  (`` `schemas` gives a type for a column that mock `orders` does not have:
+  `amont` (did you mean `amount`?). Its columns are `amount`, `id`. ``). The
+  error carries them as `table` and `columns`.
 
 ### Fixed
 
@@ -168,8 +180,11 @@ break).
     `DECIMAL(38, 9)`, so a `SUM` of 0.1234 and 0.0004 is 0.1238, not 0.123;
     Redshift and SQL Server `(18, 0)`, MySQL and Spark `(10, 0)`). Division by
     zero raises, as in Postgres, Redshift, Snowflake and BigQuery, where DuckDB
-    returned infinity or `NULL`; the divisor is wrapped in a `CASE` unless it
-    is a non-zero literal. BigQuery's `DATE_ADD`, `DATE_SUB` and `DATE_TRUNC`
+    returned infinity or `NULL`; the divisor is wrapped in a `CASE` when it
+    can be zero and is safe to write twice (columns, literals, arithmetic,
+    deterministic functions, plain aggregates). Any other divisor, such as a
+    bind parameter, a subquery or `RANDOM()`, is a translation gap instead,
+    since testing it would bind or evaluate it a second time. BigQuery's `DATE_ADD`, `DATE_SUB` and `DATE_TRUNC`
     and Snowflake's `DATEADD` and `DATE_TRUNC` on a `DATE` return a `DATE`,
     not a `TIMESTAMP`. BigQuery `EXTRACT(WEEK ...)` and `DATE_TRUNC(...,
     WEEK)` use BigQuery's Sunday-based week (or the day in `WEEK(<day>)`)
@@ -243,6 +258,12 @@ break).
   does. (#33)
 - `run_mocked` logs the SQL it is about to run at DEBUG level on the
   `querytest` logger. (#33)
+- `querytest.options(...)` sets project-wide defaults for `source_dialect`,
+  `strict`, `strict_translation`, and a `connection` factory for the default
+  DuckDB database, the settings the R package reads from
+  `options(querytest.* = )`. An argument you pass wins over its option. It
+  returns the previous values and works as a context manager.
+  `docs/adr/0006-project-wide-defaults.md` records the design. (#46)
 
 ## [0.2.0] - 2026-12-06
 

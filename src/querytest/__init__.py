@@ -1,6 +1,7 @@
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _version
 
+from ._options import Options, options
 from .api import render_mocked, run_mocked
 from .assertions import assert_query_result
 from .errors import (
@@ -63,5 +64,7 @@ __all__ = [
     "analyze",
     "assert_query_result",
     "render_mocked",
+    "options",
+    "Options",
     "run_mocked",
 ]
