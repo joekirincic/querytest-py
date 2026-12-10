@@ -20,8 +20,8 @@ from querytest import (
     MockShapeError,
     ParseError,
     QuerytestError,
+    QueryTestType,
     SchemaTypeError,
-    SqlglotType,
     UnsupportedColumnError,
     analyze,
     render_mocked,
@@ -316,7 +316,7 @@ def test_a_table_schema_that_is_not_a_dict() -> None:
 
 
 def test_schema_types_are_unchanged() -> None:
-    out = render_mocked(SQL, MOCKS, "duckdb", schemas={"t": {"a": SqlglotType.INT}})
+    out = render_mocked(SQL, MOCKS, "duckdb", schemas={"t": {"a": QueryTestType.INT}})
 
     assert "CAST(1 AS INT)" in out
 

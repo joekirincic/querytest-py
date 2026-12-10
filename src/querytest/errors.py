@@ -295,9 +295,9 @@ class SchemaTypeError(InvalidSchemasError):
     """Raised by `analyze` when a `schemas` entry isn't a usable SQL type.
 
     A schema maps each table to ``{column: type}``, where a type is a
-    `SqlglotType` member, a sqlglot ``exp.DataType``, or a type string such as
-    ``"DECIMAL(18, 2)"`` read in the source dialect. A subclass of
-    `InvalidSchemasError`, and so also a `ValueError`.
+    `QueryTestType` member or a type string such as ``"DECIMAL(18, 2)"``,
+    read in the source dialect. A subclass of `InvalidSchemasError`, and so
+    also a `ValueError`.
 
     Attributes:
         key: the `schemas` key (the table) as the user wrote it.

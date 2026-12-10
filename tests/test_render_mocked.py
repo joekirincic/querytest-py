@@ -7,7 +7,7 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from querytest import SqlglotType, analyze, render_mocked
+from querytest import QueryTestType, analyze, render_mocked
 from querytest._ast import _find_real_tables, _mangle
 from querytest.errors import (
     AmbiguousTypeError,
@@ -116,7 +116,7 @@ def test_schema_emits_cast() -> None:
         "SELECT * FROM t",
         {"t": [{"id": 1}]},
         source_dialect="postgres",
-        schemas={"t": {"id": SqlglotType.BIGINT}},
+        schemas={"t": {"id": QueryTestType.BIGINT}},
     )
     assert "CAST(1 AS BIGINT)" in out
 
@@ -159,7 +159,7 @@ def test_rendering_is_linear_in_row_count() -> None:
         ({"Analytics.Events": [{"x": 1}, {"y": 2}]}, None, MockShapeError),
         (
             {"Analytics.Events": [{"x": 1}]},
-            {"Analytics.Events": {"ghost": SqlglotType.INT}},
+            {"Analytics.Events": {"ghost": QueryTestType.INT}},
             MockShapeError,
         ),
         (

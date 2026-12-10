@@ -160,14 +160,16 @@ def render_mocked(
         writes it, such as ``"analytics.events"``. A row maps column names to
         Python values, and every row of one mock has the same keys.
     source_dialect
-        The sqlglot dialect `sql` is written in: ``"postgres"``,
-        ``"bigquery"``, ``"snowflake"``, ``"duckdb"`` and so on.
+        The dialect `sql` is written in: a dialect name such as
+        ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
+        by settings. The user guide's Dialects page lists the names and
+        settings.
     schemas
-        Column types for mocked tables, keyed like `mocks`. A type is a
-        `SqlglotType` member, a sqlglot ``exp.DataType``, or a type string read
-        in `source_dialect`, such as ``"NUMERIC(18, 2)"``. Needed for a mock
-        with no rows, and for a column whose values can't be written as bare
-        literals (see `MissingSchemaError` and `AmbiguousTypeError`).
+        Column types for mocked tables, keyed like `mocks`. A type is a type
+        string read in `source_dialect`, such as ``"NUMERIC(18, 2)"``, or a
+        `QueryTestType` member. Needed for a mock with no rows, and for a
+        column whose values can't be written as bare literals (see
+        `MissingSchemaError` and `AmbiguousTypeError`).
     strict
         Raise `UnmockedTableError` if a mock key matches no table in the
         query, and `UnusedSchemaError` if a schema key has no mock of that
@@ -237,14 +239,16 @@ def run_mocked(
         writes it, such as ``"analytics.events"``. A row maps column names to
         Python values, and every row of one mock has the same keys.
     source_dialect
-        The sqlglot dialect `sql` is written in: ``"postgres"``,
-        ``"bigquery"``, ``"snowflake"``, ``"duckdb"`` and so on.
+        The dialect `sql` is written in: a dialect name such as
+        ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
+        by settings. The user guide's Dialects page lists the names and
+        settings.
     schemas
-        Column types for mocked tables, keyed like `mocks`. A type is a
-        `SqlglotType` member, a sqlglot ``exp.DataType``, or a type string read
-        in `source_dialect`, such as ``"NUMERIC(18, 2)"``. Needed for a mock
-        with no rows, and for a column whose values can't be written as bare
-        literals (see `MissingSchemaError` and `AmbiguousTypeError`).
+        Column types for mocked tables, keyed like `mocks`. A type is a type
+        string read in `source_dialect`, such as ``"NUMERIC(18, 2)"``, or a
+        `QueryTestType` member. Needed for a mock with no rows, and for a
+        column whose values can't be written as bare literals (see
+        `MissingSchemaError` and `AmbiguousTypeError`).
     strict
         Raise `UnmockedTableError` if a mock key matches no table in the
         query, and `UnusedSchemaError` if a schema key has no mock of that

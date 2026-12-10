@@ -10,8 +10,9 @@ from types import MappingProxyType
 
 from sqlglot import exp
 
+import querytest
 import querytest.types
-from querytest import SqlglotType, run_mocked
+from querytest import QueryTestType, run_mocked
 
 
 def test_package_is_marked_typed() -> None:
@@ -19,13 +20,13 @@ def test_package_is_marked_typed() -> None:
     assert importlib.resources.files("querytest").joinpath("py.typed").is_file()
 
 
-def _static_sqlglot_type_members() -> list[str]:
-    """The members of the SqlglotType class written out for type checkers."""
+def _static_querytest_type_members() -> list[str]:
+    """The members of the QueryTestType class written out for type checkers."""
     tree = ast.parse(inspect.getsource(querytest.types))
     (cls,) = [
         node
         for node in ast.walk(tree)
-        if isinstance(node, ast.ClassDef) and node.name == "SqlglotType"
+        if isinstance(node, ast.ClassDef) and node.name == "QueryTestType"
     ]
     return [
         target.id
@@ -36,16 +37,16 @@ def _static_sqlglot_type_members() -> list[str]:
     ]
 
 
-def test_static_sqlglot_type_names_exist_at_runtime() -> None:
+def test_static_querytest_type_names_exist_at_runtime() -> None:
     # The class type checkers see lists sqlglot's types as of the locked
     # version. A newer sqlglot may add types (they exist at runtime, just not
     # to a type checker); one that removes a type fails here: drop it from the
     # class under TYPE_CHECKING in querytest/types.py.
-    runtime = [member.name for member in SqlglotType]
-    static = _static_sqlglot_type_members()
+    runtime = [member.name for member in QueryTestType]
+    static = _static_querytest_type_members()
     assert set(static) - set(runtime) == set()
     assert len(static) > 100
-    assert [m.value for m in SqlglotType] == list(exp.DataType.Type)
+    assert [m.value for m in QueryTestType] == list(exp.DataType.Type)
 
 
 def test_read_only_mappings_are_accepted() -> None:
@@ -56,3 +57,9 @@ def test_read_only_mappings_are_accepted() -> None:
         schemas=MappingProxyType({"t": MappingProxyType({"a": "BIGINT"})}),
     )
     assert rows == [{"a": 1}]
+
+
+def test_the_old_name_is_gone() -> None:
+    # SqlglotType was renamed QueryTestType, with no alias.
+    assert not hasattr(querytest, "SqlglotType")
+    assert "SqlglotType" not in querytest.__all__

@@ -87,7 +87,7 @@ reference:
   - title: Types
     desc: Type vocabulary for declaring optional schemas.
     contents:
-      - SqlglotType
+      - QueryTestType
       - SchemaType
 
   - title: Exceptions
