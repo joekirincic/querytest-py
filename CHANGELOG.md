@@ -177,7 +177,7 @@ break).
   TABLE statements, such as a migration or `pg_dump --schema-only` output.
   Given your mocks, it returns one entry per mock, under the mock key, with
   the types of the columns that mock has, so the result can be passed as
-  `schemas` directly. `docs/adr/0004-schemas-from-ddl.md` records the
+  `schemas` directly. `docs/adr/0005-schemas-from-ddl.md` records the
   design. (#38)
 
 ## [0.2.0] - 2026-12-06
