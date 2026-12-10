@@ -7,6 +7,7 @@ from typing import Any, NamedTuple
 from sqlglot import exp
 
 from ._body import MOCK_BODY, TEXT_BODY_MIN_ROWS, encode_body
+from ._suggest import describe_with_suggestions, near_names
 from .errors import (
     AmbiguousTypeError,
     MissingSchemaError,
@@ -310,12 +311,23 @@ def resolve_mock(
 
     if rows:
         columns = list(rows[0].keys())
-        for col in schema:
-            if col not in columns:
-                raise MockShapeError(
-                    f"mock table {name!r} schema declares column {col!r} but "
-                    f"rows have columns {sorted(columns)}."
-                )
+        extra = [col for col in schema if col not in columns]
+        if extra:
+            # Usually a typo in `schemas`: name each column and the mock
+            # column it was probably meant for, as the R package does.
+            near = {col: tuple(near_names(col, columns)) for col in extra}
+            near = {col: n for col, n in near.items() if n}
+            raise MockShapeError(
+                "`schemas` gives a type for "
+                + ("a column" if len(extra) == 1 else "columns")
+                + f" that mock `{name}` does not have: "
+                + ", ".join(describe_with_suggestions(extra, near))
+                + ". Its columns are "
+                + ", ".join(f"`{c}`" for c in columns)
+                + ".",
+                table=name,
+                columns=tuple(extra),
+            )
     else:
         columns = list(schema.keys())
 

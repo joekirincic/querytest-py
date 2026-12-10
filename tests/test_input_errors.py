@@ -296,6 +296,52 @@ def test_values_with_a_text_form_still_need_only_a_schema() -> None:
     assert rows == [{"a": [1, 2]}]
 
 
+# --- A schema column the mock lacks (the R package's wording) ------------------
+
+
+def test_a_schema_column_the_mock_lacks_suggests_the_column() -> None:
+    mocks = {"billing.orders": [{"amount": 1, "order_id": 1, "status": "a"}]}
+
+    with pytest.raises(MockShapeError) as excinfo:
+        render_mocked(
+            "SELECT amount FROM billing.orders",
+            mocks,
+            "postgres",
+            schemas={"billing.orders": {"amont": "INT"}},
+        )
+
+    assert str(excinfo.value) == (
+        "`schemas` gives a type for a column that mock `billing.orders` does not "
+        "have: `amont` (did you mean `amount`?). Its columns are `amount`, "
+        "`order_id`, `status`."
+    )
+    assert excinfo.value.table == "billing.orders"
+    assert excinfo.value.columns == ("amont",)
+
+
+def test_every_schema_column_the_mock_lacks_is_named() -> None:
+    with pytest.raises(MockShapeError) as excinfo:
+        render_mocked(
+            "SELECT a FROM t",
+            {"t": [{"a": 1}]},
+            "postgres",
+            schemas={"t": {"zzz": "INT", "a": "INT", "yyy": "INT"}},
+        )
+
+    assert str(excinfo.value) == (
+        "`schemas` gives a type for columns that mock `t` does not have: `zzz`, "
+        "`yyy`. Its columns are `a`."
+    )
+    assert excinfo.value.columns == ("zzz", "yyy")
+
+
+def test_mock_shape_error_pickles_with_its_attributes() -> None:
+    error = MockShapeError("m", table="t", columns=("x",))
+    copy = pickle.loads(pickle.dumps(error))
+
+    assert (copy.table, copy.columns, str(copy)) == ("t", ("x",), "m")
+
+
 # --- schemas ------------------------------------------------------------------
 
 

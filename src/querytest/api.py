@@ -11,6 +11,7 @@ from sqlglot.dialects.dialect import Dialect
 from ._engines import engine as _engine
 from ._engines import reads_percent as _reads_percent
 from ._execution import ExecutionInfo, execution_error
+from ._options import resolve_flag
 from ._suggest import (
     describe_mock_suggestions,
     describe_with_suggestions,
@@ -137,10 +138,10 @@ def _warn_translation_gaps(
 def render_mocked(
     sql: str,
     mocks: Mapping[str, Sequence[Mapping[str, object]]],
-    source_dialect: str,
+    source_dialect: str | None = None,
     *,
     schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
-    strict: bool = True,
+    strict: bool | None = None,
     select_cte: str | None = None,
     pretty: bool = False,
 ) -> str:
@@ -164,7 +165,8 @@ def render_mocked(
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
         by settings. The user guide's Dialects page lists the names and
-        settings.
+        settings. Left out, the `source_dialect` option (see `options`);
+        with neither, `InvalidArgumentError`.
     schemas
         Column types for mocked tables, keyed like `mocks`. A type is a type
         string read in `source_dialect`, such as ``"NUMERIC(18, 2)"``, or a
@@ -174,8 +176,9 @@ def render_mocked(
     strict
         Raise `UnmockedTableError` if a mock key matches no table in the
         query, and `UnusedSchemaError` if a schema key has no mock of that
-        name, each suggesting the name that was probably meant. On by
-        default; pass ``False`` to allow them.
+        name, each suggesting the name that was probably meant. Left out,
+        the `strict` option, which is on unless set; pass ``False`` to allow
+        them.
     select_cte
         Return the rows of this top-level CTE instead of the query's final
         ``SELECT``.
@@ -195,18 +198,18 @@ def render_mocked(
         If `select_cte` names no top-level CTE of the query.
     """
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
-    _guard_strict(plan, strict)
+    _guard_strict(plan, resolve_flag("strict", strict))
     return plan.to_sql(select_cte=select_cte, pretty=pretty)
 
 
 def run_mocked(
     sql: str,
     mocks: Mapping[str, Sequence[Mapping[str, object]]],
-    source_dialect: str,
+    source_dialect: str | None = None,
     *,
     schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
-    strict: bool = True,
-    strict_translation: bool = False,
+    strict: bool | None = None,
+    strict_translation: bool | None = None,
     select_cte: str | None = None,
     connection: Any | None = None,
     params: Sequence[Any] | Mapping[str, Any] | None = None,
@@ -244,7 +247,8 @@ def run_mocked(
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
         by settings. The user guide's Dialects page lists the names and
-        settings.
+        settings. Left out, the `source_dialect` option (see `options`);
+        with neither, `InvalidArgumentError`.
     schemas
         Column types for mocked tables, keyed like `mocks`. A type is a type
         string read in `source_dialect`, such as ``"NUMERIC(18, 2)"``, or a
@@ -254,11 +258,13 @@ def run_mocked(
     strict
         Raise `UnmockedTableError` if a mock key matches no table in the
         query, and `UnusedSchemaError` if a schema key has no mock of that
-        name, each suggesting the name that was probably meant. On by
-        default; pass ``False`` to allow them.
+        name, each suggesting the name that was probably meant. Left out,
+        the `strict` option, which is on unless set; pass ``False`` to allow
+        them.
     strict_translation
         Raise `UnfaithfulTranslationError` when translating the query leaves
-        gaps, instead of warning with `TranslationGapWarning`.
+        gaps, instead of warning with `TranslationGapWarning`. Left out, the
+        `strict_translation` option, which is off unless set.
     select_cte
         Return the rows of this top-level CTE instead of the query's final
         ``SELECT``.
@@ -266,6 +272,8 @@ def run_mocked(
         A DB-API 2.0 connection to run the query on. Tables left unmocked
         are read from its database; with no `connection`, a table with no
         mock raises `PassthroughError`, since the in-memory database is empty.
+        That database comes from the `connection` option's factory if one is
+        set (see `options`), and is closed when the call returns.
     params
         Values for the query's placeholders, passed to the driver's
         ``execute`` as given: a sequence for positional placeholders (``%s``,
@@ -304,10 +312,13 @@ def run_mocked(
     ModuleNotFoundError
         With no `connection`, if DuckDB isn't installed.
     """
-    # analyze first: it checks every argument, source_dialect included.
+    # analyze first: it checks every argument, source_dialect included, and
+    # takes the option when source_dialect is None.
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
+    source_dialect = plan._source_dialect
+    strict_translation = resolve_flag("strict_translation", strict_translation)
     target, where = _run_target(source_dialect, connection)
-    _guard_strict(plan, strict)
+    _guard_strict(plan, resolve_flag("strict", strict))
     # A driver that reads `%` once it has parameters would misread a `%` in a
     # mock value; double them, and it turns each `%%` back into `%`.
     escape_percent = params is not None and _reads_percent(connection)
@@ -331,3 +342,6 @@ def run_mocked(
             target_dialect=target,
         )
         raise execution_error(e, sql_out, info) from e
+    finally:
+        if connection is None:  # the database querytest opened for this call
+            conn.close()
