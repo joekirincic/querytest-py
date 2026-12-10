@@ -249,13 +249,28 @@ plan = analyze(
     source_dialect="postgres",
 )
 plan.to_sql("duckdb")
-# 'WITH __qt_mock__t AS (SELECT 7 AS a, 2 AS b) SELECT a // b AS q FROM __qt_mock__t AS t'
+# "WITH __qt_mock__t AS (SELECT 7 AS a, 2 AS b) SELECT a // CASE WHEN b = 0
+#  THEN ERROR('division by zero') ELSE b END AS q FROM __qt_mock__t AS t"
 ```
 
 The conversion is delegated to `sqlglot`'s transpiler, with a few targeted fixes where sqlglot would translate
 unfaithfully. For instance, Postgres/Redshift integer division (`7 / 2 = 3`)
 silently becomes true division (`3.5`) on DuckDB; querytest rewrites it to `//`
-when it can prove the operands are integers (from your mock schemas or rows).
+when it can prove the operands are integers (from your mock schemas or rows),
+and makes a zero divisor raise, as it does in Postgres (DuckDB would return
+`NULL` or infinity).
+
+Other differences querytest fixes for a DuckDB target: a `DECIMAL` without a
+precision gets the source engine's default instead of DuckDB's `DECIMAL(18,3)`
+(BigQuery `NUMERIC` is `DECIMAL(38, 9)`); division by zero raises for
+Snowflake and BigQuery too; BigQuery's and Snowflake's date arithmetic and
+truncation on a `DATE` return a `DATE`; and BigQuery's Sunday-based `WEEK` is
+kept in `EXTRACT` and `DATE_TRUNC`. Differences it can detect but not fix are
+reported as translation gaps: Postgres `NUMERIC` without a precision
+(unbounded), BigQuery `BIGNUMERIC`, a date format element sqlglot does not
+translate (Postgres `to_char(d, 'Mon YYYY')`), Postgres `ROUND(x)` when `x`
+may be a `double precision` (Postgres rounds those half to even), `HASH`,
+Snowflake `FLATTEN`, and `AT TIME ZONE` for SQLite.
 
 Where faithfulness can't be guaranteed — say a division on a passthrough table
 whose column types are unknown, or a construct sqlglot itself reports it can't

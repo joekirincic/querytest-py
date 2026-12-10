@@ -162,7 +162,11 @@ query is worse than one that errors.
 and `strict_translation` raises `UnfaithfulTranslationError` on them: integer
 divisions it can't prove integer, and every construct sqlglot's generator says
 may not keep its meaning in the target (e.g. "RANDOM with seed is not supported
-in DuckDB"), returned verbatim and deduplicated instead of being logged.
+in DuckDB"), returned verbatim and deduplicated instead of being logged, and the
+known differences querytest detects but cannot fix (`_differences.py`: Postgres
+`NUMERIC` without precision, BigQuery `BIGNUMERIC`, untranslated date format
+elements, Postgres `ROUND` on a possible double, `HASH`, Snowflake `FLATTEN`,
+`AT TIME ZONE` for SQLite).
 **Time zones** follow one rule (`docs/adr/0004-time-zone-reads-and-translation-gaps.md`):
 reading a local date or time from a value that holds an instant (Postgres
 `TIMESTAMPTZ`, BigQuery `TIMESTAMP`, Snowflake `TIMESTAMP_LTZ`, ...) happens in

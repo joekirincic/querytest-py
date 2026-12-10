@@ -121,6 +121,29 @@ break).
   ZONE`), is one gap for the type wherever the query or a mock's schema uses
   it, whatever reads it. See
   `docs/adr/0004-time-zone-reads-and-translation-gaps.md`. (#50)
+- **Translations that changed a query's result without a word are fixed or
+  reported as gaps.** For a DuckDB target (#27):
+  - Fixed: a `DECIMAL`/`NUMERIC` without precision gets the source engine's
+    default instead of DuckDB's `DECIMAL(18,3)` (BigQuery `NUMERIC` is
+    `DECIMAL(38, 9)`, so a `SUM` of 0.1234 and 0.0004 is 0.1238, not 0.123;
+    Redshift and SQL Server `(18, 0)`, MySQL and Spark `(10, 0)`). Division by
+    zero raises, as in Postgres, Redshift, Snowflake and BigQuery, where DuckDB
+    returned infinity or `NULL`; the divisor is wrapped in a `CASE` unless it
+    is a non-zero literal. BigQuery's `DATE_ADD`, `DATE_SUB` and `DATE_TRUNC`
+    and Snowflake's `DATEADD` and `DATE_TRUNC` on a `DATE` return a `DATE`,
+    not a `TIMESTAMP`. BigQuery `EXTRACT(WEEK ...)` and `DATE_TRUNC(...,
+    WEEK)` use BigQuery's Sunday-based week (or the day in `WEEK(<day>)`)
+    instead of DuckDB's Monday-based one, and `EXTRACT(ISOWEEK ...)`, which
+    DuckDB rejected, works.
+  - Reported as translation gaps, so `strict_translation` raises on them:
+    Postgres `NUMERIC` without a precision (unbounded there), BigQuery
+    `BIGNUMERIC`, a date format element sqlglot does not translate (Postgres
+    `to_char(d, 'Mon YYYY')` printed `Mon 2024`), Postgres one-argument
+    `ROUND` on an operand not provably `numeric` or integer (Postgres rounds a
+    `double precision` half to even), `HASH`, Snowflake `FLATTEN` (rendered
+    as SQL DuckDB cannot run), `AT TIME ZONE` for a SQLite target, and
+    BigQuery or Snowflake date functions on an operand whose type querytest
+    cannot see.
 
 ### Added
 
