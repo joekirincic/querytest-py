@@ -1,0 +1,41 @@
+# An assertion helper, named for each language's test idiom
+
+Status: accepted, 2026-12-10. Issue #47.
+
+## Context
+
+querytest-r exports `expect_query_result()`, a testthat expectation that runs
+a query and compares its rows, showing a row diff and the SQL that ran when
+they differ. Python had nothing like it: a test was
+`assert run_mocked(...) == [...]`, and a failure showed pytest's diff of two
+lists with no SQL. The public R and Python APIs are meant to be identical.
+
+## Decision
+
+- **Python gets `assert_query_result(sql, mocks, expected, source_dialect,
+  *, ...)`.** Same arguments and order as R's `expect_query_result()`, the
+  rest by name as in `run_mocked`. The names differ only by each language's
+  idiom: testthat expectations are `expect_*`, a Python check that raises
+  `AssertionError` is `assert_*`.
+- **No test framework is needed.** A failure raises `AssertionError`, which
+  pytest and unittest both report; the helper sets `__tracebackhide__` so
+  pytest points at the caller's line.
+- **Strict by default**, as R's is: a mock that matches no table fails the
+  test rather than testing the wrong table.
+- **The same comparison and message as R.** Numbers compare by value and
+  floats within testthat's default tolerance (`sqrt(machine epsilon)`).
+  Column names and order, and row order, count unless
+  `ignore_column_order` or `ignore_row_order`. When only the row order
+  differs, the message says so. The message ends with the rewritten SQL that
+  ran, pretty-printed and cut to 30 lines, and says where to see the rest.
+- **Python's own equality where R has none to mirror.** A `bool` is not a
+  number (Python's `True == 1` would hide a type difference R reports), a
+  `date` never equals a `datetime`, and aware datetimes compare as instants
+  while a naive one never equals an aware one.
+- `expected` that isn't a sequence of mappings raises `TypeError`, with a hint
+  when it looks like the dialect passed third.
+
+## Consequences
+
+- R has no `params` argument yet and Python does (ADR 0002); the R helper
+  passes its `...` to `run_mocked()`, so it gains `params` with it.

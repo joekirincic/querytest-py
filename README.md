@@ -143,6 +143,35 @@ querytest writes each `%` in a mock value as `%%`, which the driver turns back
 into `%`; a literal `%` in your own SQL needs `%%` there, as it does in
 production.
 
+## Asserting on the result
+
+`assert_query_result` runs the query and compares its rows with the ones you
+expect. On a difference it raises `AssertionError` with the rows that differ and
+the rewritten SQL that ran, which pytest shows with the failure:
+
+```python
+from querytest import assert_query_result
+
+assert_query_result(
+    "SELECT status, SUM(amount) AS total FROM orders GROUP BY status",
+    mocks={
+        "orders": [
+            {"status": "paid", "amount": 10},
+            {"status": "refunded", "amount": 7},
+        ]
+    },
+    expected=[{"status": "paid", "total": 10}, {"status": "refunded", "total": 7}],
+    source_dialect="postgres",
+    ignore_row_order=True,
+)
+```
+
+Numbers compare by value (a `COUNT(*)` equals `2`, floats within a small
+tolerance), column names and their order must match, and so must row order
+unless you pass `ignore_row_order=True` (or `ignore_column_order=True` for
+columns). It is strict by default, so a mock that matches no table fails the
+test. It is the counterpart of `expect_query_result()` in the R package.
+
 ## Just the rewritten SQL
 
 If you want the rewritten query as a string — for example, to run it from

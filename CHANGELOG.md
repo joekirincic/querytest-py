@@ -74,6 +74,15 @@ break).
 
 ### Added
 
+- **`assert_query_result(sql, mocks, expected, source_dialect, ...)`** runs
+  the query with `run_mocked` and compares its rows with `expected`. On a
+  difference it raises `AssertionError` with the rows that differ and the
+  rewritten SQL that ran (its first 30 lines). Numbers compare by value,
+  floats within a relative tolerance of about 1.5e-8; column names and their
+  order, and row order, must match unless `ignore_column_order=True` or
+  `ignore_row_order=True`; when only the order differs, the failure says so.
+  It is strict by default and takes `run_mocked`'s other arguments by name.
+  The counterpart of the R package's `expect_query_result()`. (#47)
 - **`run_mocked(..., params=...)` passes bind parameters** to the driver's
   `execute`: a sequence for positional placeholders, a mapping for named
   ones. When the query is translated to DuckDB or SQLite, its placeholders

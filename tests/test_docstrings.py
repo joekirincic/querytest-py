@@ -8,10 +8,17 @@ import re
 import pytest
 
 import querytest
-from querytest import RewritePlan, analyze, render_mocked, run_mocked
+from querytest import (
+    RewritePlan,
+    analyze,
+    assert_query_result,
+    render_mocked,
+    run_mocked,
+)
 
 DOCUMENTED = [
     run_mocked,
+    assert_query_result,
     render_mocked,
     analyze,
     RewritePlan.to_sql,
