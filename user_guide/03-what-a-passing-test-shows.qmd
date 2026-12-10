@@ -73,8 +73,9 @@ Some answers depend on the session, not on the SQL:
 
 A mock's columns are the columns of its table, as far as the test knows. A
 column renamed or dropped in production doesn't fail a test whose mock still
-has it, and a column whose type you didn't pin in `schemas` has whatever type
-DuckDB infers from its values. Keep the schemas next to the tests close to
+has it, and a column whose type you didn't pin in `schemas` takes the type of
+its Python values: a `Decimal("19.99")` column is `DECIMAL(4, 2)`, whatever the
+real table's precision. Keep the schemas next to the tests close to
 the real tables.
 
 ## A test only exposes the bug its rows contain

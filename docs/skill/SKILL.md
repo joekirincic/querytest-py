@@ -52,11 +52,13 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
 
 ## Rules that save time
 
-- **Typed columns need `schemas`.** `schemas={"orders": {"amount":
-  "NUMERIC(10, 2)", "created_at": "TIMESTAMPTZ"}}`, types read in
-  `source_dialect`. Required for a mock with no rows, for an all-`None`
-  column, and for values that have no bare SQL literal (`AmbiguousTypeError`
-  names the column).
+- **Column types.** Without a schema entry a column takes the type of its
+  Python values (`float` DOUBLE, `date` DATE, `datetime` TIMESTAMP or
+  TIMESTAMPTZ, `Decimal` the narrowest DECIMAL); a string is text. Pin the
+  real types with `schemas={"orders": {"amount": "NUMERIC(10, 2)",
+  "created_at": "TIMESTAMPTZ"}}`, read in `source_dialect`. Required for a
+  mock with no rows, an all-`None` column, and values querytest can't type
+  (a UUID, a dict): `AmbiguousTypeError` names every such column.
 - **Translation gaps.** When a construct may not keep its meaning on the
   engine, `run_mocked` warns with `TranslationGapWarning`;
   `strict_translation=True` raises `UnfaithfulTranslationError` instead.
