@@ -1,0 +1,92 @@
+---
+name: querytest
+description: >
+  Unit-test SQL queries from Python by replacing the tables they read with
+  mock rows. Use when writing or reviewing tests of SQL with the querytest
+  package (run_mocked, render_mocked, analyze).
+license: MIT
+compatibility: Requires Python >=3.12.
+---
+
+# querytest
+
+querytest rewrites a SQL query so that each table it reads is replaced by a
+CTE built from Python rows, then runs it (on DuckDB by default) or returns the
+SQL. The query under test stays exactly as it ships; only its inputs change.
+
+## Installation
+
+```bash
+uv add --dev "querytest[duckdb]"     # or: pip install "querytest[duckdb]"
+```
+
+The `duckdb` extra is what `run_mocked` runs on when no `connection` is
+given. Plain `querytest` is enough for `render_mocked` and `analyze`, or when
+you always pass your own connection.
+
+## Core pattern
+
+```python
+from querytest import run_mocked
+
+rows = run_mocked(
+    "SELECT user_id, COUNT(*) AS n FROM analytics.events "
+    "GROUP BY user_id ORDER BY user_id",
+    mocks={"analytics.events": [{"user_id": 1}, {"user_id": 1}, {"user_id": 2}]},
+    source_dialect="postgres",
+    strict=True,
+)
+assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
+```
+
+- `source_dialect` is the dialect the SQL is written in. `run_mocked`
+  translates the query to the engine it runs on (DuckDB with no `connection`
+  or a DuckDB connection, SQLite for a `sqlite3` connection). Any other
+  connection gets the query untranslated, in `source_dialect`.
+- Mock keys are table names as the query writes them. Pass `strict=True` so
+  a mistyped key raises `UnmockedTableError` instead of surfacing as an
+  engine "table does not exist" error.
+- In `run_mocked` and `render_mocked`, arguments after `source_dialect` are
+  keyword-only.
+
+## Rules that save time
+
+- **Typed columns need `schemas`.** `schemas={"orders": {"amount":
+  "NUMERIC(10, 2)", "created_at": "TIMESTAMPTZ"}}`, types read in
+  `source_dialect`. Required for a mock with no rows, for an all-`None`
+  column, and for values that have no bare SQL literal (`AmbiguousTypeError`
+  names the column).
+- **Translation gaps.** When a construct may not keep its meaning on the
+  engine, `run_mocked` warns with `TranslationGapWarning`;
+  `strict_translation=True` raises `UnfaithfulTranslationError` instead.
+- **Time zones.** The default DuckDB connection is UTC. A DuckDB connection
+  you open uses the machine's zone: run `SET TimeZone = 'UTC'` on it.
+- **Your own database.** Pass `connection=` (any DB-API 2.0 connection).
+  With psycopg, open it with `autocommit=True`, or one failing query aborts
+  the transaction for every later test. Unmocked tables are read from it.
+- **Rows compare in order.** Give the query an `ORDER BY`, or sort the rows
+  before comparing.
+- **Just the SQL.** `render_mocked` returns the rewritten query in
+  `source_dialect` and never translates; `analyze(...).to_sql("duckdb")`
+  renders it for another dialect.
+- **One CTE.** `select_cte="name"` returns the rows of that top-level CTE
+  instead of the final `SELECT`.
+
+## API
+
+- `run_mocked(sql, mocks, source_dialect, *, schemas, strict,
+  strict_translation, select_cte, connection, pretty)`: run the rewritten
+  query and return a `list[dict]` of rows.
+- `render_mocked(sql, mocks, source_dialect, *, schemas, strict, select_cte,
+  pretty)`: the rewritten SQL, in `source_dialect`.
+- `analyze(sql, mocks, source_dialect, schemas)`: a `RewritePlan` with
+  `mocked`, `passthrough`, `unused_mocks`, `unused_schemas`, `cte_names`,
+  `to_sql(dialect)` and `translation_gaps(dialect)`.
+- `SqlglotType`, `SchemaType`: the types a schema accepts.
+- Errors subclass `QuerytestError`; warnings are `TranslationGapWarning` and
+  `LargeMockWarning`.
+
+## More
+
+- Guide: https://joekirincic.github.io/querytest-py/user-guide/testing-with-pytest.html
+- Reference: https://joekirincic.github.io/querytest-py/reference/

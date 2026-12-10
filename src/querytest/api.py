@@ -105,19 +105,49 @@ def render_mocked(
 ) -> str:
     """Rewrite `sql`, replacing each mocked table with a CTE built from its rows.
 
-    The rewritten SQL is self-contained — no DB state is required to run it.
-    It is rendered in `source_dialect`: `render_mocked` rewrites, it does not
-    translate. To render the rewritten query in another dialect, use
+    The rewritten SQL is self-contained: no database state is needed to run
+    it. It is rendered in `source_dialect`, because `render_mocked` rewrites
+    and does not translate. For the rewritten query in another dialect, use
     ``analyze(...).to_sql(dialect)``, and ``analyze(...).translation_gaps(dialect)``
     for what that translation could not keep faithful.
 
-    With `strict=True`, raises `UnmockedTableError` if any mock key matched
-    no table in the query, or `UnusedSchemaError` if any schema key has no
-    mock of that name. With `select_cte`, returns the rows of that top-level
-    CTE instead of the query's final SELECT, raising `UnknownCTEError` if no
-    such CTE exists. For richer introspection — which tables were mocked vs
-    passed through, which CTEs are selectable — use `analyze` and inspect the
-    `RewritePlan`. With `pretty=True`, the SQL is formatted over multiple lines.
+    Parameters
+    ----------
+    sql
+        One SQL statement, in `source_dialect`.
+    mocks
+        Rows for each table to replace, keyed by the table's name as the query
+        writes it, such as ``"analytics.events"``. A row maps column names to
+        Python values, and every row of one mock has the same keys.
+    source_dialect
+        The sqlglot dialect `sql` is written in: ``"postgres"``,
+        ``"bigquery"``, ``"snowflake"``, ``"duckdb"`` and so on.
+    schemas
+        Column types for mocked tables, keyed like `mocks`. A type is a
+        `SqlglotType` member, a sqlglot ``exp.DataType``, or a type string read
+        in `source_dialect`, such as ``"NUMERIC(18, 2)"``. Needed for a mock
+        with no rows, and for a column whose values can't be written as bare
+        literals (see `MissingSchemaError` and `AmbiguousTypeError`).
+    strict
+        Raise `UnmockedTableError` if a mock key matches no table in the
+        query, and `UnusedSchemaError` if a schema key has no mock of that
+        name, instead of ignoring them. Tables left unmocked are allowed
+        either way.
+    select_cte
+        Return the rows of this top-level CTE instead of the query's final
+        ``SELECT``.
+    pretty
+        Format the SQL over multiple lines, for reading or snapshot tests.
+
+    Returns
+    -------
+    str
+        The rewritten statement.
+
+    Raises
+    ------
+    UnknownCTEError
+        If `select_cte` names no top-level CTE of the query.
     """
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
     _guard_strict(plan, strict)
@@ -138,34 +168,71 @@ def run_mocked(
 ) -> list[dict[str, Any]]:
     """Rewrite `sql` against `mocks`, execute it, and return the result rows.
 
-    Rewrites `sql` so each mocked table becomes an injected CTE, then executes
-    the self-contained statement via DB-API on `connection`. If `connection`
-    is None, a fresh in-memory DuckDB connection is used, which needs the
-    `querytest[duckdb]` extra: without it, a `ModuleNotFoundError` names the
-    extra. Returns a list of row-dicts.
+    Each mocked table becomes a CTE built from its rows, and the
+    self-contained statement runs through DB-API on `connection`.
 
     The query is rendered in the dialect of the database it runs on, worked
     out from `connection`: DuckDB with no `connection` or a DuckDB connection,
     SQLite for a `sqlite3.Connection`. A query in another `source_dialect` is
     translated to that dialect, as far as sqlglot and querytest can translate
-    it faithfully. Any other connection is taken to speak `source_dialect`,
-    and nothing is translated. If a translation leaves gaps, a
-    `TranslationGapWarning` names them; with `strict_translation=True`,
-    `UnfaithfulTranslationError` is raised instead.
+    it faithfully, and a `TranslationGapWarning` names any construct that may
+    not keep its meaning. Any other connection is taken to speak
+    `source_dialect`, and nothing is translated.
 
-    The default connection's session time zone is UTC, whatever the machine's
-    zone. For another zone, pass your own DuckDB connection after running
-    `SET TimeZone` on it; the query is translated to DuckDB for it just the
-    same. A DuckDB connection runs the query itself rather than through
-    `cursor()`, so its session settings and TEMP tables apply.
+    With no `connection`, the query runs on a new in-memory DuckDB database,
+    which needs the `querytest[duckdb]` extra; its session time zone is UTC,
+    whatever the machine's zone. For another zone, pass your own DuckDB
+    connection after running ``SET TimeZone`` on it. A DuckDB connection runs
+    the query itself rather than through ``cursor()``, so its session
+    settings and TEMP tables apply.
 
-    With `strict=True`, raises `UnmockedTableError` if any mock key matched
-    no table in the query, or `UnusedSchemaError` if any schema key has no
-    mock of that name. With `select_cte`, returns the rows of that top-level
-    CTE instead of the query's final SELECT, raising `UnknownCTEError` if no
-    such CTE exists. Tables you deliberately leave unmocked pass through to
-    `connection` unchanged. With `pretty=True`, the executed SQL is formatted
-    over multiple lines (useful in driver logs).
+    Parameters
+    ----------
+    sql
+        One SQL statement, in `source_dialect`.
+    mocks
+        Rows for each table to replace, keyed by the table's name as the query
+        writes it, such as ``"analytics.events"``. A row maps column names to
+        Python values, and every row of one mock has the same keys.
+    source_dialect
+        The sqlglot dialect `sql` is written in: ``"postgres"``,
+        ``"bigquery"``, ``"snowflake"``, ``"duckdb"`` and so on.
+    schemas
+        Column types for mocked tables, keyed like `mocks`. A type is a
+        `SqlglotType` member, a sqlglot ``exp.DataType``, or a type string read
+        in `source_dialect`, such as ``"NUMERIC(18, 2)"``. Needed for a mock
+        with no rows, and for a column whose values can't be written as bare
+        literals (see `MissingSchemaError` and `AmbiguousTypeError`).
+    strict
+        Raise `UnmockedTableError` if a mock key matches no table in the
+        query, and `UnusedSchemaError` if a schema key has no mock of that
+        name, instead of ignoring them. Tables left unmocked are allowed
+        either way.
+    strict_translation
+        Raise `UnfaithfulTranslationError` when translating the query leaves
+        gaps, instead of warning with `TranslationGapWarning`.
+    select_cte
+        Return the rows of this top-level CTE instead of the query's final
+        ``SELECT``.
+    connection
+        A DB-API 2.0 connection to run the query on. Tables left unmocked
+        are read from its database.
+    pretty
+        Format the executed SQL over multiple lines (useful in driver logs).
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        One dict per result row, mapping column names to values.
+
+    Raises
+    ------
+    UnfaithfulTranslationError
+        With `strict_translation`, if the translation leaves gaps.
+    UnknownCTEError
+        If `select_cte` names no top-level CTE of the query.
+    ModuleNotFoundError
+        With no `connection`, if DuckDB isn't installed.
     """
     target, where = _run_target(source_dialect, connection)
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)

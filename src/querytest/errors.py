@@ -65,8 +65,7 @@ class LargeMockWarning(UserWarning):
 
 
 class TranslationGapWarning(UserWarning):
-    """Warns that `run_mocked` translated a query to the dialect of the
-    database it runs on, and the translation left gaps.
+    """Warns that `run_mocked` translated a query and the translation left gaps.
 
     `run_mocked` renders in the dialect of the engine it can identify from the
     connection (DuckDB with no `connection` or a DuckDB connection, SQLite for
@@ -169,8 +168,10 @@ class UnknownCTEError(QuerytestError):
 
 
 class UnfaithfulTranslationError(QuerytestError):
-    """Raised under strict_translation when a construct can't be translated to
-    the target dialect faithfully.
+    """Raised under `strict_translation` when a translation would not be faithful.
+
+    A construct of the query can't be translated to the target dialect
+    without possibly changing its meaning.
 
     For example an integer division whose operands can't be proven integer, so
     a bare `/` might silently switch from integer to float division. Inspect
