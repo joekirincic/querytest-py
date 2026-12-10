@@ -153,6 +153,12 @@ break).
   does. (#33)
 - `run_mocked` logs the SQL it is about to run at DEBUG level on the
   `querytest` logger. (#33)
+- `schemas_from_ddl(ddl, dialect, mocks=...)` builds `schemas` from CREATE
+  TABLE statements, such as a migration or `pg_dump --schema-only` output.
+  Given your mocks, it returns one entry per mock, under the mock key, with
+  the types of the columns that mock has, so the result can be passed as
+  `schemas` directly. `docs/adr/0004-schemas-from-ddl.md` records the
+  design. (#38)
 
 ## [0.2.0] - 2026-12-06
 

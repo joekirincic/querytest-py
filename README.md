@@ -117,6 +117,44 @@ run_mocked(
 A schema is required for a mock with zero rows, and for a column whose values
 are all `None`, a `date`, a `Decimal`, or a NaN or infinite float.
 
+### Schemas from your DDL
+
+Writing `schemas` by hand for every `NUMERIC`, timestamp and `uuid` column is
+tedious, and leaving them out lets a test pass on types production doesn't
+have: a mock value of `10` makes `amount / 3` an integer division where a
+`NUMERIC(12, 2)` column would not. `schemas_from_ddl` reads them from your
+CREATE TABLE statements (a migration, or `pg_dump --schema-only` output).
+Pass your mocks to get exactly the schemas they need, under the mock keys and
+for the columns each mock has:
+
+```python
+from querytest import run_mocked, schemas_from_ddl
+
+DDL = """
+CREATE TABLE billing.orders (
+    id bigserial PRIMARY KEY,
+    amount numeric(12, 2) NOT NULL,
+    placed_at timestamptz
+);
+"""
+
+mocks = {"orders": [{"amount": 10}]}
+schemas_from_ddl(DDL, "postgres", mocks=mocks)
+# {'orders': {'amount': 'DECIMAL(12, 2)'}}
+
+run_mocked(
+    "SELECT amount / 3 AS q FROM orders",
+    mocks,
+    "postgres",
+    schemas=schemas_from_ddl(DDL, "postgres", mocks=mocks),
+)
+# [{'q': 3.3333333333333335}], not [{'q': 3}]
+```
+
+A mock key names a DDL table by the same name, or by its last parts when
+only one table matches (`orders` for `billing.orders`). Columns of a
+user-defined type, such as an enum, are left to inference.
+
 ## Just the rewritten SQL
 
 If you want the rewritten query as a string — for example, to run it from

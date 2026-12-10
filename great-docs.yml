@@ -77,6 +77,7 @@ reference:
       - run_mocked
       - render_mocked
       - analyze
+      - schemas_from_ddl
 
   - title: Rewrite plan
     desc: The lazy result of analysing a query — which tables were mocked or passed through, which mocks and schemas went unused, plus its rendered SQL.
