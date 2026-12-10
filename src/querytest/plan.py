@@ -30,7 +30,12 @@ from ._suggest import (
     mock_suggestions,
     schema_suggestions,
 )
-from ._translate import annotate_column_types, fix_integer_division
+from ._translate import (
+    annotate_column_types,
+    fix_integer_division,
+    is_session_zone_message,
+    zoned_value_gaps,
+)
 from ._validate import (
     check_dialect,
     check_mocks,
@@ -359,6 +364,16 @@ class RewritePlan:
         # Gaps are computed on the whole query, before the CTE-selection swap —
         # so selecting a CTE never changes which gaps are reported.
         tree, gaps = fix_integer_division(tree, self._source_dialect, target)
+        gaps |= zoned_value_gaps(
+            self._tree,
+            [
+                t
+                for name in self._mocked_order
+                for t in self._norm_schemas.get(name, {}).values()
+            ],
+            self._source_dialect,
+            target,
+        )
         if target_cte is not None:
             tree = _select_cte(tree, target_cte, self._source_dialect)
         generated = _generate(tree, self._source_dialect, target, pretty)
@@ -402,7 +417,9 @@ def _generate(
     else:
         sql_out = generator.generate(tree, copy=False)
         messages = generator.unsupported_messages
-    return sql_out, frozenset() if source == target else frozenset(messages)
+    if source == target:
+        return sql_out, frozenset()
+    return sql_out, frozenset(m for m in messages if not is_session_zone_message(m))
 
 
 def _mark_shared_names(tree: exp.Expression) -> None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import math
 import sqlite3
 from typing import Any
@@ -116,13 +117,9 @@ def test_sqlite_row_limit_applies_whenever_sqlite_is_the_target() -> None:
     with pytest.raises(MockTooLargeError, match="'Orders'"):
         analyze("SELECT * FROM orders", mocks, "duckdb").to_sql("sqlite")
     # A SQLite connection makes SQLite the target, whatever the source.
-    with pytest.raises(MockTooLargeError, match="'Orders'"):
-        run_mocked(
-            "SELECT * FROM orders",
-            mocks,
-            "duckdb",
-            connection=sqlite3.connect(":memory:"),
-        )
+    with contextlib.closing(sqlite3.connect(":memory:")) as conn:
+        with pytest.raises(MockTooLargeError, match="'Orders'"):
+            run_mocked("SELECT * FROM orders", mocks, "duckdb", connection=conn)
 
     # Any other target takes the same mock.
     assert render_mocked("SELECT * FROM orders", mocks, "duckdb")

@@ -123,13 +123,12 @@ def test_strict_translation_passes_when_provable() -> None:
 # --- #15: sqlglot's own "may not keep its meaning" messages are gaps --------
 
 RANDOM_GAP = "RANDOM with seed is not supported in DuckDB"
-EXTRACT_GAP = (
-    "EXTRACT from TIMESTAMPTZ / TIMESTAMPLTZ may produce different results due "
-    "to timezone handling differences"
-)
-EXTRACT_SQL = (
-    "SELECT EXTRACT(hour FROM CAST(ts AS TIMESTAMPTZ)) AS h, "
-    "EXTRACT(minute FROM CAST(ts AS TIMESTAMPTZ)) AS m FROM t"
+# A sqlglot message that depends on an operand's type, so it shows whether
+# sqlglot could see a column's type.
+NANO_GAP = "Parameter NANOSECOND is not supported with TIME type in DuckDB"
+NANO_SQL = (
+    "SELECT EXTRACT(nanosecond FROM CAST(t AS TIME)) AS a, "
+    "EXTRACT(nanosecond FROM CAST(u AS TIME)) AS b FROM x"
 )
 
 
@@ -148,20 +147,20 @@ def test_sqlglot_messages_and_integer_division_gaps_combine_sorted() -> None:
     assert plan.translation_gaps("duckdb") == frozenset({RANDOM_GAP})
     with pytest.raises(UnfaithfulTranslationError) as excinfo:
         run_mocked(
-            EXTRACT_SQL + " CROSS JOIN (SELECT RANDOM(42) AS r) AS z",
-            {"t": [{"ts": "2024-01-01 10:30:00+00"}]},
+            NANO_SQL + " CROSS JOIN (SELECT RANDOM(42) AS r) AS z",
+            {"x": [{"t": "10:30:00", "u": "11:00:00"}]},
             source_dialect="snowflake",
             strict_translation=True,
         )
     assert str(excinfo.value) == (
         "strict translation: constructs not provably faithful to duckdb: "
-        f"{EXTRACT_GAP}; {RANDOM_GAP}"
+        f"{NANO_GAP}; {RANDOM_GAP}"
     )
 
 
 def test_a_repeated_sqlglot_message_is_one_gap() -> None:
-    plan = analyze(EXTRACT_SQL, {"t": [{"ts": "x"}]}, source_dialect="snowflake")
-    assert plan.translation_gaps("duckdb") == frozenset({EXTRACT_GAP})
+    plan = analyze(NANO_SQL, {"x": [{"t": "x", "u": "y"}]}, source_dialect="snowflake")
+    assert plan.translation_gaps("duckdb") == frozenset({NANO_GAP})
 
 
 def test_sqlglot_messages_returned_as_gaps_are_not_logged(
@@ -175,47 +174,50 @@ def test_sqlglot_messages_returned_as_gaps_are_not_logged(
 
 
 def test_same_dialect_render_has_no_sqlglot_gaps() -> None:
-    # Nothing is translated, so sqlglot's DuckDB-generator caveat about EXTRACT
-    # is not a Translation gap when DuckDB SQL is rendered as DuckDB.
-    plan = analyze(EXTRACT_SQL, {"t": [{"ts": "x"}]}, source_dialect="duckdb")
+    # Nothing is translated, so sqlglot's DuckDB-generator caveats are not
+    # Translation gaps when DuckDB SQL is rendered as DuckDB.
+    plan = analyze(NANO_SQL, {"x": [{"t": "x", "u": "y"}]}, source_dialect="duckdb")
     assert plan.translation_gaps("duckdb") == frozenset()
     assert plan.translation_gaps() == frozenset()
 
 
 # --- #17: sqlglot sees the mock columns' types ------------------------------
 
+NANO_ON_COLUMN = "SELECT EXTRACT(nanosecond FROM t) AS n FROM x"
+
 
 def test_sqlglot_gap_is_reported_for_a_schema_typed_mock_column() -> None:
     plan = analyze(
-        "SELECT EXTRACT(epoch FROM ts) AS e FROM t",
-        {"t": [{"ts": "2024-01-01 00:00:00+00"}]},
-        source_dialect="postgres",
-        schemas={"t": {"ts": "TIMESTAMPTZ"}},
+        NANO_ON_COLUMN,
+        {"x": [{"t": "10:30:00"}]},
+        source_dialect="snowflake",
+        schemas={"x": {"t": "TIME"}},
     )
-    assert plan.translation_gaps("duckdb") == frozenset({EXTRACT_GAP})
+    assert plan.translation_gaps("duckdb") == frozenset({NANO_GAP})
 
 
 def test_mock_column_gap_matches_the_literal_gap() -> None:
     literal = analyze(
-        "SELECT EXTRACT(epoch FROM TIMESTAMPTZ '2024-01-01 00:00:00+00') AS e",
+        "SELECT EXTRACT(nanosecond FROM CAST('10:30:00' AS TIME)) AS n",
         {},
-        source_dialect="postgres",
+        source_dialect="snowflake",
     )
     mocked = analyze(
-        "SELECT EXTRACT(epoch FROM o.ts) AS e FROM (SELECT ts FROM t) AS o",
-        {"t": [{"ts": "2024-01-01 00:00:00+00"}]},
-        source_dialect="postgres",
-        schemas={"t": {"ts": SqlglotType.TIMESTAMPTZ}},
+        "SELECT EXTRACT(nanosecond FROM o.t) AS n FROM (SELECT t FROM x) AS o",
+        {"x": [{"t": "10:30:00"}]},
+        source_dialect="snowflake",
+        schemas={"x": {"t": SqlglotType.TIME}},
     )
     assert mocked.translation_gaps("duckdb") == literal.translation_gaps("duckdb")
+    assert literal.translation_gaps("duckdb") == frozenset({NANO_GAP})
 
 
-def test_mock_column_without_a_timezone_type_has_no_gap() -> None:
+def test_mock_column_without_the_type_has_no_gap() -> None:
     plan = analyze(
-        "SELECT EXTRACT(epoch FROM ts) AS e FROM t",
-        {"t": [{"ts": "2024-01-01 00:00:00"}]},
-        source_dialect="postgres",
-        schemas={"t": {"ts": "TIMESTAMP"}},
+        NANO_ON_COLUMN,
+        {"x": [{"t": "2024-01-01 10:30:00"}]},
+        source_dialect="snowflake",
+        schemas={"x": {"t": "TIMESTAMP"}},
     )
     assert plan.translation_gaps("duckdb") == frozenset()
 
