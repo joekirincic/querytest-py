@@ -1,6 +1,7 @@
-"""Translation transforms: close Translation gaps sqlglot leaves open.
+"""Translation transforms: close Translation gaps sqlglot leaves open, and
+decide which of sqlglot's messages are gaps at all.
 
-Currently one transform — integer division. Postgres/Redshift treat ``/`` on
+Integer division. Postgres/Redshift treat ``/`` on
 integers as integer division (``7 / 2 = 3``); DuckDB's ``/`` is always true
 division (``3.5``). sqlglot preserves the bare ``/`` (and even with type
 annotation emits a *rounding* ``CAST``), so translating silently changes the
@@ -11,6 +12,9 @@ Integer-ness is recovered from the (already spliced) mock CTEs via
 ``annotate_types``; where it can't be proven (passthrough tables, unknown
 types), the division is left as-is and reported as a gap for the
 ``strict_translation`` policy to surface.
+
+Time zones (#50): see :func:`is_session_zone_message` and
+:func:`zoned_value_gaps`.
 """
 
 from __future__ import annotations
@@ -18,7 +22,13 @@ from __future__ import annotations
 from collections.abc import Hashable
 
 from sqlglot import exp
+from sqlglot.dialects.athena import Athena
 from sqlglot.dialects.dialect import Dialect
+from sqlglot.dialects.oracle import Oracle
+from sqlglot.dialects.presto import Presto
+from sqlglot.dialects.snowflake import Snowflake
+from sqlglot.dialects.trino import Trino
+from sqlglot.dialects.tsql import TSQL
 from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.optimizer.qualify import qualify
 
@@ -189,3 +199,89 @@ def fix_integer_division(
         else:
             gaps.add(_gap(div))
     return tree, frozenset(gaps)
+
+
+# --- Time zones (#50) ---------------------------------------------------------
+#
+# The rule: reading a local date or time (EXTRACT, DATE, CAST to DATE,
+# DATE_TRUNC, ...) from a timestamp-with-zone is a translation gap only when
+# the source type keeps something the target's type does not.
+#
+# Most engines' timestamp-with-zone holds an instant, and a local date or time
+# is read from it in the session's time zone: Postgres and Redshift
+# TIMESTAMPTZ, BigQuery TIMESTAMP (whose functions default to UTC), Snowflake
+# TIMESTAMP_LTZ, Spark and Databricks TIMESTAMP. DuckDB's TIMESTAMPTZ is the
+# same, so such a read gives the source engine's answer for the same session
+# zone. That zone belongs to the connection, not to the translation: the
+# default connection is UTC, and a caller who means another zone passes a
+# connection set to it. So none of these is a gap.
+#
+# Some types keep each value's own UTC offset or zone, and the engine reads
+# local dates and times in that offset: Snowflake TIMESTAMP_TZ, T-SQL
+# DATETIMEOFFSET, and Trino's, Presto's, Athena's and Oracle's TIMESTAMP WITH
+# TIME ZONE. DuckDB's TIMESTAMPTZ keeps only the instant, so translating the
+# type itself loses the offset, whatever later reads it. That is one gap, for
+# the type, reported whenever the query or a mock's schema uses it.
+
+# sqlglot's DuckDB generator flags every EXTRACT from a TIMESTAMPTZ or
+# TIMESTAMPLTZ with this message, and no other construct with the same
+# dependence. Under the rule above it is never a gap by itself.
+_SESSION_ZONE_MESSAGE = "EXTRACT from TIMESTAMPTZ / TIMESTAMPLTZ may produce"
+
+
+def is_session_zone_message(message: str) -> bool:
+    """True for sqlglot's message about EXTRACT from a timestamp-with-zone,
+    which is not a translation gap (see the rule above)."""
+    return message.startswith(_SESSION_ZONE_MESSAGE)
+
+
+# Dialects whose timestamp-with-zone type (sqlglot's TIMESTAMPTZ) keeps a UTC
+# offset or zone with each value, and the name the user writes for it.
+_ZONED_TYPES: tuple[tuple[type[Dialect], str], ...] = (
+    (Snowflake, "TIMESTAMP_TZ"),
+    (TSQL, "DATETIMEOFFSET"),
+    (Athena, "TIMESTAMP WITH TIME ZONE"),
+    (Trino, "TIMESTAMP WITH TIME ZONE"),
+    (Presto, "TIMESTAMP WITH TIME ZONE"),
+    (Oracle, "TIMESTAMP WITH TIME ZONE"),
+)
+
+
+def _zoned_type_name(dialect: Dialect) -> str | None:
+    for cls, name in _ZONED_TYPES:
+        if isinstance(dialect, cls):
+            return name
+    return None
+
+
+def _uses_timestamptz(node: exp.Expression) -> bool:
+    return any(dt.this == exp.DType.TIMESTAMPTZ for dt in node.find_all(exp.DataType))
+
+
+def zoned_value_gaps(
+    tree: exp.Expression,
+    schema_types: list[exp.DataType],
+    source_dialect: str,
+    target_dialect: str,
+) -> frozenset[str]:
+    """The gap for a source type that keeps each value's own UTC offset, when
+    the query (`tree`, as parsed in the source dialect) or a mock's schema
+    (`schema_types`) uses it and the target's type does not keep one.
+
+    Types are seen where they are written: a CAST or typed literal in the
+    query, or a schema entry. A passthrough column of such a type is not."""
+    source = Dialect.get_or_raise(source_dialect)
+    target = Dialect.get_or_raise(target_dialect)
+    name = _zoned_type_name(source)
+    if source == target or name is None or _zoned_type_name(target) is not None:
+        return frozenset()
+    if not (_uses_timestamptz(tree) or any(map(_uses_timestamptz, schema_types))):
+        return frozenset()
+    return frozenset(
+        {
+            f"{name} keeps each value's own UTC offset, which its translation "
+            f"to {target_dialect} does not: a local date or time read from it "
+            "(EXTRACT, DATE, CAST to DATE, DATE_TRUNC, ...) uses the session "
+            "time zone instead"
+        }
+    )
