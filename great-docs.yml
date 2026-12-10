@@ -73,9 +73,10 @@ authors:
 
 reference:
   - title: Functions
-    desc: Run a query against mock data, rewrite it for downstream execution, or analyze it to see what the rewrite would do.
+    desc: Run a query against mock data or assert on its rows, rewrite it for downstream execution, or analyze it to see what the rewrite would do.
     contents:
       - run_mocked
+      - assert_query_result
       - render_mocked
       - analyze
 

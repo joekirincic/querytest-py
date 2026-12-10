@@ -2,6 +2,7 @@ from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _version
 
 from .api import render_mocked, run_mocked
+from .assertions import assert_query_result
 from .errors import (
     AmbiguousTypeError,
     ExecutionError,
@@ -60,6 +61,7 @@ __all__ = [
     "UnmockedTableError",
     "UnusedSchemaError",
     "analyze",
+    "assert_query_result",
     "render_mocked",
     "run_mocked",
 ]
