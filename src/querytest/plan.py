@@ -56,26 +56,56 @@ LARGE_MOCK_ROWS = 100_000
 class RewritePlan:
     """The result of analysing a query against a set of mocks.
 
-    Carries the facts a caller can act on — which tables were `mocked`,
-    which were left as `passthrough` (resolved against the real
-    connection), which mock keys were unused (`unused_mocks`: matched no
-    table) and which schema keys were unused (`unused_schemas`: no mock of
-    that name) — plus `to_sql`, which renders the rewritten statement.
+    `analyze` returns one; you don't construct it. It says which tables of the
+    query are mocked and which pass through to the real database, which mocks
+    and schemas went unused, and which CTEs `select_cte` can name, and renders
+    the rewritten statement with `to_sql`.
 
-    Names in all four sets are normalized qualified names, matching
-    `querytest.matching.normalize_table`.
-
-    `suggestions` maps each unused mock to the passthrough tables it was
-    probably meant for, as mock keys you could write: a table of the same
-    name, the same name ignoring case, or a name a few edits away
-    (``{"invoices": ("billing.invoices",)}`` when the query reads
-    ``billing.invoices``). Unused mocks with no suggestion are left out. The
-    strict-mode errors use it, and so does the plan's printed form, which
-    lists all of the above.
+    Table names in these sets are qualified names as the source dialect
+    resolves them: unquoted parts folded to its case (lower case for Postgres,
+    upper case for Snowflake), quoted parts as written, joined with dots, as
+    in ``"analytics.events"``. Printing a plan lists all of the above.
     """
 
-    def __init__(
-        self,
+    mocked: frozenset[str]
+    """Tables of the query that a mock replaces."""
+
+    passthrough: frozenset[str]
+    """Tables of the query with no mock, left to resolve against the database
+    the query runs on."""
+
+    unused_mocks: frozenset[str]
+    """Mock keys that match no table in the query, usually a typo. `strict=True`
+    raises `UnmockedTableError` for them."""
+
+    unused_schemas: frozenset[str]
+    """Schema keys with no mock of that name, so their types never apply.
+    `strict=True` raises `UnusedSchemaError` for them."""
+
+    cte_names: tuple[str, ...]
+    """The query's top-level CTEs, in declaration order: the names `select_cte`
+    accepts."""
+
+    suggestions: dict[str, tuple[str, ...]]
+    """For each unused mock, the tables of the query it was probably meant for,
+    as mock keys you could write: a table of the same name, the same name in
+    another case, or a name a few edits away. ``{"invoices":
+    ("billing.invoices",)}`` when the query reads ``billing.invoices``. Unused
+    mocks with no suggestion are left out. The strict-mode errors use it."""
+
+    _tree: exp.Expression
+    _mock_labels: dict[str, str]
+    _source_dialect: str
+    _norm_mocks: dict[str, Sequence[Mapping[str, Any]]]
+    _norm_schemas: dict[str, dict[str, exp.DataType]]
+    _mocked_order: list[str]
+    _render_cache: dict[tuple[str, str | None, bool], tuple[str, frozenset[str]]]
+    _gaps_cache: dict[str, frozenset[str]]
+    _warned_large: set[str]
+
+    @classmethod
+    def _create(
+        cls,
         tree: exp.Expression,
         source_dialect: str,
         norm_mocks: dict[str, Sequence[Mapping[str, Any]]],
@@ -84,7 +114,10 @@ class RewritePlan:
         passthrough: frozenset[str],
         cte_names: tuple[str, ...],
         mock_labels: dict[str, str] | None = None,
-    ) -> None:
+    ) -> RewritePlan:
+        # Not __init__: a plan comes from `analyze`, and the reference docs
+        # show a class's constructor arguments as its signature.
+        self = cls.__new__(cls)
         self._tree = tree
         # Normalized name -> the mock key as the user wrote it, for messages.
         self._mock_labels = mock_labels or {}
@@ -95,38 +128,33 @@ class RewritePlan:
         # `mocked` set is derived from it.
         self._mocked_order = mocked_order
 
-        self.mocked: frozenset[str] = frozenset(mocked_order)
-        self.passthrough: frozenset[str] = passthrough
-        self.unused_mocks: frozenset[str] = frozenset(norm_mocks) - self.mocked
+        self.mocked = frozenset(mocked_order)
+        self.passthrough = passthrough
+        self.unused_mocks = frozenset(norm_mocks) - self.mocked
         # Schema keys with no mock of that name: the type pin never applies.
-        self.unused_schemas: frozenset[str] = frozenset(norm_schemas) - frozenset(
-            norm_mocks
-        )
+        self.unused_schemas = frozenset(norm_schemas) - frozenset(norm_mocks)
         # Top-level CTE names a `select_cte` may target, in declaration order.
         # Normalized like every other identifier, so callers compare against
         # them the same way mocks match tables.
-        self.cte_names: tuple[str, ...] = cte_names
-        # Each unused mock -> the passthrough tables it was probably meant
-        # for, as mock keys you could write.
-        self.suggestions: dict[str, tuple[str, ...]] = mock_suggestions(
+        self.cte_names = cte_names
+        self.suggestions = mock_suggestions(
             self.unused_mocks, self.passthrough, source_dialect
         )
 
         # Rendered SQL + translation gaps, memoized per (target dialect,
         # select_cte, pretty).
-        self._render_cache: dict[
-            tuple[str, str | None, bool], tuple[str, frozenset[str]]
-        ] = {}
+        self._render_cache = {}
         # Gaps by target dialect, from the first whole-query render to reach
         # it. The generator reports the same constructs however it lays the SQL
         # out, so `translation_gaps` after a `to_sql(pretty=True)` need not
         # render the statement a second time. A `select_cte` render is not a
         # source: it drops the query's final SELECT, and with it any construct
         # the generator would have reported there.
-        self._gaps_cache: dict[str, frozenset[str]] = {}
+        self._gaps_cache = {}
         # Mocks already warned about as large, so a plan warns once per mock
         # however many times it is rendered.
-        self._warned_large: set[str] = set()
+        self._warned_large = set()
+        return self
 
     def __repr__(self) -> str:
         def show(names: Any) -> str:
@@ -172,39 +200,61 @@ class RewritePlan:
     ) -> str:
         """Render the rewritten, self-contained statement.
 
-        Builds the mock CTEs, splices them in, applies translation transforms
-        (e.g. integer division) for the target, and emits SQL in
-        `target_dialect` (defaulting to the source dialect). This is the place
-        to ask for another dialect explicitly: `render_mocked` renders only in
-        the source dialect, and `run_mocked` renders in the dialect of the
-        database it runs on. Safe to call repeatedly and with different
-        targets — the plan's own tree is left untouched. Raises the mock-shape
-        errors from `build_cte` if the mock rows can't be rendered.
+        Builds the mock CTEs, splices them in, and emits SQL in
+        `target_dialect`, applying querytest's translation fixes (such as
+        integer division) for it. This is the place to ask for another dialect
+        explicitly: `render_mocked` renders only in the source dialect, and
+        `run_mocked` renders in the dialect of the database it runs on. Safe to
+        call repeatedly and with different targets; the plan is not changed.
 
-        With `select_cte`, the outermost query is rewritten to return that
-        top-level CTE's rows (`SELECT * FROM <cte>`) instead of the query's own
-        final SELECT, keeping every CTE definition. Raises `UnknownCTEError` if
-        `select_cte` names no CTE in `cte_names`. This is a pure output rewrite:
-        it does not affect `translation_gaps`, which still cover the whole
-        query.
+        Parameters
+        ----------
+        target_dialect
+            The sqlglot dialect to render in. Defaults to the source dialect.
+        select_cte
+            Return the rows of this top-level CTE (``SELECT * FROM <cte>``)
+            instead of the query's final ``SELECT``, keeping every CTE
+            definition. This does not change `translation_gaps`, which cover
+            the whole query.
+        pretty
+            Format the SQL over multiple lines, for reading and for snapshot
+            diffs. The default is a single line.
 
-        With `pretty=True`, the SQL is formatted over multiple lines (sqlglot's
-        pretty generator), for reading and for snapshot diffs. The default is
-        a single line.
+        Returns
+        -------
+        str
+            The rewritten statement.
+
+        Raises
+        ------
+        UnknownCTEError
+            If `select_cte` names no CTE in `cte_names`.
+        MockShapeError, MissingSchemaError, AmbiguousTypeError
+            If the mock rows can't be rendered.
         """
         return self._render(target_dialect, select_cte, pretty)[0]
 
     def translation_gaps(self, target_dialect: str | None = None) -> frozenset[str]:
-        """Constructs that translating to `target_dialect` could not render
-        faithfully — the failure the `strict_translation` policy raises on.
+        """Constructs that may not keep their meaning in `target_dialect`.
 
-        Two kinds: integer divisions querytest could not prove integer (left
-        as-is), and the messages sqlglot's generator gives for constructs it
-        says may not keep their meaning in the target (e.g. "RANDOM with seed
-        is not supported in DuckDB"), which are returned here instead of being
-        logged. Target-specific: empty when source and target are the same
-        dialect. Independent of any `select_cte`: gaps cover the whole query,
-        including unselected CTEs."""
+        These are what `strict_translation` raises on. There are two kinds:
+        integer divisions querytest could not prove integer (left as they are),
+        and the messages sqlglot gives for constructs it says may not keep
+        their meaning in the target, such as "RANDOM with seed is not
+        supported in DuckDB", which are returned here instead of being logged.
+        The gaps cover the whole query, whatever `select_cte` a render uses.
+
+        Parameters
+        ----------
+        target_dialect
+            The sqlglot dialect to translate to. Defaults to the source
+            dialect, for which there are no gaps.
+
+        Returns
+        -------
+        frozenset[str]
+            One description per construct; empty when nothing is in doubt.
+        """
         gaps = self._gaps_cache.get(target_dialect or self._source_dialect)
         if gaps is not None:
             return gaps
@@ -471,26 +521,51 @@ def analyze(
 ) -> RewritePlan:
     """Analyse `sql` against `mocks`, returning a `RewritePlan`.
 
-    Parses the query, discovers its real-table references, and matches them
-    against the mocks. Does not build the mock CTEs — that happens lazily in
-    `RewritePlan.to_sql` — so analysis never fails on a mock value that can't
-    be rendered. It raises, always with a `QuerytestError`:
+    Parses the query, finds its real-table references and matches them
+    against the mocks. The mock CTEs are built later, by
+    `RewritePlan.to_sql`, so a mock value that can't be rendered doesn't fail
+    the analysis.
 
-    - `InvalidArgumentError` if `sql` isn't a string or `source_dialect`
-      isn't a sqlglot dialect (the message suggests the nearest names);
-    - `InvalidMocksError` if `mocks` isn't a dict of lists of row dicts, and
-      `MockShapeError` if a row's column name isn't a non-empty string;
-    - `InvalidSchemasError` if `schemas` isn't a dict, and its subclass
-      `SchemaTypeError` if a `schemas` entry isn't a SQL type;
-    - `MockKeyError` if a key of `mocks` or `schemas` isn't exactly one table
-      name, or two keys of one argument normalize to the same name;
-    - `ParseError` if `sql` can't be parsed, and `MultipleStatementsError` if
-      it holds more than one statement.
+    Parameters
+    ----------
+    sql
+        One SQL statement, in `source_dialect`.
+    mocks
+        Rows for each table to replace, keyed by the table's name as the query
+        writes it, such as ``"analytics.events"``.
+    source_dialect
+        The sqlglot dialect `sql` is written in.
+    schemas
+        Column types for mocked tables, keyed like `mocks`: a `SqlglotType`
+        member, a sqlglot ``exp.DataType``, or a type string read in
+        `source_dialect`. Types with parameters (``"DECIMAL(18, 2)"``,
+        ``"VARCHAR(10)"``, ``"INT[]"``) are cast to as given.
 
-    A schema type is a `SqlglotType` member, a sqlglot ``exp.DataType``, or a
-    type string read in `source_dialect` — the last two may carry parameters
-    (``"DECIMAL(18, 2)"``, ``"VARCHAR(10)"``, ``"INT[]"``), emitted in the CAST
-    as given.
+    Returns
+    -------
+    RewritePlan
+        What the rewrite would do, and the rewritten SQL on request.
+
+    Raises
+    ------
+    InvalidArgumentError
+        If `sql` isn't a string or `source_dialect` isn't a dialect name; the
+        message suggests the nearest names.
+    InvalidMocksError
+        If `mocks` isn't a mapping of table names to sequences of rows.
+    MockShapeError
+        If a row's column name isn't a non-empty string.
+    InvalidSchemasError
+        If `schemas` isn't a mapping of table names to column types.
+    SchemaTypeError
+        If a `schemas` entry isn't a SQL type.
+    MockKeyError
+        If a key of `mocks` or `schemas` isn't exactly one table name, or two
+        keys of one argument name the same table.
+    ParseError
+        If `sql` can't be parsed in `source_dialect`.
+    MultipleStatementsError
+        If `sql` holds more than one statement.
     """
     check_sql(sql, mocks)
     check_mocks(mocks)
@@ -545,7 +620,7 @@ def analyze(
         if len(matches) == 1:
             _mark_qualified_column(column, matches.pop())
 
-    return RewritePlan(
+    return RewritePlan._create(
         tree,
         source_dialect,
         norm_mocks,
