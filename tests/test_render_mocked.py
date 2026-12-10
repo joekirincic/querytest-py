@@ -98,15 +98,15 @@ def test_strict_mode_raises_on_dead_mock() -> None:
         )
 
 
-def test_target_dialect_transpile() -> None:
-    # Postgres-source rewritten to SQLite target. The mock CTE renders the
+def test_to_sql_transpiles_to_another_dialect() -> None:
+    # Postgres-source rewritten to SQLite, through the plan: render_mocked
+    # itself only renders in the source dialect. The mock CTE renders the
     # same; the rest of the query is transpiled.
-    out = render_mocked(
+    out = analyze(
         "SELECT user_id FROM events",
         {"events": [{"user_id": 1}]},
         source_dialect="postgres",
-        target_dialect="sqlite",
-    )
+    ).to_sql("sqlite")
     ctes, _ = _parsed(out, dialect="sqlite")
     assert _mangle("events") in ctes
 
