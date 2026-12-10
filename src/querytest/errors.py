@@ -78,6 +78,32 @@ class PassthroughError(QuerytestError):
         return (_rebuild, (type(self), str(self), {"passthrough": self.passthrough}))
 
 
+class ExecutionError(QuerytestError):
+    """Raised by `run_mocked` when the database rejects the rewritten query.
+
+    The message is the database's own, with querytest's internal mock CTE
+    names (``__qt_mock__orders``) translated back to your table names, plus a
+    hint where querytest can give one: a column no mock has, a function from
+    another dialect, a missing passthrough table, a value that can't be cast.
+    The driver's exception is ``__cause__``. The rewritten SQL is also added
+    as a note, so tracebacks and pytest failures show it.
+
+    Attributes:
+        sql: the rewritten SQL that failed.
+        hint: the hints, possibly empty.
+    """
+
+    def __init__(
+        self, message: str, *, sql: str | None = None, hint: tuple[str, ...] = ()
+    ) -> None:
+        super().__init__(message)
+        self.sql = sql
+        self.hint = hint
+
+    def __reduce__(self):  # keep the attributes through pickling
+        return (_rebuild, (type(self), str(self), {"sql": self.sql, "hint": self.hint}))
+
+
 class AmbiguousTypeError(QuerytestError):
     """Raised when a mock value can't render as a SQL literal without a schema.
 

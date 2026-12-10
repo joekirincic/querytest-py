@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import warnings
 from typing import Any
@@ -7,6 +8,7 @@ from typing import Any
 from sqlglot.dialects.dialect import Dialect
 
 from ._engines import engine as _engine
+from ._execution import ExecutionInfo, execution_error
 from ._suggest import (
     describe_mock_suggestions,
     describe_with_suggestions,
@@ -19,9 +21,12 @@ from .errors import (
     UnmockedTableError,
     UnusedSchemaError,
 )
-from .execute import execute as _execute
+from .execute import connect as _connect
+from .execute import run as _run
 from .plan import RewritePlan, analyze
 from .types import SchemaType
+
+_log = logging.getLogger("querytest")
 
 
 def _guard_strict(plan: RewritePlan, strict: bool) -> None:
@@ -204,8 +209,11 @@ def run_mocked(
     leave unmocked pass through to `connection` unchanged; with no
     `connection` there is nothing for them to resolve against, so a query
     reading a table with no mock raises `PassthroughError` before it runs.
-    With `pretty=True`, the executed SQL is formatted over multiple lines
-    (useful in driver logs).
+    If the database rejects the rewritten query, raises `ExecutionError`,
+    which carries the SQL as `sql` and the driver's exception as
+    ``__cause__``. The SQL about to run is also logged at DEBUG level on the
+    ``querytest`` logger. With `pretty=True`, the executed SQL is formatted
+    over multiple lines (useful in driver logs).
     """
     # analyze first: it checks every argument, source_dialect included.
     plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
@@ -216,4 +224,15 @@ def run_mocked(
     if where is not None and not strict_translation:
         _warn_translation_gaps(plan, source_dialect, target, where)
     _guard_passthrough(plan, connection)
-    return _execute(sql_out, connection)
+    conn = _connect(connection)
+    _log.debug("run_mocked SQL (%s):\n%s", target, sql_out)
+    try:
+        return _run(sql_out, conn)
+    except Exception as e:
+        info = ExecutionInfo(
+            mock_columns=plan._mock_columns(),
+            passthrough=sorted(plan.passthrough),
+            source_dialect=source_dialect,
+            target_dialect=target,
+        )
+        raise execution_error(e, sql_out, info) from e

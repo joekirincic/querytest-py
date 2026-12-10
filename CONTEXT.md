@@ -201,6 +201,14 @@ name a few edits away (none for names of three characters or fewer, one for
 up to five, else two). For an unused schema key, the mock keys a few edits
 away. The rules are the R package's.
 
+**Execution error** — the database rejecting the rewritten query in
+`run_mocked`: `ExecutionError`, carrying the SQL as `sql`, the driver's
+exception as `__cause__`, and **hints**, said only where querytest can be sure
+(a column no mock has, a function from another dialect, a passthrough table the
+connection lacks, a value that can't be cast). Mock CTE names in the database's
+message are translated back to table names. Opening the default connection is
+not part of execution: its errors are not wrapped.
+
 **Passthrough error** — `run_mocked` with no `connection` runs on an empty
 in-memory DuckDB database, where a passthrough table can never resolve, so it
 raises `PassthroughError` naming the tables (and suggestions) before running.

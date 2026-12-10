@@ -188,6 +188,29 @@ real tables to resolve against it is a supported workflow. With no
 real table exists, so a table with no mock raises `PassthroughError` before
 anything runs.
 
+## Seeing the SQL that ran
+
+When the database rejects the rewritten query, `run_mocked` raises
+`ExecutionError`. Its message is the database's, with querytest's internal
+mock CTE names translated back to your table names, plus a hint where
+querytest can give one (a column no mock has, a function from another
+dialect). The rewritten SQL is the error's `sql` attribute and is shown with
+the traceback, so a failing test's output includes it; the driver's own
+exception is `__cause__`.
+
+`run_mocked` also logs the SQL it is about to run at DEBUG level on the
+`querytest` logger. To see it for every failing test, including one whose
+rows are simply wrong, turn that logger up in your `conftest.py`; pytest then
+prints it under "Captured log call":
+
+```python
+import logging
+
+logging.getLogger("querytest").setLevel(logging.DEBUG)
+```
+
+Pass `pretty=True` to `run_mocked` to log it over multiple lines.
+
 ## Errors
 
 Every error querytest raises is a `QuerytestError`, so one `except` clause
@@ -196,8 +219,9 @@ class: `ParseError` for SQL that doesn't parse, `InvalidArgumentError` for an
 unknown dialect (with a suggestion: `"pg"` gives *Did you mean "postgres"?*),
 `InvalidMocksError` and `InvalidSchemasError` for containers of the wrong
 shape, `UnsupportedColumnError` for a mock value querytest can't write as
-SQL, and `PassthroughError` for a table with no mock when there is no
-connection. The R package raises the same classes, as `querytest_parse_error` and so
+SQL, `PassthroughError` for a table with no mock when there is no
+connection, and `ExecutionError` when the database rejects the rewritten
+query. The R package raises the same classes, as `querytest_parse_error` and so
 on.
 
 ## How it works
