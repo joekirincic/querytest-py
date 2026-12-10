@@ -160,7 +160,7 @@ break).
   PyMySQL) querytest writes each `%` in a mock value as `%%`, so the driver
   doesn't misread it. Without `params`, `execute` is called with the SQL
   alone, as before. (#30)
-- `docs/adr/0002-bind-parameters.md` records how parameters and
+- `docs/adr/0005-bind-parameters.md` records how parameters and
   placeholders are handled.
 - `TranslationGapWarning` (a `UserWarning`): when `run_mocked` translated a
   query to the dialect of the database it runs on and the translation left
