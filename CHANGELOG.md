@@ -160,6 +160,12 @@ break).
   `Decimal('0.3')` rather than the float Python would give. Floats are now
   written as `CAST(0.1 AS DOUBLE)`, and a NaN or infinite float needs no
   schema entry. (#41)
+- **querytest needs sqlglot 30.25.0 or later** (was 30.7.0). Older versions
+  rendered a `TIMESTAMP` mock for SQLite as `CAST(... AS TIMESTAMP)`, which
+  SQLite reads as a number, so `DATE()` of `2024-03-01 08:00:00` gave
+  `-4707-06-09`; and before 30.24.0 sqlglot's own integer division to DuckDB
+  rounded instead of truncating. CI now also tests every dependency at its
+  floor. (#29)
 
 ### Fixed
 
