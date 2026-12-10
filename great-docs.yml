@@ -111,6 +111,7 @@ reference:
       - InvalidSchemasError
       - UnsupportedColumnError
       - PassthroughError
+      - ExecutionError
       - LargeMockWarning
       - TranslationGapWarning
 
@@ -121,6 +122,13 @@ reference:
 #   toc: true                  # Show table of contents (default: true)
 #   toc-depth: 2               # TOC heading depth (default: 2)
 #   toc-title: On this page    # TOC title (default: "On this page")
+
+# Agent Skill
+# -----------
+# A hand-written SKILL.md instead of the generated one, whose install line is
+# a bare `pip install querytest` (the quick start needs the duckdb extra).
+skill:
+  file: docs/skill/SKILL.md
 
 # Jupyter Kernel
 # --------------

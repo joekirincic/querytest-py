@@ -57,8 +57,9 @@ class UnusedSchemaError(QuerytestError):
 
 
 class PassthroughError(QuerytestError):
-    """Raised by `run_mocked` with no `connection` when the query reads a
-    table that has no mock.
+    """Raised by `run_mocked` when a table has no mock and there is no connection.
+
+    The query reads a table that has no mock, and no `connection` was given.
 
     With no `connection` the query runs on an empty in-memory DuckDB
     database, where a passthrough table can never resolve, so querytest
@@ -76,6 +77,32 @@ class PassthroughError(QuerytestError):
 
     def __reduce__(self):  # keep the attributes through pickling
         return (_rebuild, (type(self), str(self), {"passthrough": self.passthrough}))
+
+
+class ExecutionError(QuerytestError):
+    """Raised by `run_mocked` when the database rejects the rewritten query.
+
+    The message is the database's own, with querytest's internal mock CTE
+    names (``__qt_mock__orders``) translated back to your table names, plus a
+    hint where querytest can give one: a column no mock has, a function from
+    another dialect, a missing passthrough table, a value that can't be cast.
+    The driver's exception is ``__cause__``. The rewritten SQL is also added
+    as a note, so tracebacks and pytest failures show it.
+
+    Attributes:
+        sql: the rewritten SQL that failed.
+        hint: the hints, possibly empty.
+    """
+
+    def __init__(
+        self, message: str, *, sql: str | None = None, hint: tuple[str, ...] = ()
+    ) -> None:
+        super().__init__(message)
+        self.sql = sql
+        self.hint = hint
+
+    def __reduce__(self):  # keep the attributes through pickling
+        return (_rebuild, (type(self), str(self), {"sql": self.sql, "hint": self.hint}))
 
 
 class AmbiguousTypeError(QuerytestError):
@@ -113,8 +140,7 @@ class LargeMockWarning(UserWarning):
 
 
 class TranslationGapWarning(UserWarning):
-    """Warns that `run_mocked` translated a query to the dialect of the
-    database it runs on, and the translation left gaps.
+    """Warns that `run_mocked` translated a query and the translation left gaps.
 
     `run_mocked` renders in the dialect of the engine it can identify from the
     connection (DuckDB with no `connection` or a DuckDB connection, SQLite for
@@ -316,8 +342,10 @@ class UnknownCTEError(QuerytestError):
 
 
 class UnfaithfulTranslationError(QuerytestError):
-    """Raised under strict_translation when a construct can't be translated to
-    the target dialect faithfully.
+    """Raised under `strict_translation` when a translation would not be faithful.
+
+    A construct of the query can't be translated to the target dialect
+    without possibly changing its meaning.
 
     For example an integer division whose operands can't be proven integer, so
     a bare `/` might silently switch from integer to float division. Inspect
