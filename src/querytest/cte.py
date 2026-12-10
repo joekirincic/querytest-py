@@ -14,9 +14,9 @@ from .errors import (
     MockTooLargeError,
     UnsupportedColumnError,
 )
-from .types import SqlglotType
+from .types import QueryTestType
 
-ColumnType = SqlglotType | exp.DataType
+ColumnType = QueryTestType | exp.DataType
 
 
 # `.meta` key marking a CTE that `build_cte` built, so type inference can find

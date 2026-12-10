@@ -27,7 +27,7 @@ from .errors import (
     UnusedSchemaError,
 )
 from .plan import RewritePlan, analyze
-from .types import SchemaType, SqlglotType
+from .types import QueryTestType, SchemaType
 
 try:
     # One source of truth: the version in pyproject.toml, via package metadata.
@@ -53,7 +53,7 @@ __all__ = [
     "RewritePlan",
     "SchemaType",
     "SchemaTypeError",
-    "SqlglotType",
+    "QueryTestType",
     "TranslationGapWarning",
     "UnfaithfulTranslationError",
     "UnsupportedColumnError",

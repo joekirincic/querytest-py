@@ -6,7 +6,7 @@ import math
 import pytest
 from sqlglot import exp
 
-from querytest import SqlglotType, render_mocked
+from querytest import QueryTestType, render_mocked
 from querytest.cte import _encode_column, build_cte
 from querytest.errors import AmbiguousTypeError
 
@@ -16,17 +16,17 @@ from querytest.errors import AmbiguousTypeError
 
 
 def test_enum_has_common_types() -> None:
-    assert SqlglotType.BIGINT
-    assert SqlglotType.TEXT
-    assert SqlglotType.BOOLEAN
-    assert SqlglotType.DATE
+    assert QueryTestType.BIGINT
+    assert QueryTestType.TEXT
+    assert QueryTestType.BOOLEAN
+    assert QueryTestType.DATE
 
 
 def test_first_row_cast_per_dialect() -> None:
     cte = build_cte(
         "t",
         [{"id": 1}, {"id": 2}],
-        schema={"id": SqlglotType.BIGINT},
+        schema={"id": QueryTestType.BIGINT},
     )
     pg = cte.sql(dialect="postgres")
     sl = cte.sql(dialect="sqlite")
@@ -48,7 +48,7 @@ def test_unsupported_value_with_schema_works() -> None:
     cte = build_cte(
         "t",
         [{"d": datetime.date(2020, 1, 1)}],
-        schema={"d": SqlglotType.DATE},
+        schema={"d": QueryTestType.DATE},
     )
     sql = cte.sql(dialect="postgres")
     assert "CAST('2020-01-01' AS DATE)" in sql
@@ -58,7 +58,7 @@ def test_partial_schema_infers_remaining_columns() -> None:
     cte = build_cte(
         "t",
         [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}],
-        schema={"id": SqlglotType.BIGINT},
+        schema={"id": QueryTestType.BIGINT},
     )
     sql = cte.sql(dialect="postgres")
     assert "CAST(1 AS BIGINT) AS id" in sql
@@ -73,7 +73,7 @@ def test_partial_schema_with_unsupported_value_in_unschemaed_col_errors() -> Non
         build_cte(
             "t",
             [{"id": 1, "d": datetime.date(2020, 1, 1)}],
-            schema={"id": SqlglotType.BIGINT},
+            schema={"id": QueryTestType.BIGINT},
         )
 
 
@@ -84,7 +84,7 @@ def test_encode_column_casts_every_row() -> None:
     # Every value is CAST to the target type. Casting only the first row let
     # DuckDB widen the UNION column to VARCHAR when later rows rendered as string
     # literals — see test_run_mocked_duckdb.test_multi_row_typed_column_keeps_type.
-    exprs = _encode_column([1, 2, 3], SqlglotType.BIGINT)
+    exprs = _encode_column([1, 2, 3], QueryTestType.BIGINT)
     assert all(isinstance(e, exp.Cast) for e in exprs)
     assert exprs[0].sql(dialect="postgres") == "CAST(1 AS BIGINT)"
     assert exprs[1].sql(dialect="postgres") == "CAST(2 AS BIGINT)"
@@ -111,7 +111,7 @@ def test_encode_column_no_type_unrenderable_raises() -> None:
 
 def test_encode_column_coerces_wider_inputs_under_type() -> None:
     exprs = _encode_column(
-        [datetime.date(2020, 1, 1), datetime.date(2021, 1, 1)], SqlglotType.DATE
+        [datetime.date(2020, 1, 1), datetime.date(2021, 1, 1)], QueryTestType.DATE
     )
     # Both rows CAST — the string literal is pinned to DATE on every branch.
     assert exprs[0].sql(dialect="postgres") == "CAST('2020-01-01' AS DATE)"
@@ -120,13 +120,13 @@ def test_encode_column_coerces_wider_inputs_under_type() -> None:
 
 def test_encode_column_single_none_is_typed_null() -> None:
     # The empty-table cell: one synthetic NULL row, cast to pin the type.
-    exprs = _encode_column([None], SqlglotType.DATE)
+    exprs = _encode_column([None], QueryTestType.DATE)
     assert len(exprs) == 1
     assert exprs[0].sql(dialect="postgres") == "CAST(NULL AS DATE)"
 
 
 def test_encode_column_empty_values_is_empty() -> None:
-    assert _encode_column([], SqlglotType.BIGINT) == []
+    assert _encode_column([], QueryTestType.BIGINT) == []
     assert _encode_column([], None) == []
 
 
@@ -159,7 +159,7 @@ def test_non_finite_float_with_schema_casts_a_string(
     cte = build_cte(
         "t",
         [{"x": v} for v in NON_FINITE],
-        schema={"x": SqlglotType.DOUBLE},
+        schema={"x": QueryTestType.DOUBLE},
         dialect=dialect,
     )
     casts = [c.this.sql(dialect) for c in cte.find_all(exp.Cast)]
@@ -172,7 +172,7 @@ def test_infinity_on_sqlite_overflows_a_numeric_literal() -> None:
     cte = build_cte(
         "t",
         [{"x": float("inf")}, {"x": float("-inf")}],
-        schema={"x": SqlglotType.DOUBLE},
+        schema={"x": QueryTestType.DOUBLE},
         dialect="sqlite",
     )
     casts = [c.this.sql("sqlite") for c in cte.find_all(exp.Cast)]
@@ -186,7 +186,7 @@ def test_nan_on_sqlite_raises() -> None:
         build_cte(
             "t",
             [{"x": float("nan")}],
-            schema={"x": SqlglotType.DOUBLE},
+            schema={"x": QueryTestType.DOUBLE},
             dialect="sqlite",
         )
 

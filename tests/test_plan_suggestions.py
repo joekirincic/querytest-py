@@ -13,7 +13,7 @@ import pytest
 from querytest import (
     PassthroughError,
     QuerytestError,
-    SqlglotType,
+    QueryTestType,
     UnmockedTableError,
     UnusedSchemaError,
     analyze,
@@ -105,7 +105,7 @@ def test_repr_lists_unused_schemas_with_suggestions() -> None:
         "SELECT * FROM orders",
         {"orders": [{"id": 1}]},
         "postgres",
-        schemas={"ordrs": {"id": SqlglotType.INT}, "zz": {"id": SqlglotType.INT}},
+        schemas={"ordrs": {"id": QueryTestType.INT}, "zz": {"id": QueryTestType.INT}},
     )
 
     assert repr(plan) == (
@@ -157,7 +157,7 @@ def test_unused_schema_error_suggests_the_mock() -> None:
             "SELECT * FROM orders",
             {"orders": [{"id": 1}]},
             "postgres",
-            schemas={"ordrs": {"id": SqlglotType.INT}},
+            schemas={"ordrs": {"id": QueryTestType.INT}},
         )
 
     assert "`ordrs` (did you mean `orders`?)" in str(excinfo.value)

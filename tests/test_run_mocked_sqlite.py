@@ -7,7 +7,13 @@ from typing import Any
 
 import pytest
 
-from querytest import MockTooLargeError, SqlglotType, analyze, render_mocked, run_mocked
+from querytest import (
+    MockTooLargeError,
+    QueryTestType,
+    analyze,
+    render_mocked,
+    run_mocked,
+)
 
 
 def test_sqlite_connection() -> None:
@@ -38,7 +44,7 @@ def test_sqlite_with_schema_cast() -> None:
             ],
         },
         schemas={
-            "users": {"id": SqlglotType.INT, "name": SqlglotType.TEXT},
+            "users": {"id": QueryTestType.INT, "name": QueryTestType.TEXT},
         },
         source_dialect="sqlite",
         connection=conn,
@@ -51,7 +57,7 @@ def test_sqlite_infinity_with_schema() -> None:
     rows = run_mocked(
         "SELECT i, x FROM t ORDER BY i",
         mocks={"t": [{"i": 1, "x": float("inf")}, {"i": 2, "x": float("-inf")}]},
-        schemas={"t": {"x": SqlglotType.DOUBLE}},
+        schemas={"t": {"x": QueryTestType.DOUBLE}},
         source_dialect="sqlite",
         connection=conn,
     )
