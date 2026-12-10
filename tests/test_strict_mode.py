@@ -40,11 +40,22 @@ def test_strict_passes_when_all_mocks_used() -> None:
     assert "__qt_mock__a" in out and "__qt_mock__b" in out
 
 
-def test_default_does_not_raise_on_dead_mock() -> None:
+def test_strict_is_the_default() -> None:
+    # #28: strict by default, as in the R package.
+    with pytest.raises(UnmockedTableError):
+        render_mocked(
+            "SELECT * FROM a",
+            {"a": [{"x": 1}], "b": [{"y": 1}]},
+            source_dialect="postgres",
+        )
+
+
+def test_strict_false_allows_a_dead_mock() -> None:
     out = render_mocked(
         "SELECT * FROM a",
         {"a": [{"x": 1}], "b": [{"y": 1}]},
         source_dialect="postgres",
+        strict=False,
     )
     assert "__qt_mock__a" in out
 
@@ -81,8 +92,19 @@ def test_unused_schema_is_allowed_without_strict() -> None:
         {"a": [{"x": 1}]},
         source_dialect="postgres",
         schemas={"typo": {"x": SqlglotType.INT}},
+        strict=False,
     )
     assert "__qt_mock__a" in out
+
+
+def test_unused_schema_raises_by_default() -> None:
+    with pytest.raises(UnusedSchemaError):
+        render_mocked(
+            "SELECT * FROM a",
+            {"a": [{"x": 1}]},
+            source_dialect="postgres",
+            schemas={"typo": {"x": SqlglotType.INT}},
+        )
 
 
 @pytest.mark.parametrize("fn", [render_mocked, run_mocked])
@@ -96,5 +118,8 @@ def test_strict_raises_on_unused_schema(fn) -> None:
             strict=True,
         )
     assert str(excinfo.value) == (
-        "strict mode: schema keys with no mock of that name: b, typo"
+        "strict mode: `schemas` keys that matched no mock: `b`, `typo`. With "
+        "strict=False, schemas for tables you did not mock are allowed, so one "
+        "shared schema dict can be passed whole."
     )
+    assert excinfo.value.unused == ("b", "typo")

@@ -27,15 +27,16 @@ dynamic: true
 
 # Logo & Favicon
 # ---------------
-# Point to a single logo file (replaces the text title in the navbar):
-# logo: assets/logo.svg
-#
-# For light/dark variants:
-# logo:
-#   light: assets/logo-light.svg
-#   dark: assets/logo-dark.svg
-#
-# To show the text title alongside the logo, add: show_title: true
+# The hex sticker sits in the navbar next to the text title. The favicon is
+# generated from it.
+logo:
+  light: assets/logo.svg
+  dark: assets/logo.svg
+  show_title: true
+
+# The README already carries the sticker beside its title, so the landing
+# page skips the hero banner that a logo would otherwise switch on.
+hero: false
 
 # Author Information
 # ------------------
@@ -104,6 +105,12 @@ reference:
       - UnusedSchemaError
       - UnknownCTEError
       - UnfaithfulTranslationError
+      - ParseError
+      - InvalidArgumentError
+      - InvalidMocksError
+      - InvalidSchemasError
+      - UnsupportedColumnError
+      - PassthroughError
       - LargeMockWarning
       - TranslationGapWarning
 
