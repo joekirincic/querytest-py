@@ -4,22 +4,28 @@ from importlib.metadata import version as _version
 from .api import render_mocked, run_mocked
 from .errors import (
     AmbiguousTypeError,
+    InvalidArgumentError,
+    InvalidMocksError,
+    InvalidSchemasError,
     LargeMockWarning,
     MissingSchemaError,
     MockKeyError,
     MockShapeError,
     MockTooLargeError,
     MultipleStatementsError,
+    ParseError,
+    PassthroughError,
     QuerytestError,
     SchemaTypeError,
     TranslationGapWarning,
     UnfaithfulTranslationError,
     UnknownCTEError,
     UnmockedTableError,
+    UnsupportedColumnError,
     UnusedSchemaError,
 )
 from .plan import RewritePlan, analyze
-from .types import SchemaType, SqlglotType
+from .types import QueryTestType, SchemaType
 
 try:
     # One source of truth: the version in pyproject.toml, via package metadata.
@@ -29,19 +35,25 @@ except PackageNotFoundError:  # running from a source tree that isn't installed
 
 __all__ = [
     "AmbiguousTypeError",
+    "InvalidArgumentError",
+    "InvalidMocksError",
+    "InvalidSchemasError",
     "LargeMockWarning",
     "MissingSchemaError",
     "MockKeyError",
     "MockShapeError",
     "MockTooLargeError",
     "MultipleStatementsError",
+    "ParseError",
+    "PassthroughError",
     "QuerytestError",
     "RewritePlan",
     "SchemaType",
     "SchemaTypeError",
-    "SqlglotType",
+    "QueryTestType",
     "TranslationGapWarning",
     "UnfaithfulTranslationError",
+    "UnsupportedColumnError",
     "UnknownCTEError",
     "UnmockedTableError",
     "UnusedSchemaError",

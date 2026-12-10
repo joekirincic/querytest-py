@@ -11,14 +11,14 @@ from __future__ import annotations
 import pytest
 
 from querytest import (
-    SqlglotType,
+    QueryTestType,
     UnfaithfulTranslationError,
     analyze,
     render_mocked,
     run_mocked,
 )
 
-INT = {"t": {"a": SqlglotType.INT, "b": SqlglotType.INT}}
+INT = {"t": {"a": QueryTestType.INT, "b": QueryTestType.INT}}
 
 
 def _run(sql, mocks, schemas=None):
@@ -50,7 +50,7 @@ def test_integer_division_truncates_toward_zero_on_negatives() -> None:
 
 
 def test_float_division_not_rewritten() -> None:
-    schemas = {"t": {"a": SqlglotType.DOUBLE, "b": SqlglotType.INT}}
+    schemas = {"t": {"a": QueryTestType.DOUBLE, "b": QueryTestType.INT}}
     out = analyze(
         "SELECT a / b AS c FROM t",
         {"t": [{"a": 7.0, "b": 2}]},
@@ -205,7 +205,7 @@ def test_mock_column_gap_matches_the_literal_gap() -> None:
         "SELECT EXTRACT(epoch FROM o.ts) AS e FROM (SELECT ts FROM t) AS o",
         {"t": [{"ts": "2024-01-01 00:00:00+00"}]},
         source_dialect="postgres",
-        schemas={"t": {"ts": SqlglotType.TIMESTAMPTZ}},
+        schemas={"t": {"ts": QueryTestType.TIMESTAMPTZ}},
     )
     assert mocked.translation_gaps("duckdb") == literal.translation_gaps("duckdb")
 

@@ -8,9 +8,9 @@ from collections.abc import Mapping, Sequence
 from typing import Any, TypedDict, assert_type
 
 from querytest import (
+    QueryTestType,
     RewritePlan,
     SchemaType,
-    SqlglotType,
     analyze,
     render_mocked,
     run_mocked,
@@ -24,7 +24,7 @@ class Order(TypedDict):
 
 ORDERS: list[Order] = [{"id": 1, "amount": "19.99"}]
 SCHEMAS: dict[str, dict[str, SchemaType]] = {
-    "orders": {"id": SqlglotType.INT, "amount": "NUMERIC(18, 2)"}
+    "orders": {"id": QueryTestType.INT, "amount": "NUMERIC(18, 2)"}
 }
 READ_ONLY: Mapping[str, Sequence[Mapping[str, object]]] = {"orders": ORDERS}
 

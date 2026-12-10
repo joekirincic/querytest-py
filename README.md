@@ -1,5 +1,7 @@
 # querytest
 
+<img src="https://raw.githubusercontent.com/joekirincic/querytest-py/main/assets/logo.png" align="right" height="139" alt="" />
+
 Unit-test SQL queries by replacing real table references with CTEs built
 from Python-supplied mock data. The rewritten query is self-contained, so
 it runs against any DB-API connection — or just gets handed off to your
@@ -99,17 +101,17 @@ does not change it.
 
 Without a schema, each mock value is emitted as a bare literal and the engine
 infers its type. Pass `schemas` to pin a column's type: every value is then
-wrapped in a `CAST`. A type is a `SqlglotType` member, a sqlglot
-`exp.DataType`, or a type string read in `source_dialect`, so parameterized
-types copied from `information_schema` work as written:
+wrapped in a `CAST`. A type is a type string read in `source_dialect`, so
+parameterized types copied from `information_schema` work as written, or a
+`QueryTestType` member:
 
 ```python
-from querytest import SqlglotType, run_mocked
+from querytest import QueryTestType, run_mocked
 
 run_mocked(
     "SELECT amount, placed_on FROM orders",
     mocks={"orders": [{"amount": "19.99", "placed_on": "2024-01-31"}]},
-    schemas={"orders": {"amount": "NUMERIC(18, 2)", "placed_on": SqlglotType.DATE}},
+    schemas={"orders": {"amount": "NUMERIC(18, 2)", "placed_on": QueryTestType.DATE}},
     source_dialect="postgres",
 )
 ```
@@ -187,12 +189,44 @@ plan.passthrough   # frozenset({'dim_date'})  — runs against the real connecti
 plan.unused_mocks  # frozenset()              — no dead mock keys
 ```
 
-`plan.unused_schemas` likewise lists schema keys with no mock of that name.
-Pass `strict=True` to `run_mocked` or `render_mocked` to turn an unused mock into an
-`UnmockedTableError`, and an unused schema into an `UnusedSchemaError`, instead
-of a silently wrong result. Passthrough tables are
-always allowed — leaving real tables to resolve against your connection is a
-supported workflow, not an error.
+`plan.unused_schemas` likewise lists schema keys with no mock of that name, and
+`plan.suggestions` maps each unused mock to the table it was probably meant
+for. Printing the plan shows all of it:
+
+```python
+from querytest import analyze
+
+analyze("SELECT * FROM billing.invoices", {"invoices": [{"a": 1}]}, "postgres")
+# <RewritePlan> source dialect: postgres
+# ! unused mocks: invoices
+#   These mock keys matched no table in the query. Usually a typo.
+#   mock `invoices` matched no table; did you mean `billing.invoices`?
+#   mocked:       (none)
+#   passthrough:  billing.invoices
+#   CTEs:         (none)
+```
+
+`run_mocked` and `render_mocked` are strict by default: an unused mock raises
+`UnmockedTableError` and an unused schema `UnusedSchemaError`, each naming what
+it was probably meant for, instead of giving a silently wrong result. Pass
+`strict=False` to allow them, say to pass one shared fixture dict to many
+tests. Passthrough tables are allowed when you pass a `connection`: leaving
+real tables to resolve against it is a supported workflow. With no
+`connection`, the query runs on an empty in-memory DuckDB database where no
+real table exists, so a table with no mock raises `PassthroughError` before
+anything runs.
+
+## Errors
+
+Every error querytest raises is a `QuerytestError`, so one `except` clause
+catches every failure querytest can explain. Malformed input gets a specific
+class: `ParseError` for SQL that doesn't parse, `InvalidArgumentError` for an
+unknown dialect (with a suggestion: `"pg"` gives *Did you mean "postgres"?*),
+`InvalidMocksError` and `InvalidSchemasError` for containers of the wrong
+shape, `UnsupportedColumnError` for a mock value querytest can't write as
+SQL, and `PassthroughError` for a table with no mock when there is no
+connection. The R package raises the same classes, as `querytest_parse_error` and so
+on.
 
 ## How it works
 

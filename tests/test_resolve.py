@@ -4,7 +4,7 @@ import datetime
 
 import pytest
 
-from querytest import SqlglotType
+from querytest import QueryTestType
 from querytest.cte import Column, resolve_mock
 from querytest.errors import MissingSchemaError, MockShapeError
 
@@ -33,7 +33,7 @@ def test_partial_schema_unschemaed_all_null_still_errors() -> None:
         resolve_mock(
             "t",
             [{"id": 1, "name": None}, {"id": 2, "name": None}],
-            schema={"id": SqlglotType.BIGINT},
+            schema={"id": QueryTestType.BIGINT},
         )
 
 
@@ -42,7 +42,7 @@ def test_schema_with_unknown_column_errors() -> None:
         resolve_mock(
             "t",
             [{"id": 1}],
-            schema={"id": SqlglotType.BIGINT, "ghost": SqlglotType.TEXT},
+            schema={"id": QueryTestType.BIGINT, "ghost": QueryTestType.TEXT},
         )
 
 
@@ -60,20 +60,20 @@ def test_partial_schema_mixes_typed_and_inferred() -> None:
     cols = resolve_mock(
         "t",
         [{"id": 1, "name": "x"}],
-        schema={"id": SqlglotType.BIGINT},
+        schema={"id": QueryTestType.BIGINT},
     )
-    assert cols == [Column("id", SqlglotType.BIGINT), Column("name", None)]
+    assert cols == [Column("id", QueryTestType.BIGINT), Column("name", None)]
 
 
 def test_empty_rows_columns_from_schema_all_typed() -> None:
     cols = resolve_mock(
         "t",
         [],
-        schema={"id": SqlglotType.BIGINT, "name": SqlglotType.TEXT},
+        schema={"id": QueryTestType.BIGINT, "name": QueryTestType.TEXT},
     )
     assert cols == [
-        Column("id", SqlglotType.BIGINT),
-        Column("name", SqlglotType.TEXT),
+        Column("id", QueryTestType.BIGINT),
+        Column("name", QueryTestType.TEXT),
     ]
 
 
@@ -83,6 +83,6 @@ def test_fully_schemaed_rows_resolve_all_types() -> None:
     cols = resolve_mock(
         "t",
         [{"d": datetime.date(2020, 1, 1)}],
-        schema={"d": SqlglotType.DATE},
+        schema={"d": QueryTestType.DATE},
     )
-    assert cols == [Column("d", SqlglotType.DATE)]
+    assert cols == [Column("d", QueryTestType.DATE)]

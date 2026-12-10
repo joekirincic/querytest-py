@@ -20,7 +20,7 @@ import datetime
 from dataclasses import dataclass, field
 from typing import Any
 
-from querytest import SqlglotType as T
+from querytest import QueryTestType as T
 
 
 @dataclass(frozen=True)

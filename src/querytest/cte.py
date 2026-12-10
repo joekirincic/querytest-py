@@ -12,10 +12,11 @@ from .errors import (
     MissingSchemaError,
     MockShapeError,
     MockTooLargeError,
+    UnsupportedColumnError,
 )
-from .types import SqlglotType
+from .types import QueryTestType
 
-ColumnType = SqlglotType | exp.DataType
+ColumnType = QueryTestType | exp.DataType
 
 
 # `.meta` key marking a CTE that `build_cte` built, so type inference can find
@@ -109,6 +110,21 @@ def _render_non_finite(value: float, dialect: str | None, where: str) -> exp.Exp
     return exp.Literal.string(inf if value > 0 else neg_inf)
 
 
+# Values whose text is not their value: bytes print as b'...', and a set's
+# order is arbitrary.
+_NO_TEXT_FORM = (bytes, bytearray, memoryview, set, frozenset)
+
+
+def _has_no_text_form(value: Any) -> bool:
+    """Whether `value` has no text that means its value: bytes-like and set
+    values, and objects whose type defines neither ``__str__`` nor
+    ``__repr__`` (``<object object at 0x...>``)."""
+    if isinstance(value, _NO_TEXT_FORM):
+        return True
+    t = type(value)
+    return t.__str__ is object.__str__ and t.__repr__ is object.__repr__
+
+
 def _render(
     value: Any,
     *,
@@ -116,6 +132,7 @@ def _render(
     where: str = "",
     dialect: str | None = None,
     escape_percent: bool = False,
+    column: str | None = None,
 ) -> exp.Expression:
     """Render a single Python value as a SQL literal expression.
 
@@ -143,6 +160,17 @@ def _render(
         return exp.Literal.number(value)
     if isinstance(value, str):
         return _string(value, escape_percent)
+    if _has_no_text_form(value):
+        name = type(value).__name__
+        raise UnsupportedColumnError(
+            f"{where}value {value!r} of type {name} cannot be written as SQL: "
+            "querytest writes a value as a literal, or as its text under a "
+            f"schema's CAST, and a {name} has no text that means its value. "
+            "Convert it first (to a str, an int or a list, say) and add a "
+            "schema entry if the type matters.",
+            column=column,
+            column_class=name,
+        )
     if strict:
         raise AmbiguousTypeError(
             f"{where}cannot render value {value!r} of type "
@@ -163,6 +191,7 @@ def _encode_column(
     where: str = "",
     dialect: str | None = None,
     escape_percent: bool = False,
+    column: str | None = None,
 ) -> list[exp.Expression]:
     """Render one column's values as SQL expressions, one per row.
 
@@ -181,7 +210,13 @@ def _encode_column(
     """
     if sql_type is None:
         return [
-            _render(v, strict=True, where=where, escape_percent=escape_percent)
+            _render(
+                v,
+                strict=True,
+                where=where,
+                escape_percent=escape_percent,
+                column=column,
+            )
             for v in values
         ]
 
@@ -194,6 +229,7 @@ def _encode_column(
                 where=where,
                 dialect=dialect,
                 escape_percent=escape_percent,
+                column=column,
             ),
             to=to.copy(),
         )
@@ -222,7 +258,11 @@ def _encode_text_body(
         if col.type is None:
             return (
                 lambda value: _render(
-                    value, strict=True, where=where, escape_percent=escape_percent
+                    value,
+                    strict=True,
+                    where=where,
+                    escape_percent=escape_percent,
+                    column=col.name,
                 )
             ), None
         return (
@@ -232,6 +272,7 @@ def _encode_text_body(
                 where=where,
                 dialect=dialect,
                 escape_percent=escape_percent,
+                column=col.name,
             )
         ), _data_type(col.type)
 
@@ -356,6 +397,7 @@ def build_cte(
             [row[col.name] for row in rows],
             col.type,
             where=f"mock table {label!r} column {col.name!r}: ",
+            column=col.name,
             dialect=dialect,
             escape_percent=escape_percent,
         )
