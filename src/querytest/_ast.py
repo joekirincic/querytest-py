@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from sqlglot import exp
@@ -175,7 +176,7 @@ def _select_cte(
 def _splice_mock_ctes(
     tree: exp.Expression,
     mocked_order: list[str],
-    norm_mocks: dict[str, list[dict[str, Any]]],
+    norm_mocks: dict[str, Sequence[Mapping[str, Any]]],
     norm_schemas: dict[str, dict[str, exp.DataType]],
     labels: dict[str, str] | None = None,
     dialect: str | None = None,

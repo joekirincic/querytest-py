@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple
 
 from sqlglot import exp
@@ -185,7 +185,10 @@ def _data_type(sql_type: ColumnType) -> exp.DataType:
 
 
 def _encode_text_body(
-    columns: list[Column], rows: list[dict[str, Any]], label: str, dialect: str | None
+    columns: list[Column],
+    rows: Sequence[Mapping[str, Any]],
+    label: str,
+    dialect: str | None,
 ) -> Any:
     """Encode `rows` for text rendering (see `_body`): the same cells
     :func:`_encode_column` builds, but one per distinct value."""
@@ -206,7 +209,7 @@ def _encode_text_body(
 
 def resolve_mock(
     name: str,
-    rows: list[dict[str, Any]],
+    rows: Sequence[Mapping[str, Any]],
     schema: Mapping[str, ColumnType] | None = None,
 ) -> list[Column]:
     """Resolve a Mock's *shape*: its ordered columns and their types.
@@ -262,7 +265,7 @@ def resolve_mock(
 
 def build_cte(
     name: str,
-    rows: list[dict[str, Any]],
+    rows: Sequence[Mapping[str, Any]],
     schema: Mapping[str, ColumnType] | None = None,
     *,
     label: str | None = None,
