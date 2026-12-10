@@ -155,8 +155,11 @@ break).
     `DECIMAL(38, 9)`, so a `SUM` of 0.1234 and 0.0004 is 0.1238, not 0.123;
     Redshift and SQL Server `(18, 0)`, MySQL and Spark `(10, 0)`). Division by
     zero raises, as in Postgres, Redshift, Snowflake and BigQuery, where DuckDB
-    returned infinity or `NULL`; the divisor is wrapped in a `CASE` unless it
-    is a non-zero literal. BigQuery's `DATE_ADD`, `DATE_SUB` and `DATE_TRUNC`
+    returned infinity or `NULL`; the divisor is wrapped in a `CASE` when it
+    can be zero and is safe to write twice (columns, literals, arithmetic,
+    deterministic functions, plain aggregates). Any other divisor, such as a
+    bind parameter, a subquery or `RANDOM()`, is a translation gap instead,
+    since testing it would bind or evaluate it a second time. BigQuery's `DATE_ADD`, `DATE_SUB` and `DATE_TRUNC`
     and Snowflake's `DATEADD` and `DATE_TRUNC` on a `DATE` return a `DATE`,
     not a `TIMESTAMP`. BigQuery `EXTRACT(WEEK ...)` and `DATE_TRUNC(...,
     WEEK)` use BigQuery's Sunday-based week (or the day in `WEEK(<day>)`)

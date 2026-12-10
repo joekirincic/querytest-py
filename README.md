@@ -320,7 +320,9 @@ reported as translation gaps: Postgres `NUMERIC` without a precision
 (unbounded), BigQuery `BIGNUMERIC`, a date format element sqlglot does not
 translate (Postgres `to_char(d, 'Mon YYYY')`), Postgres `ROUND(x)` when `x`
 may be a `double precision` (Postgres rounds those half to even), `HASH`,
-Snowflake `FLATTEN`, and `AT TIME ZONE` for SQLite.
+Snowflake `FLATTEN`, `AT TIME ZONE` for SQLite, and a division whose divisor
+could be zero but can't be tested without evaluating it twice (a bind
+parameter, a subquery, `RANDOM()`).
 
 Where faithfulness can't be guaranteed — say a division on a passthrough table
 whose column types are unknown, or a construct sqlglot itself reports it can't
