@@ -37,6 +37,32 @@ break).
   it now raises `TypeError`. Name the arguments: `schemas=...`, `strict=...`.
   (#25)
 
+### Changed
+
+- **The default DuckDB connection's session time zone is now UTC.** Before,
+  it was the machine's zone, so a `TIMESTAMPTZ` (what BigQuery `TIMESTAMP`,
+  Postgres `TIMESTAMPTZ` and Snowflake `TIMESTAMP_TZ` translate to) was
+  bucketed, extracted and returned in local time, and the same test gave
+  different rows on a laptop and in CI: for `2024-03-01 23:30:00+00`,
+  `DATE(ts)` was `2024-03-02` and `EXTRACT(HOUR FROM ts)` was `8` under
+  `TZ=Asia/Tokyo`. Such a value now comes back as an aware `datetime` in UTC.
+  To use another zone, pass your own DuckDB connection after running
+  `SET TimeZone = '...'` on it; the query is translated to DuckDB for it just
+  as for the default connection. (#26)
+
+### Fixed
+
+- **A DuckDB connection you pass now runs the query itself, not
+  `connection.cursor()`.** In DuckDB, `cursor()` opens a new connection to the
+  same database with default settings, so `SET TimeZone`, `TEMP` tables and
+  `SET VARIABLE` values on your connection did not reach the query: a
+  passthrough to a `TEMP` table failed with "Table ... does not exist". Other
+  drivers still run on a cursor, which shares the connection's session. (#26)
+- **On DuckDB 1.x, a query returning a `TIMESTAMPTZ` value raised**
+  "Required module 'pytz' failed to import" unless pytz happened to be
+  installed. The `duckdb` extra now installs pytz. DuckDB 2.x does not need
+  it. (#26)
+
 ### Added
 
 - `TranslationGapWarning` (a `UserWarning`): when `run_mocked` translated a

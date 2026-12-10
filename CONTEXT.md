@@ -52,6 +52,16 @@ It resolves against whatever connection runs the rewritten SQL. Passing some
 tables through to a real database while mocking others is a supported
 workflow, not an error. Reported by `RewritePlan.passthrough`.
 
+**Default connection** — the in-memory DuckDB connection `run_mocked` opens
+when no `connection` is passed (it needs the `querytest[duckdb]` extra). Its
+session time zone is UTC, not the machine's, so a `TIMESTAMPTZ` is computed and
+returned the same way wherever a test runs. A connection the caller passes
+keeps its own session, time zone included, whatever dialect the query is
+rendered in (a DuckDB connection gets DuckDB, like the default one). A DuckDB
+connection runs the query itself, because DuckDB's `cursor()` opens a fresh
+session with default settings; any other driver runs it on a cursor, which
+shares the connection's session.
+
 **Unused mock** (informally, *dead mock*) — a mock key that matched no table in
 the query, usually a typo. Silent by default; it produces confidently-wrong
 results because the intended substitution never happened. Reported by

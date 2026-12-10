@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ._engines import engine
+
 _NO_DUCKDB = (
     "run_mocked() with no `connection` runs the query on an in-memory DuckDB "
     "database, and the duckdb package is not installed. Install it with "
@@ -10,20 +12,44 @@ _NO_DUCKDB = (
     "render_mocked() and analyze() do not need duckdb."
 )
 
+# The session time zone of the default connection. DuckDB otherwise takes the
+# operating system's zone, so a TIMESTAMPTZ would be bucketed, extracted and
+# returned in local time and the same test would give different rows on a
+# laptop and in CI.
+_DEFAULT_TIME_ZONE = "UTC"
+
+
+def _default_connection() -> Any:
+    # duckdb is the optional `querytest[duckdb]` extra.
+    try:
+        import duckdb
+    except ModuleNotFoundError as e:
+        if e.name != "duckdb":
+            raise
+        raise ModuleNotFoundError(_NO_DUCKDB, name="duckdb") from e
+
+    connection = duckdb.connect(":memory:")
+    # Not `duckdb.connect(config={"TimeZone": ...})`: DuckDB refuses that,
+    # since the setting belongs to the ICU extension, which loads only after
+    # the database opens. GLOBAL so that every cursor of this database gets it.
+    connection.execute(f"SET GLOBAL TimeZone = '{_DEFAULT_TIME_ZONE}'")
+    return connection
+
 
 def execute(rewritten_sql: str, connection: Any | None = None) -> list[dict]:
     if connection is None:
-        # duckdb is the optional `querytest[duckdb]` extra.
-        try:
-            import duckdb
-        except ModuleNotFoundError as e:
-            if e.name != "duckdb":
-                raise
-            raise ModuleNotFoundError(_NO_DUCKDB, name="duckdb") from e
+        connection = _default_connection()
 
-        connection = duckdb.connect(":memory:")
-
-    cursor = connection.cursor()
-    cursor.execute(rewritten_sql)
+    found = engine(connection)
+    if found is not None and found[0] == "duckdb":
+        # DuckDB's cursor() is not a DB-API cursor on the same session: it opens
+        # a new connection to the same database, with default settings. The
+        # caller's `SET TimeZone`, TEMP tables and variables would be lost, so
+        # run on the connection itself, which DuckDB lets you do directly.
+        cursor = connection.execute(rewritten_sql)
+    else:
+        # For other drivers a cursor shares its connection's session.
+        cursor = connection.cursor()
+        cursor.execute(rewritten_sql)
     columns = [d[0] for d in cursor.description]
     return [dict(zip(columns, row)) for row in cursor.fetchall()]
