@@ -23,13 +23,13 @@ on PyPI. Until the next release, install it from GitHub:
 pyproject.toml
 sql/
   daily_revenue.sql
-  orders_by_hour.sql
   customer_orders.sql
+  customer_totals.sql
 tests/
   conftest.py
   test_daily_revenue.py
-  test_orders_by_hour.py
   test_customer_orders.py
+  test_customer_totals.py
   test_on_postgres.py
   snapshots/
     daily_revenue.sql
@@ -51,15 +51,17 @@ Add `"psycopg[binary]"` as well if you also want to run tests on Postgres (see
 
 {{< include ../examples/pytest-suite/tests/conftest.py >}}
 
-Most tests use `run_sql`, which loads `sql/<name>.sql` and hands it to
-`run_mocked` with the same settings every time. What those settings do, and
-why:
+Every test uses `check_sql`, which loads `sql/<name>.sql`, runs it against
+the mocks with `assert_query_result`, and compares its rows with the ones you
+expect. The settings every call shares are set once, with
+`querytest.options()`, in the `querytest_defaults` fixture, which pytest
+applies to the whole session. What those settings do, and why:
 
 **Name the dialect you write.** `SOURCE_DIALECT` is the dialect of your SQL:
-`"postgres"`, `"bigquery"`, `"snowflake"` and so on. You don't name the
-engine: `run_mocked` sees a DuckDB connection and translates the query to
-DuckDB, so your dialect's meaning carries over (Postgres `7 / 2` is still
-`3`).
+`"postgres"`, `"bigquery"`, `"snowflake"` and so on (the
+[Dialects](dialects.qmd) page lists them). You don't name the engine:
+`run_mocked` sees a DuckDB connection and translates the query to DuckDB, so
+your dialect's meaning carries over (Postgres `7 / 2` is still `3`).
 
 **Keep strict mode on.** `strict=True` is the default: a mock key that matches
 no table in the query raises `UnmockedTableError`, which names the key and the
@@ -86,26 +88,28 @@ its summary, where they are easy to miss, and if you run with warnings as
 errors (`-W error`, or `filterwarnings = ["error"]` in your pytest settings),
 the warning fails the test with a long message. With `strict_translation=True`
 the gap is an `UnfaithfulTranslationError` that names the construct, so you
-look at it once and decide. A test that accepts a gap it has checked passes
-`strict_translation=False` (see [Time zones](#time-zones) for the common
-case).
+look at it once and decide. The `querytest_defaults` fixture turns it on for
+every call. A test that accepts a gap it has checked passes
+`strict_translation=False` (see
+[Accepting a translation gap](#accepting-a-translation-gap)).
 
 **Share one connection.** With no `connection`, `run_mocked` opens a new
 DuckDB database for every query, which takes longer than rendering and
 running a small one: in one measurement, the quick start query took about
 12 ms that way and about 3 ms on a shared connection. The session-scoped
-`duckdb_connection` fixture opens one for the whole run. Tests can't leak into
-each other through it: the mocks are CTEs inside each statement, so nothing is
-written to the database.
+`duckdb_connection` fixture opens one for the whole run, and `check_sql`
+passes it as `connection=`. It is not a `connection` option: that option takes
+a factory, and querytest closes each connection it makes that way after the
+call. Tests can't leak into each other through the shared one: the mocks are
+CTEs inside each statement, so nothing is written to the database.
 
 **Pin its time zone.** The connection `run_mocked` opens for you uses UTC, but
 one you open yourself uses the machine's time zone. See
 [Time zones](#time-zones).
 
-**Print the SQL.** `run_mocked` doesn't show the SQL it ran yet
-([#33](https://github.com/joekirincic/querytest-py/issues/33)), so `run_sql`
-prints the same query, rendered for DuckDB by `analyze(...).to_sql("duckdb")`.
-See [When a test fails](#when-a-test-fails).
+**Compare with `assert_query_result`.** It runs the query with `run_mocked`
+and compares the rows; when they differ, it fails with the rows that differ
+and the SQL that ran. See [When a test fails](#when-a-test-fails).
 
 ::: {.callout-tip}
 ## Warehouse SQL
@@ -126,23 +130,29 @@ And its first test:
 
 {{< include ../examples/pytest-suite/tests/test_daily_revenue.py lines="1-30" >}}
 
-`run_sql` takes the file name without `.sql`, the mock rows keyed by table
-name, and the schemas. The assertion compares whole rows in order, which works
-because the query has an `ORDER BY`. For a query without one, sort the rows
-before comparing.
+`check_sql` takes the file name without `.sql`, the mock rows keyed by table
+name, the rows you expect, and any of `run_mocked`'s other arguments by name,
+here the schemas. Rows compare in order, which works because the query has an
+`ORDER BY`. For a query without one, pass `ignore_row_order=True`. Numbers
+compare by value, so the `Decimal` DuckDB returns equals a `Decimal` or a
+`float` you expect.
 
-**Typed columns need a schema.** Without one, each mock value is written as a
-bare literal and the engine guesses its type: `"2024-03-01 09:00:00+00"` and
-`"20.00"` would both be text. `SCHEMAS` pins each column to its type in the
-real table. Types are read in the source dialect, so you can copy them from
-`information_schema` as they are.
+**Pin column types with a schema.** A mock value with no schema entry is
+written with the type of its Python value: `int`, `str` and `bool` as bare
+literals, a `float` as `DOUBLE`, a `date` as `DATE`, a `datetime` as
+`TIMESTAMP` (`TIMESTAMPTZ` when it has a time zone), and a `Decimal` as the
+narrowest `DECIMAL` that holds the column. A string is only text, though:
+`"2024-03-01 09:00:00+00"` and `"20.00"` would both be `VARCHAR`. `SCHEMAS`
+pins each column to its type in the real table, which casts strings like
+these and gives the column its real precision: `NUMERIC(10, 2)`, where
+`Decimal("19.99")` alone would make it `DECIMAL(4, 2)`. Types are read in the
+source dialect, so you can copy them from `information_schema` as they are.
 
-Some Python values can't be written without a schema at all. A `datetime`,
-`date` or `Decimal` in a column with no schema entry raises
-`AmbiguousTypeError`. A `float` with no schema entry becomes a DuckDB
-`DECIMAL`, so `{"price": 0.1}` with `price * 3` returns `Decimal('0.3')`,
-and `== 0.3` is false. Give float columns a schema such as
-`DOUBLE PRECISION`, and compare floats with `pytest.approx`.
+A value querytest can't give a type, such as a `UUID` or a `dict`, or a column
+that mixes naive and aware datetimes, needs a schema entry;
+`AmbiguousTypeError` names every such column at once. Floats are `DOUBLE`, so
+compare them with `pytest.approx`: `{"price": 0.1}` with `price * 3` gives
+`0.30000000000000004`.
 
 ## Bind parameters
 
@@ -150,56 +160,52 @@ Application SQL usually has placeholders:
 
 {{< include ../examples/pytest-suite/sql/customer_orders.sql >}}
 
-`run_mocked` can't pass parameter values yet
-([#30](https://github.com/joekirincic/querytest-py/issues/30)), so
-`conftest.py` has a second runner for these queries, `run_sql_with_params`:
+Pass their values as `params`:
 
 {{< include ../examples/pytest-suite/tests/test_customer_orders.py >}}
 
-It does by hand what `run_mocked` does: `analyze(...).to_sql("duckdb")`
-translates the query, placeholders included (`%(customer_id)s` becomes
-`$customer_id`, and `%s` becomes `?`), and the two assertions stand in for
-`strict` and `strict_translation`. Then it executes the SQL with the values,
-which DuckDB takes as a dict for named placeholders and a list for positional
-ones. Once `run_mocked` takes parameters, this runner can go.
+When `run_mocked` translates the query, it translates the placeholders too: on
+DuckDB, `%(customer_id)s` becomes `$customer_id` and `%s` becomes `?`. The
+values go to the driver as given, a dict for named placeholders and a list for
+positional ones.
 
 ## When a test fails
 
-Both runners print the SQL they run. pytest captures that output and shows it
-only for a failing test, after the assertion:
+`assert_query_result` says what differs, then shows the SQL that ran, cut to
+its first 30 lines:
 
 ```text
->       assert rows == [{"id": 3, "status": "pending"}]
-E       AssertionError: assert [{'id': 3, 's...tus': 'paid'}] == [{'id': 3, 's...': 'pending'}]
+>       check_sql(
+            "customer_orders",
+            mocks={"shop.orders": ORDERS},
+            expected=[{"id": 3, "status": "pending"}],
+            schemas={"shop.orders": {"created_at": "TIMESTAMP"}},
+            params={"customer_id": 7},
+        )
+E       AssertionError: The query's rows differ from `expected`.
 E
-E         Left contains one more item: {'id': 1, 'status': 'paid'}
-E         Use -v to get more diff
-
-tests/test_customer_orders.py:16: AssertionError
------------------------------ Captured stdout call -----------------------------
-WITH __qt_mock__shop__orders AS (
-  SELECT
-    1 AS id,
-    7 AS customer_id,
-    'paid' AS status,
-    CAST('2024-03-01' AS TIMESTAMP) AS created_at
-  UNION ALL
-  ...
-)
-/* One customer's orders, newest first, without cancelled ones. */
-SELECT
-  id,
-  status
-FROM __qt_mock__shop__orders AS orders
-WHERE
-  customer_id = $customer_id AND status <> 'cancelled'
-ORDER BY
-  created_at DESC NULLS FIRST
+E       actual has 2 rows, expected has 1.
+E       Row 2 is only in actual: {'id': 1, 'status': 'paid'}
+E
+E       The rewritten SQL that ran:
+E       WITH __qt_mock__shop__orders AS (
+E         SELECT
+E           1 AS id,
+E           7 AS customer_id,
+E           'paid' AS status,
+E           CAST('2024-03-01' AS TIMESTAMP) AS created_at
+E         UNION ALL
+E         ...
+E       ... 4 more lines: see `analyze(...).to_sql("duckdb", pretty=True)`.
 ```
 
-Errors from the engine show the SQL the same way. Errors querytest raises
-itself, such as an unused mock key or a value that needs a schema, say what to
-fix. To see the SQL of a passing test, run it with `uv run pytest -s`.
+When the rows match but their order doesn't, it says so, and suggests an
+`ORDER BY` or `ignore_row_order=True`; the same goes for column order. When the
+database rejects the query, the error is an `ExecutionError`, which carries
+the SQL that ran. Errors querytest raises itself, such as an unused mock key
+or a value that needs a schema, say what to fix. To see the SQL of a passing
+test, run it with `uv run pytest --log-cli-level=DEBUG`: querytest logs each
+query it runs to the `querytest` logger.
 
 ## Time zones
 
@@ -217,22 +223,28 @@ connection you open yourself starts in the machine's zone, so the
 if your production sessions use one. On Postgres, the `postgres_connection`
 fixture does the same with `SET TIME ZONE`.
 
-The most common translation gap comes from the same place. `EXTRACT` from a
-`TIMESTAMPTZ` (a BigQuery `TIMESTAMP`, a Snowflake `TIMESTAMP_TZ`) is reported
-as a gap because DuckDB answers in the session's time zone, and querytest
-can't see which zone the production query runs in. With the session pinned to
-that zone, the answer matches, so a test can accept the gap, and say why:
-
-{{< include ../examples/pytest-suite/tests/test_orders_by_hour.py >}}
-
-Accept it only where the session's zone is the one production uses.
-
 To check that nothing depends on the machine, run the suite once in another
 zone:
 
 ```bash
 TZ=Asia/Tokyo uv run pytest
 ```
+
+## Accepting a translation gap
+
+Some constructs can't be translated with a promise that they keep their
+meaning. A Postgres `NUMERIC` without a precision is unbounded, but on DuckDB
+it is `DECIMAL(18, 3)`, which rounds to three decimal places:
+
+{{< include ../examples/pytest-suite/sql/customer_totals.sql >}}
+
+When you have checked that the difference can't matter for your data, accept
+the gap in that one test, and say why:
+
+{{< include ../examples/pytest-suite/tests/test_customer_totals.py >}}
+
+The page [What a passing test shows](what-a-passing-test-shows.qmd) lists the
+gaps querytest reports, by dialect.
 
 ## Asserting on a CTE
 
@@ -252,7 +264,7 @@ A snapshot test saves the SQL that runs to a file and fails when it changes:
 {{< include ../examples/pytest-suite/tests/test_daily_revenue.py lines="61-69" >}}
 
 The `snapshot` fixture in `conftest.py` renders the query for DuckDB, as
-`run_sql` runs it, and compares it with `tests/snapshots/daily_revenue.sql`.
+`check_sql` runs it, and compares it with `tests/snapshots/daily_revenue.sql`.
 Write or refresh the file with:
 
 ```bash
@@ -267,11 +279,11 @@ queries whose translation you want to watch, not one per test.
 ## Running on your own database
 
 DuckDB is fast and needs no server, but it isn't your production engine.
-`run_sql_on_postgres` runs the same `.sql` files on a real Postgres:
+`check_sql_on_postgres` runs the same `.sql` files on a real Postgres:
 
 {{< include ../examples/pytest-suite/tests/test_on_postgres.py >}}
 
-It is `run_mocked` with a psycopg connection. querytest only recognizes DuckDB
+It is the same check with a psycopg connection. querytest only recognizes DuckDB
 and SQLite connections, so it takes any other connection to speak your
 `SOURCE_DIALECT`, and runs the query untranslated. The `postgres_connection`
 fixture skips these tests unless `DATABASE_URL` is set, so the suite still
@@ -285,11 +297,11 @@ own connection:
 - **Unmocked tables are real tables.** A table you don't mock is left in the
   query and read from the database. That is useful for reference data, and
   strict mode allows it.
-- **Parameters on psycopg.** To run a query with placeholders on Postgres,
-  render it with `render_mocked` (which keeps your dialect and your
-  placeholders) and execute it with `cursor.execute(sql, params)`. psycopg
-  then reads every `%` in the SQL, including any inside a mock string, so
-  write a literal `%` in a mock value as `%%`.
+- **Parameters on psycopg.** The query keeps your placeholders, and the
+  values reach psycopg as given. psycopg reads every `%` in SQL it has
+  parameters for, so querytest writes each `%` in a mock value as `%%`, which
+  psycopg turns back into `%`. A literal `%` in your own SQL needs `%%`, as it
+  does in production.
 
 ## Running in CI
 

@@ -9,7 +9,8 @@ from typing import Any
 
 import pytest
 
-from querytest import UnmockedTableError, assert_query_result
+import querytest
+from querytest import InvalidArgumentError, UnmockedTableError, assert_query_result
 
 UTC = datetime.UTC
 TOKYO = datetime.timezone(datetime.timedelta(hours=9))
@@ -246,3 +247,45 @@ def test_rows_come_back_in_the_query_column_order() -> None:
         TOTALS_SQL, ORDERS, expected, "postgres", ignore_col_order=True
     )
     assert [list(row) for row in rows] == [["status", "total"]] * 2
+
+
+# --- Project-wide defaults (querytest.options) -------------------------------
+
+
+def test_source_dialect_and_strict_come_from_the_options() -> None:
+    with querytest.options(source_dialect="postgres", strict=False):
+        # 7 / 2 is 3 in Postgres: the dialect came from the option.
+        assert_query_result(
+            "SELECT a / b AS q FROM t",
+            {"t": [{"a": 7, "b": 2}], "unused": [{"x": 1}]},
+            [{"q": 3}],
+        )
+
+
+def test_an_argument_overrides_the_option() -> None:
+    with querytest.options(source_dialect="duckdb", strict=False):
+        assert_query_result(
+            "SELECT a / b AS q FROM t",
+            {"t": [{"a": 7, "b": 2}]},
+            [{"q": 3}],
+            "postgres",
+        )
+        with pytest.raises(UnmockedTableError):
+            assert_query_result(
+                "SELECT a FROM t",
+                {"t": [{"a": 1}], "unused": [{"x": 1}]},
+                [{"a": 1}],
+                strict=True,
+            )
+
+
+def test_with_no_dialect_anywhere_it_is_required() -> None:
+    with pytest.raises(InvalidArgumentError, match="`source_dialect` is required"):
+        assert_query_result("SELECT a FROM t", {"t": [{"a": 1}]}, [{"a": 1}])
+
+
+def test_the_failure_renders_the_sql_in_the_option_dialect() -> None:
+    mocks = {"t": [{"a": i} for i in range(40)]}
+    with querytest.options(source_dialect="postgres"):
+        message = _failure("SELECT a FROM t", mocks, [])
+    assert message.endswith('see `analyze(...).to_sql("duckdb", pretty=True)`.')

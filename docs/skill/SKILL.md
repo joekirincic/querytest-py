@@ -52,11 +52,13 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
 
 ## Rules that save time
 
-- **Typed columns need `schemas`.** `schemas={"orders": {"amount":
-  "NUMERIC(10, 2)", "created_at": "TIMESTAMPTZ"}}`, types read in
-  `source_dialect`. Required for a mock with no rows, for an all-`None`
-  column, and for values that have no bare SQL literal (`AmbiguousTypeError`
-  names the column).
+- **Column types.** Without a schema entry a column takes the type of its
+  Python values (`float` DOUBLE, `date` DATE, `datetime` TIMESTAMP or
+  TIMESTAMPTZ, `Decimal` the narrowest DECIMAL); a string is text. Pin the
+  real types with `schemas={"orders": {"amount": "NUMERIC(10, 2)",
+  "created_at": "TIMESTAMPTZ"}}`, read in `source_dialect`. Required for a
+  mock with no rows, an all-`None` column, and values querytest can't type
+  (a UUID, a dict): `AmbiguousTypeError` names every such column.
 - **Translation gaps.** When a construct may not keep its meaning on the
   engine, `run_mocked` warns with `TranslationGapWarning`;
   `strict_translation=True` raises `UnfaithfulTranslationError` instead.
@@ -76,8 +78,12 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
 ## API
 
 - `run_mocked(sql, mocks, source_dialect, *, schemas, strict,
-  strict_translation, select_cte, connection, pretty)`: run the rewritten
-  query and return a `list[dict]` of rows.
+  strict_translation, select_cte, connection, params, pretty)`: run the
+  rewritten query and return a `list[dict]` of rows. `params` holds the
+  values for the query's placeholders, passed to the driver as given.
+- `assert_query_result(sql, mocks, expected, source_dialect, *, ...,
+  ignore_row_order, ignore_col_order)`: run it and assert the rows equal
+  `expected`; a failure shows the rows that differ and the SQL that ran.
 - `render_mocked(sql, mocks, source_dialect, *, schemas, strict, select_cte,
   pretty)`: the rewritten SQL, in `source_dialect`.
 - `analyze(sql, mocks, source_dialect, schemas)`: a `RewritePlan` with
@@ -90,4 +96,6 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
 ## More
 
 - Guide: https://joekirincic.github.io/querytest-py/user-guide/testing-with-pytest.html
+- Dialect names: https://joekirincic.github.io/querytest-py/user-guide/dialects.html
+- What a passing test shows: https://joekirincic.github.io/querytest-py/user-guide/what-a-passing-test-shows.html
 - Reference: https://joekirincic.github.io/querytest-py/reference/
