@@ -13,6 +13,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ import duckdb
 import pytest
 
 import querytest
-from querytest import run_mocked
+from querytest import SchemaType, UnfaithfulTranslationError, analyze, run_mocked
 
 # DuckDB fixes a process's time zone when it first opens a database, so
 # setting TZ inside the test process changes nothing. Each zone runs in a fresh
@@ -204,3 +205,127 @@ def test_other_drivers_still_run_on_a_cursor() -> None:
 
     assert rows == [{"a": 1}]
     assert con.cursors_opened == 1
+
+
+# --- #50: which time-zone reads are translation gaps -------------------------
+#
+# Reading a local date or time from a value that holds an instant happens in
+# the session's time zone on DuckDB as on the source engine, so it is never a
+# gap. A source type that keeps each value's own offset loses it in DuckDB's
+# TIMESTAMPTZ: one gap for the type, whatever reads it.
+
+V = "2024-03-01 23:30:00+00"
+
+SESSION_ZONE_READS = [
+    ("bigquery", "TIMESTAMP", "EXTRACT(HOUR FROM ts)", 23),
+    ("bigquery", "TIMESTAMP", "DATE(ts)", dt.date(2024, 3, 1)),
+    ("bigquery", "DATETIME", "EXTRACT(HOUR FROM ts)", 23),
+    ("postgres", "TIMESTAMPTZ", "EXTRACT(HOUR FROM ts)", 23),
+    ("postgres", "TIMESTAMPTZ", "CAST(ts AS DATE)", dt.date(2024, 3, 1)),
+    (
+        "postgres",
+        "TIMESTAMPTZ",
+        "date_trunc('day', ts)",
+        dt.datetime(2024, 3, 1, tzinfo=dt.timezone.utc),
+    ),
+    ("redshift", "TIMESTAMPTZ", "EXTRACT(HOUR FROM ts)", 23),
+    ("snowflake", "TIMESTAMP_LTZ", "EXTRACT(HOUR FROM ts)", 23),
+    ("snowflake", "TIMESTAMP_LTZ", "TO_DATE(ts)", dt.date(2024, 3, 1)),
+]
+
+
+@pytest.mark.parametrize(("source", "type_", "expr", "expected"), SESSION_ZONE_READS)
+def test_a_session_zone_read_is_not_a_gap(
+    source: str, type_: str, expr: str, expected: object
+) -> None:
+    sql = f"SELECT {expr} AS v FROM e"
+    mocks = {"e": [{"ts": V}]}
+    schemas: dict[str, dict[str, SchemaType]] = {"e": {"ts": type_}}
+
+    assert (
+        analyze(sql, mocks, source, schemas=schemas).translation_gaps("duckdb")
+        == frozenset()
+    )
+    # An ordinary timestamp query on the default connection neither warns nor,
+    # with strict_translation, raises; and the answer is the UTC one.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        rows = run_mocked(sql, mocks, source, schemas=schemas, strict_translation=True)
+    assert rows == [{"v": expected}]
+
+
+ZONED_TYPES = [
+    ("snowflake", "TIMESTAMP_TZ"),
+    ("snowflake", "TIMESTAMPTZ"),
+    ("tsql", "DATETIMEOFFSET"),
+    ("trino", "TIMESTAMP WITH TIME ZONE"),
+    ("presto", "TIMESTAMP WITH TIME ZONE"),
+    ("athena", "TIMESTAMP WITH TIME ZONE"),
+    ("oracle", "TIMESTAMP WITH TIME ZONE"),
+]
+
+
+def _zoned_gap(name: str) -> str:
+    return (
+        f"{name} keeps each value's own UTC offset, which its translation to "
+        "duckdb does not: a local date or time read from it (EXTRACT, DATE, "
+        "CAST to DATE, DATE_TRUNC, ...) uses the session time zone instead"
+    )
+
+
+@pytest.mark.parametrize(("source", "type_"), ZONED_TYPES)
+def test_a_type_that_keeps_its_offset_is_one_gap(source: str, type_: str) -> None:
+    name = {"snowflake": "TIMESTAMP_TZ", "tsql": "DATETIMEOFFSET"}.get(
+        source, "TIMESTAMP WITH TIME ZONE"
+    )
+    plan = analyze(
+        "SELECT ts FROM e", {"e": [{"ts": V}]}, source, schemas={"e": {"ts": type_}}
+    )
+    assert plan.translation_gaps("duckdb") == frozenset({_zoned_gap(name)})
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        "EXTRACT(HOUR FROM ts)",
+        "TO_DATE(ts)",
+        "CAST(ts AS DATE)",
+        "DATE_TRUNC('day', ts)",
+        "ts",
+    ],
+)
+def test_every_read_of_a_zoned_type_reports_the_same_gap(expr: str) -> None:
+    gaps = analyze(
+        f"SELECT {expr} AS v FROM e",
+        {"e": [{"ts": V}]},
+        "snowflake",
+        schemas={"e": {"ts": "TIMESTAMP_TZ"}},
+    ).translation_gaps("duckdb")
+    assert gaps == frozenset({_zoned_gap("TIMESTAMP_TZ")})
+
+
+def test_a_zoned_type_in_the_query_is_a_gap_too() -> None:
+    plan = analyze(
+        "SELECT EXTRACT(HOUR FROM CAST(s AS TIMESTAMP_TZ)) AS h FROM e",
+        {"e": [{"s": V}]},
+        "snowflake",
+    )
+    assert plan.translation_gaps("duckdb") == frozenset({_zoned_gap("TIMESTAMP_TZ")})
+    with pytest.raises(UnfaithfulTranslationError, match="TIMESTAMP_TZ keeps"):
+        run_mocked(
+            "SELECT EXTRACT(HOUR FROM CAST(s AS TIMESTAMP_TZ)) AS h FROM e",
+            {"e": [{"s": V}]},
+            "snowflake",
+            strict_translation=True,
+        )
+
+
+def test_no_zoned_gap_without_translation_or_between_zoned_types() -> None:
+    plan = analyze(
+        "SELECT ts FROM e",
+        {"e": [{"ts": V}]},
+        "snowflake",
+        schemas={"e": {"ts": "TIMESTAMP_TZ"}},
+    )
+    assert plan.translation_gaps() == frozenset()
+    assert plan.translation_gaps("trino") == frozenset()
