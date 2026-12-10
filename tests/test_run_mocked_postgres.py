@@ -14,7 +14,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from querytest import SqlglotType, run_mocked
+from querytest import QueryTestType, run_mocked
 
 pytestmark = pytest.mark.postgres
 
@@ -47,7 +47,7 @@ def test_non_finite_floats_round_trip(pg_conn: object) -> None:
                 {"i": 3, "x": float("-inf")},
             ]
         },
-        schemas={"t": {"x": SqlglotType.DOUBLE}},
+        schemas={"t": {"x": QueryTestType.DOUBLE}},
         source_dialect="postgres",
         connection=pg_conn,
     )

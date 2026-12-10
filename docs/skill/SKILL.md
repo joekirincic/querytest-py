@@ -34,7 +34,6 @@ rows = run_mocked(
     "GROUP BY user_id ORDER BY user_id",
     mocks={"analytics.events": [{"user_id": 1}, {"user_id": 1}, {"user_id": 2}]},
     source_dialect="postgres",
-    strict=True,
 )
 assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
 ```
@@ -43,9 +42,11 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
   translates the query to the engine it runs on (DuckDB with no `connection`
   or a DuckDB connection, SQLite for a `sqlite3` connection). Any other
   connection gets the query untranslated, in `source_dialect`.
-- Mock keys are table names as the query writes them. Pass `strict=True` so
-  a mistyped key raises `UnmockedTableError` instead of surfacing as an
-  engine "table does not exist" error.
+- Mock keys are table names as the query writes them. `strict=True` is the
+  default, so a mistyped key raises `UnmockedTableError`, naming the table it
+  was probably meant for; `strict=False` allows unused mocks.
+- With no `connection`, every table the query reads needs a mock: one without
+  raises `PassthroughError`, since the in-memory database is empty.
 - In `run_mocked` and `render_mocked`, arguments after `source_dialect` are
   keyword-only.
 
@@ -82,7 +83,7 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
 - `analyze(sql, mocks, source_dialect, schemas)`: a `RewritePlan` with
   `mocked`, `passthrough`, `unused_mocks`, `unused_schemas`, `cte_names`,
   `to_sql(dialect)` and `translation_gaps(dialect)`.
-- `SqlglotType`, `SchemaType`: the types a schema accepts.
+- `QueryTestType`, `SchemaType`: the types a schema accepts.
 - Errors subclass `QuerytestError`; warnings are `TranslationGapWarning` and
   `LargeMockWarning`.
 
