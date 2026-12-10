@@ -242,20 +242,20 @@ def test_an_unrenderable_value_raises_as_on_the_tree_path(render: Render) -> Non
 
 
 def test_gaps_on_mocked_columns_are_still_reported(render: Render) -> None:
-    # sqlglot reports EXTRACT(epoch ...) on a TIMESTAMPTZ only when it can see
-    # the column's type, which it gets from the mock's rows.
-    rows = [
-        {"ts": datetime.datetime(2024, 1, 1, tzinfo=datetime.timezone.utc), "n": i}
-        for i in range(60)
-    ]
-    case: dict[str, Any] = {"schemas": {"t": {"ts": "TIMESTAMPTZ"}}}
-    sql = "SELECT EXTRACT(epoch FROM ts) AS e, n / 2 AS half FROM t"
+    # sqlglot reports EXTRACT(nanosecond ...) on a TIME only when it can see
+    # the column's type, which it gets from the mock's schema.
+    rows = [{"t": datetime.time(10, 30), "n": i} for i in range(60)]
+    case: dict[str, Any] = {"schemas": {"t": {"t": "TIME"}}}
+    sql = "SELECT EXTRACT(nanosecond FROM t) AS ns, n / 2 AS half FROM t"
 
-    as_text = render(sql, {"t": rows}, "postgres", "duckdb", **case)
+    as_text = render(sql, {"t": rows}, "snowflake", "duckdb", **case)
 
-    assert as_text[0] == "ok" and as_text[2]
+    assert as_text[0] == "ok"
+    assert (
+        "Parameter NANOSECOND is not supported with TIME type in DuckDB" in (as_text[2])
+    )
     assert as_text == render(
-        sql, {"t": rows}, "postgres", "duckdb", as_tree=True, **case
+        sql, {"t": rows}, "snowflake", "duckdb", as_tree=True, **case
     )
 
 
