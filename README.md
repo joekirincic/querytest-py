@@ -1,5 +1,7 @@
 # querytest
 
+<img src="https://raw.githubusercontent.com/joekirincic/querytest-py/main/assets/logo.png" align="right" height="139" alt="" />
+
 Unit-test SQL queries by replacing real table references with CTEs built
 from Python-supplied mock data. The rewritten query is self-contained, so
 it runs against any DB-API connection — or just gets handed off to your
