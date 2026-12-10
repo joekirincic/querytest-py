@@ -76,13 +76,15 @@ def assert_query_result(
     expected
         The rows you expect, each a mapping of column names to values.
     source_dialect
-        The sqlglot dialect `sql` is written in.
+        The dialect `sql` is written in: a dialect name such as
+        ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
+        by settings. The user guide's Dialects page lists the names and
+        settings.
     schemas
         Column types for mocked tables, as for `run_mocked`.
     strict
-        As for `run_mocked`, but `True` by default, so that a mock or schema
-        key that matches nothing fails the test instead of testing the wrong
-        table.
+        As for `run_mocked`: on by default, so that a mock or schema key that
+        matches nothing fails the test instead of testing the wrong table.
     strict_translation
         As for `run_mocked`.
     select_cte
