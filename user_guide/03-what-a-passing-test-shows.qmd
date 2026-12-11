@@ -39,6 +39,10 @@ results written by hand. Every other engine's behaviour is taken from its
 documentation, not from running it. For a SQLite target only part of this
 applies: division by zero gives `NULL` there, where your engine may raise.
 
+How far this goes depends on the dialect: see
+[How well each dialect is supported](dialects.qmd#how-well-each-dialect-is-supported),
+which also lists the known problems.
+
 To find out what a green test would miss, run your important queries on your
 real engine as well (see
 [Running on your own database](testing-with-pytest.qmd#running-on-your-own-database)).
