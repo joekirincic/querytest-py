@@ -13,6 +13,7 @@ import math
 import sys
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
+from numbers import Number
 from typing import Any, cast
 
 from ._engines import reads_percent
@@ -55,7 +56,8 @@ def assert_query_result(
 
     - Integers, floats and decimals compare by value, so a ``COUNT(*)`` equals
       ``2``, and floats compare within a relative tolerance of about 1.5e-8.
-      ``NaN`` equals ``NaN``.
+      ``NaN`` equals ``NaN``. An expected matcher such as ``pytest.approx``
+      uses its own equality check against a number.
     - Datetimes compare as Python compares them: two aware datetimes as
       instants, whatever their time zones; a naive one never equals an aware
       one.
@@ -64,7 +66,8 @@ def assert_query_result(
     - Column names and their order must match, unless `ignore_col_order`.
     - Row order counts, because SQL only promises an order the query asks for
       with ``ORDER BY``, unless `ignore_row_order`, which compares the rows
-      sorted by every column, ``None`` last.
+      sorted by every column, ``None`` last. With numeric matchers, each
+      expected row must match a different result row.
     - When the rows or the columns match apart from their order, the failure
       says so.
 
@@ -182,6 +185,19 @@ def _check_expected(expected: object) -> list[Mapping[str, object]]:
     )
 
 
+def _is_matcher(value: object) -> bool:
+    """A custom equality check in place of an ordinary expected value."""
+    ordinary = (
+        Number,
+        datetime.date,
+        datetime.time,
+        datetime.timedelta,
+        Mapping,
+        Sequence,
+    )
+    return not isinstance(value, ordinary) and type(value).__eq__ is not object.__eq__
+
+
 def _same(a: object, b: object) -> bool:
     """Whether two cell values are equal, by the rules in the docstring of
     `assert_query_result`."""
@@ -197,6 +213,22 @@ def _same(a: object, b: object) -> bool:
                 return math.isnan(x) and math.isnan(y)
             return math.isclose(x, y, rel_tol=_TOLERANCE)
         return a == b
+    if isinstance(a, numbers) and _is_matcher(b):
+        # Let the expected object choose the tolerance. No pytest dependency.
+        try:
+            return (b == a) is True
+        except TypeError:
+            # approx subtracts the two values. For a Decimal and a float,
+            # do that in Decimal so a large actual value cannot round into
+            # an exact match. Keep the matcher's own absolute tolerance.
+            target = getattr(b, "expected", None)
+            if (isinstance(a, Decimal) and isinstance(target, float)) or (
+                isinstance(a, float) and isinstance(target, Decimal)
+            ):
+                tolerance = getattr(b, "tolerance", None)
+                if isinstance(tolerance, (int, float, Decimal)):
+                    return abs(Decimal(a) - Decimal(target)) <= tolerance
+            raise
     if isinstance(a, datetime.date) != isinstance(b, datetime.date):
         return False
     if isinstance(a, datetime.datetime) != isinstance(b, datetime.datetime):
@@ -237,6 +269,38 @@ def _sorted(rows: list[list[object]]) -> list[list[object]]:
         return len(x) - len(y)
 
     return sorted(rows, key=functools.cmp_to_key(cmp_rows))
+
+
+def _can_pair_rows(actual: list[list[object]], expected: list[list[object]]) -> bool:
+    """Find a one-to-one match when the sorted rows disagree.
+
+    A wide tolerance can take a row a narrower one needs. Follow the
+    existing pairs until we find a free row, then reassign along that path.
+    """
+    owner: dict[int, int] = {}
+    paired: dict[int, int] = {}
+
+    def match(start: int) -> bool:
+        pending = [start]
+        via: dict[int, int] = {}
+        while pending:
+            i = pending.pop()
+            for j, row in enumerate(actual):
+                if j in via or not all(_same(x, y) for x, y in zip(row, expected[i])):
+                    continue
+                via[j] = i
+                if j in owner:
+                    pending.append(owner[j])
+                    continue
+                free: int | None = j
+                while free is not None:
+                    k = via[free]
+                    owner[free] = k
+                    paired[k], free = free, paired.get(k)
+                return True
+        return False
+
+    return all(match(i) for i in range(len(expected)))
 
 
 def _diff(
@@ -296,6 +360,13 @@ def _diff(
     if differing > _MAX_ROW_DIFFS:
         lines.append(f"... and {differing - _MAX_ROW_DIFFS} more rows that differ.")
     if lines and ignore_row_order:
+        # A matcher's repr need not sort like the numbers it accepts.
+        if (
+            len(a) == len(e)
+            and any(_is_matcher(value) for row in e for value in row)
+            and _can_pair_rows(a, e)
+        ):
+            return []
         lines.insert(0, "Rows are compared sorted, and numbered in that order.")
     return lines
 

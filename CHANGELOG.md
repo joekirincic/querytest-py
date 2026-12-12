@@ -234,6 +234,9 @@ break).
   3)` was reported as a passthrough table with an empty name, so a strict
   run failed, in querytest-r with an empty pair of backticks. It now reads
   no table, as `unnest(...)` already did. (#35)
+- **`assert_query_result` accepts `pytest.approx` for numeric results.**
+  A matcher in an expected cell uses its own tolerance. With
+  `ignore_row_order=True`, each result row can match only once. (#92)
 
 ### Added
 

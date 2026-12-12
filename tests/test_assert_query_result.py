@@ -63,6 +63,54 @@ def test_values_that_compare_equal(sql: str, expected: Any) -> None:
     assert_query_result(sql, {"t": [{"a": 1}]}, [{"x": expected}], "duckdb")
 
 
+def test_pytest_approx_uses_its_own_tolerance() -> None:
+    sql = "SELECT 1 / 3 AS x"
+    assert_query_result(sql, {}, [{"x": pytest.approx(1 / 3)}], "databricks")
+    assert_query_result(sql, {}, [{"x": pytest.approx(0.33, abs=0.01)}], "databricks")
+    message = _failure(sql, {}, [{"x": pytest.approx(0.33, abs=0.001)}], "databricks")
+    assert "Row 1, 'x': actual" in message
+
+
+@pytest.mark.parametrize(
+    "sql, target",
+    [
+        ("SELECT CAST(0.3 AS DECIMAL(4, 1)) AS x", 0.3),
+        ("SELECT CAST(0.3 AS DOUBLE) AS x", Decimal("0.3")),
+    ],
+)
+def test_approx_across_float_and_decimal(sql: str, target: Any) -> None:
+    assert_query_result(sql, {}, [{"x": pytest.approx(target)}], "duckdb")
+    _failure(sql, {}, [{"x": pytest.approx(target * 2)}], "duckdb")
+
+
+def test_decimal_does_not_round_into_an_exact_approx_match() -> None:
+    sql = "SELECT CAST(9007199254740993 AS DECIMAL(19,0)) AS x"
+    _failure(sql, {}, [{"x": pytest.approx(9007199254740992.0, abs=0)}], "duckdb")
+
+
+@pytest.mark.parametrize("value", ["NULL", "TRUE"])
+def test_pytest_approx_does_not_turn_null_or_bool_into_a_number(value: str) -> None:
+    expected = [{"x": pytest.approx(1, abs=1)}]
+    assert "Row 1" in _failure(f"SELECT {value} AS x", {}, expected, "duckdb")
+
+
+def test_unordered_approx_matches_whole_rows_once() -> None:
+    sql = "SELECT k, x FROM t ORDER BY k, x"
+    rows = [{"k": "a", "x": 1}, {"k": "a", "x": 2}, {"k": "b", "x": 1}]
+    wide = pytest.approx(0, abs=2)
+    narrow = {"k": "a", "x": pytest.approx(1, abs=0)}
+    # Only the wide match can take the second row.
+    expected = [{"k": "a", "x": wide}, narrow, {"k": "b", "x": 1}]
+    assert "ignore_row_order=True" in _failure(sql, {"t": rows}, expected, "duckdb")
+    assert (
+        assert_query_result(sql, {"t": rows}, expected, "duckdb", ignore_row_order=True)
+        == rows
+    )
+    # Two 1s exist, but only one belongs to "a".
+    duplicate = [narrow, narrow, {"k": "b", "x": wide}]
+    _failure(sql, {"t": rows}, duplicate, "duckdb", ignore_row_order=True)
+
+
 @pytest.mark.parametrize(
     "sql, expected",
     [
