@@ -150,9 +150,12 @@ source dialect, so you can copy them from `information_schema` as they are.
 
 A value querytest can't give a type, such as a `UUID` or a `dict`, or a column
 that mixes naive and aware datetimes, needs a schema entry;
-`AmbiguousTypeError` names every such column at once. Floats are `DOUBLE`, so
-compare them with `pytest.approx`: `{"price": 0.1}` with `price * 3` gives
-`0.30000000000000004`.
+`AmbiguousTypeError` names every such column at once.
+
+Floats are `DOUBLE`, so `price * 3` with `{"price": 0.1}` gives
+`0.30000000000000004`. The default comparison already allows that small
+difference. To choose your own tolerance, put `pytest.approx` in the expected
+row, for example `{"total": pytest.approx(0.3, abs=0.001)}`.
 
 ## Bind parameters
 
