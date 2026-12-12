@@ -88,6 +88,19 @@ def test_decimal_does_not_round_into_an_exact_approx_match() -> None:
     _failure(sql, {}, [{"x": pytest.approx(9007199254740992.0, abs=0)}], "duckdb")
 
 
+def test_decimal_just_outside_approx_tolerance_does_not_round_to_the_boundary() -> None:
+    expected = [{"x": pytest.approx(0.0, abs=1)}]
+    assert_query_result("SELECT CAST(1 AS DECIMAL(30,29)) AS x", {}, expected, "duckdb")
+    sql = "SELECT CAST(1.00000000000000000000000000001 AS DECIMAL(30,29)) AS x"
+    _failure(sql, {}, expected, "duckdb")
+
+
+def test_nan_against_a_decimal_approx_reports_a_difference() -> None:
+    expected = [{"x": pytest.approx(Decimal("1"))}]
+    message = _failure("SELECT CAST('NaN' AS DOUBLE) AS x", {}, expected, "duckdb")
+    assert "Row 1" in message
+
+
 @pytest.mark.parametrize("value", ["NULL", "TRUE"])
 def test_pytest_approx_does_not_turn_null_or_bool_into_a_number(value: str) -> None:
     expected = [{"x": pytest.approx(1, abs=1)}]

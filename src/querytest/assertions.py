@@ -13,6 +13,7 @@ import math
 import sys
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
+from fractions import Fraction
 from numbers import Number
 from typing import Any, cast
 
@@ -218,16 +219,17 @@ def _same(a: object, b: object) -> bool:
         try:
             return (b == a) is True
         except TypeError:
-            # approx subtracts the two values. For a Decimal and a float,
-            # do that in Decimal so a large actual value cannot round into
-            # an exact match. Keep the matcher's own absolute tolerance.
+            # approx cannot subtract a float and a Decimal. Compare their
+            # exact difference so rounding cannot turn a miss into a match.
             target = getattr(b, "expected", None)
             if (isinstance(a, Decimal) and isinstance(target, float)) or (
                 isinstance(a, float) and isinstance(target, Decimal)
             ):
                 tolerance = getattr(b, "tolerance", None)
                 if isinstance(tolerance, (int, float, Decimal)):
-                    return abs(Decimal(a) - Decimal(target)) <= tolerance
+                    if not math.isfinite(a) or not math.isfinite(target):
+                        return False
+                    return abs(Fraction(a) - Fraction(target)) <= tolerance
             raise
     if isinstance(a, datetime.date) != isinstance(b, datetime.date):
         return False
