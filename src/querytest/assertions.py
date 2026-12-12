@@ -281,18 +281,26 @@ def _can_pair_rows(actual: list[list[object]], expected: list[list[object]]) -> 
     """
     owner: dict[int, int] = {}
     paired: dict[int, int] = {}
+    # Free rows only disappear as we add pairs. A previous search that
+    # found no free match for i tells us it can only help via a longer path.
+    no_free_match: set[int] = set()
 
     def match(start: int) -> bool:
         pending = [start]
+        deferred: list[int] = []
         via: dict[int, int] = {}
-        while pending:
-            i = pending.pop()
+        while pending or deferred:
+            i = (pending or deferred).pop()
             for j, row in enumerate(actual):
                 if j in via or not all(_same(x, y) for x, y in zip(row, expected[i])):
                     continue
                 via[j] = i
                 if j in owner:
-                    pending.append(owner[j])
+                    k = owner[j]
+                    if k in no_free_match:
+                        deferred.append(k)
+                    else:
+                        pending.append(k)
                     continue
                 free: int | None = j
                 while free is not None:
@@ -300,6 +308,7 @@ def _can_pair_rows(actual: list[list[object]], expected: list[list[object]]) -> 
                     owner[free] = k
                     paired[k], free = free, paired.get(k)
                 return True
+            no_free_match.add(i)
         return False
 
     return all(match(i) for i in range(len(expected)))

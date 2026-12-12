@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 import querytest
+import querytest.assertions as assertions
 from querytest import InvalidArgumentError, UnmockedTableError, assert_query_result
 
 UTC = datetime.UTC
@@ -122,6 +123,28 @@ def test_unordered_approx_matches_whole_rows_once() -> None:
     # Two 1s exist, but only one belongs to "a".
     duplicate = [narrow, narrow, {"k": "b", "x": wide}]
     _failure(sql, {"t": rows}, duplicate, "duckdb", ignore_row_order=True)
+
+
+def test_repeated_tolerances_do_not_rescan_every_narrow_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The wide matches take all the ones. Each narrow match needs to move
+    # just one wide match to a two, however many ones were already reclaimed.
+    k = 32
+    expected = [{"x": pytest.approx(0, abs=2)} for _ in range(k)]
+    expected += [{"x": pytest.approx(1, abs=0)} for _ in range(k)]
+    comparisons = 0
+    same = assertions._same
+
+    def counted(a: object, b: object) -> bool:
+        nonlocal comparisons
+        comparisons += 1
+        return same(a, b)
+
+    monkeypatch.setattr(assertions, "_same", counted)
+    sql = f"SELECT CASE WHEN i < {k} THEN 1 ELSE 2 END AS x FROM range({2 * k}) AS r(i)"
+    assert_query_result(sql, {}, expected, "duckdb", ignore_row_order=True)
+    assert comparisons <= 2 * len(expected) ** 2
 
 
 @pytest.mark.parametrize(
