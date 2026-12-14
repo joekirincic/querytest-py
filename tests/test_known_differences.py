@@ -362,3 +362,65 @@ def test_the_issue_case_runs_as_a_double_and_is_strict() -> None:
     assert rows == [{"q": 10 / 3}]
     with pytest.raises(UnfaithfulTranslationError, match="stays NUMERIC"):
         run(sql, NUM_ROWS, "postgres", schemas=NUM_SCHEMA)
+
+
+@pytest.mark.parametrize("function", ["unix_timestamp(ts)", "CAST(ts AS LONG)"])
+@pytest.mark.parametrize(
+    ("stamp", "seconds"),
+    [("2024-03-05 00:00:00", 1709596800), ("1969-12-31 23:59:59", -1)],
+)
+def test_databricks_timestamp_to_unix_seconds(function, stamp, seconds):
+    rows = run_mocked(
+        f"SELECT {function} AS s FROM t",
+        {"t": [{"ts": stamp}]},
+        "databricks",
+        schemas={"t": {"ts": "TIMESTAMP"}},
+    )
+    assert rows == [{"s": seconds}]
+    assert isinstance(rows[0]["s"], int)
+
+
+def test_databricks_unix_timestamp_string_is_integer():
+    rows = run_mocked(
+        "SELECT unix_timestamp('2024-03-05 00:00:00') AS s", {}, "databricks"
+    )
+    assert rows == [{"s": 1709596800}]
+    assert isinstance(rows[0]["s"], int)
+
+
+def test_databricks_unix_conversions_differ_before_epoch_for_fractional_time():
+    rows = run_mocked(
+        "SELECT unix_timestamp(ts) AS u, CAST(ts AS LONG) AS c FROM t",
+        {"t": [{"ts": "1969-12-31 23:59:59.500"}]},
+        "databricks",
+        schemas={"t": {"ts": "TIMESTAMP"}},
+    )
+    assert rows == [{"u": 0, "c": -1}]
+
+
+def test_databricks_unix_timestamp_with_custom_string_format_and_null():
+    rows = run_mocked(
+        "SELECT unix_timestamp(ts, 'yyyy/MM/dd') AS u FROM t",
+        {"t": [{"ts": "2024/03/05"}, {"ts": None}]},
+        "databricks",
+    )
+    assert rows == [{"u": 1709596800}, {"u": None}]
+
+
+def test_databricks_cast_integer_as_long_is_unchanged():
+    assert run_mocked("SELECT CAST(7 AS LONG) AS x", {}, "databricks") == [{"x": 7}]
+
+
+def test_databricks_unix_timestamp_with_no_argument_returns_integer():
+    rows = run_mocked("SELECT unix_timestamp() AS u", {}, "databricks")
+    assert isinstance(rows[0]["u"], int)
+
+
+def test_databricks_unix_timestamp_null_typed_timestamp():
+    rows = run_mocked(
+        "SELECT unix_timestamp(ts) AS u, CAST(ts AS LONG) AS c FROM t",
+        {"t": [{"ts": None}]},
+        "databricks",
+        schemas={"t": {"ts": "TIMESTAMP"}},
+    )
+    assert rows == [{"u": None, "c": None}]
