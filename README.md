@@ -135,7 +135,9 @@ all `None`, and for values querytest can't type: a `UUID`, a `timedelta`, a
 such as naive and aware datetimes. One `AmbiguousTypeError` names every such
 column and shows a `schemas={...}` to start from. Under an `ARRAY` or `STRUCT`
 type, a list or dict is written as an array or struct literal, so `None` inside
-it is `NULL`.
+it is `NULL`. For Snowflake `VARIANT` and `OBJECT` columns run on DuckDB,
+provide a JSON string or a JSON-compatible dict or list. Nested `None` values
+become JSON nulls.
 
 A mock column name is folded like an unquoted name in the query: on Postgres
 `OrderId` is `orderid`. To mean a case-sensitive, quoted name, write the

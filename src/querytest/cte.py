@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import math
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
@@ -263,11 +264,11 @@ def _encode_column(
             for v in values
         ]
 
-    to = _data_type(sql_type)
+    to = _target_type(sql_type, dialect)
     return [
         exp.Cast(
             this=_render(
-                value,
+                _json_value(value, sql_type, dialect, where=where, column=column),
                 strict=False,
                 where=where,
                 dialect=dialect,
@@ -284,6 +285,38 @@ def _data_type(sql_type: ColumnType) -> exp.DataType:
     if isinstance(sql_type, exp.DataType):
         return sql_type
     return exp.DataType(this=sql_type.value)
+
+
+def _target_type(sql_type: ColumnType, dialect: str | None) -> exp.DataType:
+    data_type = _data_type(sql_type)
+    if dialect == "duckdb" and data_type.this == exp.DataType.Type.OBJECT:
+        return exp.DataType(this=exp.DataType.Type.JSON)
+    return data_type
+
+
+def _json_value(
+    value: Any,
+    sql_type: ColumnType,
+    dialect: str | None,
+    *,
+    where: str,
+    column: str | None,
+) -> Any:
+    if (
+        dialect == "duckdb"
+        and _data_type(sql_type).this
+        in {exp.DataType.Type.VARIANT, exp.DataType.Type.OBJECT, exp.DataType.Type.JSON}
+        and isinstance(value, (dict, list))
+    ):
+        try:
+            return json.dumps(value, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise UnsupportedColumnError(
+                f"{where}cannot encode value as JSON: {exc}",
+                column=column,
+                column_class=type(value).__name__,
+            ) from exc
+    return value
 
 
 def _encode_text_body(
@@ -308,16 +341,17 @@ def _encode_text_body(
                     column=col.name,
                 )
             ), None
+        sql_type = col.type
         return (
             lambda value: _render(
-                value,
+                _json_value(value, sql_type, dialect, where=where, column=col.name),
                 strict=False,
                 where=where,
                 dialect=dialect,
                 escape_percent=escape_percent,
                 column=col.name,
             )
-        ), _data_type(col.type)
+        ), _target_type(sql_type, dialect)
 
     return encode_body(
         [_column_identifier(col.name, dialect) for col in columns],
@@ -600,7 +634,7 @@ def build_cte(
         # a single synthetic NULL row to pin each column's type.
         projections = [
             exp.alias_(
-                _encode_column([None], col.type)[0],
+                _encode_column([None], col.type, dialect=dialect)[0],
                 _column_identifier(col.name, dialect),
             )
             for col in columns
