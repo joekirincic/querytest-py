@@ -362,3 +362,40 @@ def test_the_issue_case_runs_as_a_double_and_is_strict() -> None:
     assert rows == [{"q": 10 / 3}]
     with pytest.raises(UnfaithfulTranslationError, match="stays NUMERIC"):
         run(sql, NUM_ROWS, "postgres", schemas=NUM_SCHEMA)
+
+
+@pytest.mark.parametrize("source", ["databricks", "tsql"])
+@pytest.mark.parametrize("values", [{"a": 1, "b": 0}, {"a": 1.5, "b": 0.0}])
+def test_databricks_and_tsql_default_division_by_zero_raises(source, values):
+    with pytest.raises(Exception, match="division by zero"):
+        run_mocked("SELECT a / b AS q FROM t", {"t": [values]}, source)
+
+
+@pytest.mark.parametrize("source", ["spark", "mysql"])
+def test_spark_non_ansi_and_mysql_select_division_by_zero_is_null(source):
+    rows = run_mocked("SELECT a / b AS q FROM t", {"t": [{"a": 1.0, "b": 0.0}]}, source)
+    assert rows == [{"q": None}]
+
+
+def test_databricks_try_divide_remains_null_on_zero():
+    assert run_mocked("SELECT try_divide(1, 0) AS q", {}, "databricks") == [{"q": None}]
+
+
+@pytest.mark.parametrize("source", ["databricks", "tsql"])
+def test_division_guard_does_not_repeat_parameters(source):
+    found = gaps("SELECT a / ? AS q FROM t", {"t": [{"a": 1}]}, source)
+    assert any(
+        "cannot be tested for zero without evaluating it twice" in gap for gap in found
+    )
+
+
+@pytest.mark.parametrize("source", ["databricks", "tsql", "spark", "mysql"])
+def test_division_by_null_and_nonzero_stays_correct(source):
+    rows = run_mocked(
+        "SELECT a / b AS q FROM t",
+        {"t": [{"a": 4, "b": None}]},
+        source,
+        schemas={"t": {"b": "INT"}},
+    )
+    assert rows == [{"q": None}]
+    assert run_mocked("SELECT 4 / 2 AS q", {}, source) == [{"q": 2}]
