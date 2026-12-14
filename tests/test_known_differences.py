@@ -362,3 +362,28 @@ def test_the_issue_case_runs_as_a_double_and_is_strict() -> None:
     assert rows == [{"q": 10 / 3}]
     with pytest.raises(UnfaithfulTranslationError, match="stays NUMERIC"):
         run(sql, NUM_ROWS, "postgres", schemas=NUM_SCHEMA)
+
+
+def test_spark_strict_date_tokens_do_not_report_spurious_gaps() -> None:
+    from querytest import run_mocked
+
+    rows = run_mocked(
+        "SELECT date_format(dd, 'yyyy-MM-dd HH:mm:ss') AS s FROM t",
+        {"t": [{"dd": "2024-03-05 12:34:56"}]},
+        "databricks",
+        schemas={"t": {"dd": "TIMESTAMP"}},
+        strict_translation=True,
+    )
+    assert rows == [{"s": "2024-03-05 12:34:56"}]
+
+
+def test_spark_date_format_still_reports_unknown_elements_cleanly() -> None:
+    found = gaps(
+        "SELECT date_format(dd, 'yyyy-MM-dd QQQ') AS s FROM t",
+        {"t": [{"dd": "2024-03-05"}]},
+        "databricks",
+        schemas={"t": {"dd": "DATE"}},
+    )
+    assert found == frozenset(
+        {"date format '%Y-%m-%d QQQ': QQQ not translated; duckdb prints it as written"}
+    )
