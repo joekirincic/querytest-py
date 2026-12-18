@@ -380,14 +380,17 @@ def resolve_mock(
                 f"expected {sorted(columns)}."
             )
 
-    for col in columns:
-        if col in schema:
-            continue
-        if rows and all(row[col] is None for row in rows):
-            raise MissingSchemaError(
-                f"mock table {name!r} column {col!r} is all NULL; provide "
-                "a schema entry to pin its type."
-            )
+    missing = tuple(
+        col
+        for col in columns
+        if col not in schema and rows and all(row[col] is None for row in rows)
+    )
+    if missing:
+        raise MissingSchemaError(
+            f"mock table {name!r} column {missing[0]!r} is all NULL; provide "
+            "a schema entry to pin its type.",
+            columns=missing,
+        )
 
     return [
         Column(

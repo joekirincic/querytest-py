@@ -52,6 +52,7 @@ from ._validate import (
 from .cte import needs_schema, raise_needs_schema
 from .errors import (
     LargeMockWarning,
+    MissingSchemaError,
     MockKeyError,
     MultipleStatementsError,
     ParseError,
@@ -354,14 +355,27 @@ class RewritePlan:
     def _check_renderable(self) -> None:
         """Raise one AmbiguousTypeError naming every mocked column whose type
         can't be inferred, rather than one column per attempt."""
-        missing = [
-            (label, col, value)
-            for name in self._mocked_order
-            for label in [self._mock_labels.get(name, name)]
-            for col, value in needs_schema(
-                label, self._norm_mocks[name], self._norm_schemas.get(name)
+        missing = []
+        null_columns = {}
+        for name in self._mocked_order:
+            label = self._mock_labels.get(name, name)
+            try:
+                missing.extend(
+                    (label, col, value)
+                    for col, value in needs_schema(
+                        label, self._norm_mocks[name], self._norm_schemas.get(name)
+                    )
+                )
+            except MissingSchemaError as exc:
+                if not exc.columns:
+                    raise
+                null_columns[label] = {col: "<TYPE>" for col in exc.columns}
+        if null_columns:
+            raise MissingSchemaError(
+                "All-NULL mock columns need a schema entry. Add types to `schemas` "
+                "(merging with any existing entries), for example:\n"
+                f"  schemas={null_columns!r}"
             )
-        ]
         raise_needs_schema(missing)
 
     def _warn_large_mocks(self) -> None:

@@ -16,6 +16,13 @@ class MissingSchemaError(QuerytestError):
     add a schema entry so the CTE has a known type.
     """
 
+    def __init__(self, message: str, *, columns: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.columns = columns
+
+    def __reduce__(self):
+        return (_rebuild, (type(self), str(self), {"columns": self.columns}))
+
 
 class UnmockedTableError(QuerytestError):
     """Raised in strict mode when a mock key matched no table in the query.
