@@ -47,6 +47,7 @@ from ._validate import (
     check_mocks,
     check_schemas,
     check_sql,
+    normalize_scalars,
     strip_ansi,
 )
 from .cte import needs_schema, raise_needs_schema
@@ -706,6 +707,7 @@ def analyze(
     schemas = schemas or {}
 
     norm_mocks, mock_labels = _normalize_keys(mocks, source_dialect, "mocks")
+    norm_mocks = {key: normalize_scalars(rows) for key, rows in norm_mocks.items()}
     norm_raw_schemas, schema_labels = _normalize_keys(
         schemas, source_dialect, "schemas"
     )

@@ -10,6 +10,7 @@ and `InvalidSchemasError` for containers of the wrong shape, and
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -80,6 +81,8 @@ def check_mocks(mocks: object) -> None:
     for key, rows in mocks.items():
         if isinstance(rows, (str, bytes)) or not isinstance(rows, Sequence):
             hint = " Wrap it in a list: `[{...}]`." if isinstance(rows, Mapping) else ""
+            if isinstance(rows, getattr(sys.modules.get("pandas"), "DataFrame", ())):
+                hint = ' Convert it with df.to_dict("records").'
             raise InvalidMocksError(
                 f"mock table {key!r} must be a list of row dicts, not "
                 f"{_describe(rows)}.{hint}"
@@ -96,6 +99,43 @@ def check_mocks(mocks: object) -> None:
                         f"mock table {key!r} row {i} has the column name "
                         f"{column!r}; column names must be non-empty strings."
                     )
+
+
+def normalize_scalars(
+    rows: Sequence[Mapping[str, Any]],
+) -> Sequence[Mapping[str, Any]]:
+    """Normalize optional scalar types once for inference and rendering."""
+    pd = sys.modules.get("pandas")
+    np = sys.modules.get("numpy")
+    if pd is None and np is None:
+        return rows
+    nat = getattr(pd, "NaT", None)
+    na = getattr(pd, "NA", None)
+    scalar = getattr(np, "generic", ())
+    result = None
+    for i, row in enumerate(rows):
+        changed = None
+        for key, value in row.items():
+            if value is None:
+                continue
+            if value is nat or value is na:
+                cell = None
+            elif isinstance(value, scalar):
+                cell = value.item()
+                # Sub-microsecond timestamps have no Python equivalent. Don't
+                # mistake their raw tick count for an integer column.
+                if value.dtype.kind in "mM" and isinstance(cell, int):
+                    continue
+            else:
+                continue
+            if changed is None:
+                changed = dict(row)
+            changed[key] = cell
+        if changed is not None:
+            if result is None:
+                result = list(rows)
+            result[i] = changed
+    return rows if result is None else result
 
 
 def check_schemas(schemas: object) -> None:
