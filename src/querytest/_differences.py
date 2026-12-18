@@ -50,6 +50,7 @@ from collections.abc import Callable
 
 from sqlglot import exp
 from sqlglot.dialects.bigquery import BigQuery
+from sqlglot.dialects.databricks import Databricks
 from sqlglot.dialects.dialect import Dialect
 from sqlglot.dialects.duckdb import DuckDB
 from sqlglot.dialects.mysql import MySQL
@@ -178,7 +179,13 @@ def fix_schema_decimals(
 
 # --- Division by zero --------------------------------------------------------
 
-_DIVISION_RAISES = (Postgres, Snowflake, BigQuery)  # Redshift is a Postgres
+_DIVISION_RAISES = (
+    Postgres,
+    Snowflake,
+    BigQuery,
+    Databricks,
+    TSQL,
+)  # Redshift is a Postgres
 
 
 def _nonzero_literal(node: exp.Expression) -> bool:
