@@ -8,6 +8,8 @@ engines it is about and where their behaviour comes from.
 
 Fixed, for a DuckDB target:
 
+* SQL Server's ``CROSS APPLY`` and ``OUTER APPLY`` need a cross join or a
+  left join with a condition when translated to ``LATERAL``.
 * A ``DECIMAL`` written without precision takes DuckDB's default,
   ``DECIMAL(18,3)``. Where the source engine's default is documented, the
   precision and scale are written out: BigQuery ``NUMERIC`` (38, 9), Redshift
@@ -490,6 +492,24 @@ def _hash_gaps(
             return
 
 
+def _fix_tsql_apply(tree: exp.Expression) -> None:
+    """Keep unmatched left rows only for OUTER APPLY (#84)."""
+    for join in tree.find_all(exp.Join):
+        lateral = join.this
+        if not isinstance(lateral, exp.Lateral):
+            continue
+        cross = lateral.args.get("cross_apply")
+        if cross is None:
+            continue
+        # Otherwise sqlglot emits its own JOIN inside the lateral expression.
+        lateral.set("cross_apply", None)
+        if cross:
+            join.set("kind", "CROSS")
+        else:
+            join.set("side", "LEFT")
+            join.set("on", exp.true())
+
+
 def _flatten_gaps(tree: exp.Expression, gaps: set[str]) -> None:
     if any(True for _ in tree.find_all(exp.Explode)):
         gaps.add("FLATTEN is not translated to duckdb: the SQL it becomes does not run")
@@ -518,6 +538,8 @@ def fix_known_differences(
     gaps: set[str] = set()
     source_name = source_dialect.split(",")[0].strip()
     if isinstance(target, DuckDB):
+        if isinstance(source, TSQL):
+            _fix_tsql_apply(tree)
         _hash_gaps(tree, source_name, "duckdb", gaps)
         _format_gaps(tree, source, gaps)
         if isinstance(source, Postgres) and not isinstance(source, Redshift):
