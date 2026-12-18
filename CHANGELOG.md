@@ -169,6 +169,15 @@ break).
 
 ### Fixed
 
+- **Spark's `percentile` and `percentile_approx` got each other's answer.**
+  Spark's `percentile` is exact and interpolates between values, and
+  `percentile_approx` and `approx_percentile` return a value the data holds.
+  sqlglot rendered the first as DuckDB's `QUANTILE`, which returns a value
+  from the data, and the others as `APPROX_QUANTILE`, which interpolates: a
+  Databricks query whose exact and approximate medians are 150 and 100
+  returned 100 and 150. Each is now rewritten to the DuckDB function with
+  Spark's semantics, `QUANTILE_CONT` and `QUANTILE_DISC`. (#80)
+
 - **A DuckDB connection you pass now runs the query itself, not
   `connection.cursor()`.** In DuckDB, `cursor()` opens a new connection to the
   same database with default settings, so `SET TimeZone`, `TEMP` tables and

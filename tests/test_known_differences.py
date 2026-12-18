@@ -362,3 +362,33 @@ def test_the_issue_case_runs_as_a_double_and_is_strict() -> None:
     assert rows == [{"q": 10 / 3}]
     with pytest.raises(UnfaithfulTranslationError, match="stays NUMERIC"):
         run(sql, NUM_ROWS, "postgres", schemas=NUM_SCHEMA)
+
+
+# --- Spark's percentile family (#80) -----------------------------------------
+
+PCT_ROWS: dict[str, Any] = {"t": [{"x": v} for v in (70, 100, 200, 300)]}
+
+
+def test_spark_percentile_interpolates_and_the_approximate_forms_do_not() -> None:
+    rows = run(
+        "SELECT percentile(x, 0.5) AS p, percentile_approx(x, 0.5) AS pa, "
+        "approx_percentile(x, array(0.25, 0.75)) AS ap FROM t",
+        PCT_ROWS,
+        "databricks",
+    )
+    assert rows == [{"p": 150.0, "pa": 100, "ap": [70, 200]}]
+
+
+def test_the_approximate_form_ignores_its_accuracy_argument() -> None:
+    rows = run("SELECT percentile_approx(x, 0.5, 1000) AS pa FROM t", PCT_ROWS, "spark")
+    assert rows == [{"pa": 100}]
+
+
+def test_the_percentile_rewrite_reaches_the_rendered_sql() -> None:
+    sql = analyze(
+        "SELECT percentile(x, 0.5) AS p, percentile_approx(x, 0.5) AS pa FROM t",
+        PCT_ROWS,
+        "databricks",
+    ).to_sql("duckdb")
+    assert "QUANTILE_CONT(x, 0.5)" in sql
+    assert "QUANTILE_DISC(x, 0.5)" in sql
