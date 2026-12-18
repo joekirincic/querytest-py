@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 import querytest
+import querytest.assertions as assertions
 from querytest import InvalidArgumentError, UnmockedTableError, assert_query_result
 
 UTC = datetime.UTC
@@ -61,6 +62,89 @@ def test_passes_and_returns_the_rows() -> None:
 )
 def test_values_that_compare_equal(sql: str, expected: Any) -> None:
     assert_query_result(sql, {"t": [{"a": 1}]}, [{"x": expected}], "duckdb")
+
+
+def test_pytest_approx_uses_its_own_tolerance() -> None:
+    sql = "SELECT 1 / 3 AS x"
+    assert_query_result(sql, {}, [{"x": pytest.approx(1 / 3)}], "databricks")
+    assert_query_result(sql, {}, [{"x": pytest.approx(0.33, abs=0.01)}], "databricks")
+    message = _failure(sql, {}, [{"x": pytest.approx(0.33, abs=0.001)}], "databricks")
+    assert "Row 1, 'x': actual" in message
+
+
+@pytest.mark.parametrize(
+    "sql, target",
+    [
+        ("SELECT CAST(0.3 AS DECIMAL(4, 1)) AS x", 0.3),
+        ("SELECT CAST(0.3 AS DOUBLE) AS x", Decimal("0.3")),
+    ],
+)
+def test_approx_across_float_and_decimal(sql: str, target: Any) -> None:
+    assert_query_result(sql, {}, [{"x": pytest.approx(target)}], "duckdb")
+    _failure(sql, {}, [{"x": pytest.approx(target * 2)}], "duckdb")
+
+
+def test_decimal_does_not_round_into_an_exact_approx_match() -> None:
+    sql = "SELECT CAST(9007199254740993 AS DECIMAL(19,0)) AS x"
+    _failure(sql, {}, [{"x": pytest.approx(9007199254740992.0, abs=0)}], "duckdb")
+
+
+def test_decimal_just_outside_approx_tolerance_does_not_round_to_the_boundary() -> None:
+    expected = [{"x": pytest.approx(0.0, abs=1)}]
+    assert_query_result("SELECT CAST(1 AS DECIMAL(30,29)) AS x", {}, expected, "duckdb")
+    sql = "SELECT CAST(1.00000000000000000000000000001 AS DECIMAL(30,29)) AS x"
+    _failure(sql, {}, expected, "duckdb")
+
+
+def test_nan_against_a_decimal_approx_reports_a_difference() -> None:
+    expected = [{"x": pytest.approx(Decimal("1"))}]
+    message = _failure("SELECT CAST('NaN' AS DOUBLE) AS x", {}, expected, "duckdb")
+    assert "Row 1" in message
+
+
+@pytest.mark.parametrize("value", ["NULL", "TRUE"])
+def test_pytest_approx_does_not_turn_null_or_bool_into_a_number(value: str) -> None:
+    expected = [{"x": pytest.approx(1, abs=1)}]
+    assert "Row 1" in _failure(f"SELECT {value} AS x", {}, expected, "duckdb")
+
+
+def test_unordered_approx_matches_whole_rows_once() -> None:
+    sql = "SELECT k, x FROM t ORDER BY k, x"
+    rows = [{"k": "a", "x": 1}, {"k": "a", "x": 2}, {"k": "b", "x": 1}]
+    wide = pytest.approx(0, abs=2)
+    narrow = {"k": "a", "x": pytest.approx(1, abs=0)}
+    # Only the wide match can take the second row.
+    expected = [{"k": "a", "x": wide}, narrow, {"k": "b", "x": 1}]
+    assert "ignore_row_order=True" in _failure(sql, {"t": rows}, expected, "duckdb")
+    assert (
+        assert_query_result(sql, {"t": rows}, expected, "duckdb", ignore_row_order=True)
+        == rows
+    )
+    # Two 1s exist, but only one belongs to "a".
+    duplicate = [narrow, narrow, {"k": "b", "x": wide}]
+    _failure(sql, {"t": rows}, duplicate, "duckdb", ignore_row_order=True)
+
+
+def test_repeated_tolerances_do_not_rescan_every_narrow_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The wide matches take all the ones. Each narrow match needs to move
+    # just one wide match to a two, however many ones were already reclaimed.
+    k = 32
+    expected = [{"x": pytest.approx(0, abs=2)} for _ in range(k)]
+    expected += [{"x": pytest.approx(1, abs=0)} for _ in range(k)]
+    comparisons = 0
+    same = assertions._same
+
+    def counted(a: object, b: object) -> bool:
+        nonlocal comparisons
+        comparisons += 1
+        return same(a, b)
+
+    monkeypatch.setattr(assertions, "_same", counted)
+    sql = f"SELECT CASE WHEN i < {k} THEN 1 ELSE 2 END AS x FROM range({2 * k}) AS r(i)"
+    assert_query_result(sql, {}, expected, "duckdb", ignore_row_order=True)
+    assert comparisons <= 2 * len(expected) ** 2
 
 
 @pytest.mark.parametrize(
