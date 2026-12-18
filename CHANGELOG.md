@@ -237,6 +237,12 @@ break).
 
 ### Added
 
+- **The Dialects page says how well each dialect is supported**: run as
+  written, checked against the engine (Postgres), checked against the
+  documentation (Snowflake, BigQuery, Redshift) or translated only (every
+  other dialect, including SQL Server and Databricks), with the known
+  problems for each and what to do about them. (#93)
+
 - **`assert_query_result(sql, mocks, expected, source_dialect, ...)`** runs
   the query with `run_mocked` and compares its rows with `expected`. On a
   difference it raises `AssertionError` with the rows that differ and the

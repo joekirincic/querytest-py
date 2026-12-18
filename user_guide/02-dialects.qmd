@@ -13,15 +13,15 @@ names and settings on this page are sqlglot's.
 ## Dialect names
 
 These are the names querytest accepts with the version of sqlglot it is
-tested against (30.7.0); a newer sqlglot may add more:
+tested against (30.39.0); a newer sqlglot may add more:
 
 ```text
-athena      bigquery    clickhouse  databricks  doris       dremio
-drill       druid       duckdb      dune        exasol      fabric
-hive        materialize mysql       oracle      postgres    presto
-prql        redshift    risingwave  singlestore snowflake   solr
-spark       spark2      sqlite      starrocks   tableau     teradata
-trino       tsql
+athena      bigquery    clickhouse  databricks  dax         doris
+dremio      drill       druid       duckdb      dune        exasol
+fabric      hive        materialize mysql       oracle      postgres
+presto      prql        redshift    risingwave  singlestore snowflake
+solr        spark       spark2      sqlite      starrocks   tableau
+teradata    trino       tsql
 ```
 
 Name the dialect your SQL is written for, not the engine the test runs on.
@@ -29,6 +29,76 @@ Name the dialect your SQL is written for, not the engine the test runs on.
 SQLite on a `sqlite3` connection (see
 [Dialect translation](../index.qmd#dialect-translation)). A name querytest
 doesn't know raises `InvalidArgumentError`, which suggests the nearest names.
+
+## How well each dialect is supported
+
+querytest accepts every name above, but it does not know every dialect
+equally well. sqlglot does the translation. On top of that, querytest
+corrects or reports the differences between engines that it knows of (they
+are listed in
+[What a passing test shows](what-a-passing-test-shows.qmd#the-engine-that-ran-it)).
+How much a passing test tells you depends on which group your dialect is in:
+
+| Support | Dialects | What a passing test rests on |
+|---|---|---|
+| Run as written | `duckdb`; `sqlite` on a `sqlite3` connection; any dialect on a connection to your own database | Nothing is translated. The engine runs your SQL. |
+| Checked against the engine | `postgres` | querytest's own tests run the same queries on PostgreSQL 16 and compare the results. |
+| Checked against the documentation | `snowflake`, `bigquery`, `redshift` | The corrections are written from each engine's documentation and from expected results worked out by hand. They have not been run on the engine. |
+| Translated only | every other name, including `tsql` (SQL Server), `databricks`, `spark`, `mysql`, `oracle` and `trino` | sqlglot's translation, with few corrections from querytest or none. Nobody has compared the results with the engine. |
+
+In the first three groups, a difference querytest doesn't know of can still
+pass silently, but the common ones are corrected or reported. In the last
+group, expect some queries that cannot run on DuckDB and some that run and
+return a different answer from your engine, with no translation gap
+reported.
+
+### Known problems
+
+These are open at the time of the 0.3.0 release. The issue tracker has the
+current list.
+
+**Snowflake**
+
+- A JSON path read as a string keeps its JSON quotes:
+  `PARSE_JSON(p):status::STRING` returns `'"OK"'`, not `'OK'` ([#79](https://github.com/joekirincic/querytest-py/issues/79)).
+- A `VARIANT` or `OBJECT` column cannot be mocked from a dict ([#89](https://github.com/joekirincic/querytest-py/issues/89)).
+- Division of a `NUMBER` keeps its scale in Snowflake (`1 / 3` is
+  `0.333333`) and is a `DOUBLE` on DuckDB ([#74](https://github.com/joekirincic/querytest-py/issues/74)).
+
+**Databricks and Spark**
+
+- The JSON path problem above, for `payload:plan` ([#79](https://github.com/joekirincic/querytest-py/issues/79)).
+- `percentile` and `percentile_approx` return each other's answer ([#80](https://github.com/joekirincic/querytest-py/issues/80)).
+- Division by zero returns infinity. Databricks returns `NULL` or raises,
+  depending on ANSI mode ([#81](https://github.com/joekirincic/querytest-py/issues/81)).
+- `unix_timestamp(ts)` on a timestamp column cannot run ([#87](https://github.com/joekirincic/querytest-py/issues/87)).
+- `date_format(d, 'yyyy-MM-dd')` reports a translation gap that is false, so
+  it raises with `strict_translation=True` ([#88](https://github.com/joekirincic/querytest-py/issues/88)).
+
+**SQL Server (`tsql`)**
+
+- `AVG` of an integer column returns a fraction; SQL Server returns an
+  integer ([#82](https://github.com/joekirincic/querytest-py/issues/82)).
+- `CAST(s AS varchar(3))` does not truncate, and
+  `CONVERT(varchar(10), d, 120)` returns a full timestamp ([#83](https://github.com/joekirincic/querytest-py/issues/83)).
+- `CROSS APPLY` and `OUTER APPLY` cannot run ([#84](https://github.com/joekirincic/querytest-py/issues/84)).
+- `TOP ... WITH TIES`, `+` between strings and the `MONEY` type cannot run
+  ([#85](https://github.com/joekirincic/querytest-py/issues/85)).
+- `SELECT ... INTO` is run, not refused ([#86](https://github.com/joekirincic/querytest-py/issues/86)).
+
+### What to do about it
+
+- **Turn on strict translation for the project,** with
+  `querytest.options(strict_translation=True)`. A difference querytest
+  knows of then fails the test instead of warning.
+- **Check a few results by hand** when you start, against what your engine
+  returns, for the functions your queries lean on.
+- **Run the queries that matter on your own engine too.** Pass a
+  `connection` to a test database: nothing is translated, and mocks still
+  replace the tables (see
+  [Running on your own database](testing-with-pytest.qmd#running-on-your-own-database)).
+- **Report a difference** you find. A wrong answer that passes silently is
+  the kind of bug querytest most wants to hear about.
 
 ## Settings
 
