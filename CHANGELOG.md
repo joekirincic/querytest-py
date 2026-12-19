@@ -7,6 +7,8 @@ break).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-19
+
 ### Breaking
 
 - **`SqlglotType` is renamed `QueryTestType`.** Write `QueryTestType.DATE`
