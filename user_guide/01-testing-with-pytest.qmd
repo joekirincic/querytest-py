@@ -11,12 +11,6 @@ All the code on this page comes from a small working project,
 [`examples/pytest-suite`](https://github.com/joekirincic/querytest-py/tree/main/examples/pytest-suite)
 in the querytest repository. Copy it as a starting point.
 
-::: {.callout-note}
-This page describes querytest as it is on GitHub, ahead of the 0.2.0 release
-on PyPI. Until the next release, install it from GitHub:
-`uv add --dev "querytest[duckdb] @ git+https://github.com/joekirincic/querytest-py"`.
-:::
-
 ## The layout
 
 ```text
