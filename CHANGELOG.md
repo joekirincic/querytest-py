@@ -171,6 +171,9 @@ break).
 
 ### Fixed
 
+- Mock rows now accept NumPy scalars with Python equivalents and treat
+  pandas `NA` and `NaT` as SQL `NULL`. Floating-point NaN stays NaN (#91).
+
 - **A DuckDB connection you pass now runs the query itself, not
   `connection.cursor()`.** In DuckDB, `cursor()` opens a new connection to the
   same database with default settings, so `SET TimeZone`, `TEMP` tables and

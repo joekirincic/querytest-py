@@ -137,6 +137,12 @@ column and shows a `schemas={...}` to start from. Under an `ARRAY` or `STRUCT`
 type, a list or dict is written as an array or struct literal, so `None` inside
 it is `NULL`.
 
+For a pandas DataFrame, pass `df.to_dict("records")` as the mock rows.
+NumPy scalars with a Python equivalent are unboxed, and pandas `NA` and
+`NaT` become SQL `NULL`. Floating-point NaN stays NaN. To treat missing
+floats as SQL `NULL`, use `df.astype(object).where(df.notna(), None).to_dict("records")`.
+An all-null column still needs a schema.
+
 A mock column name is folded like an unquoted name in the query: on Postgres
 `OrderId` is `orderid`. To mean a case-sensitive, quoted name, write the
 double quotes into the key, as for a quoted table: `{'"OrderId"': 1}` is the
