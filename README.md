@@ -1,6 +1,12 @@
 # querytest
 
-<img src="https://raw.githubusercontent.com/joekirincic/querytest-py/main/assets/logo.png" align="right" height="139" alt="" />
+<p align="left"><img src="https://raw.githubusercontent.com/joekirincic/querytest-py/main/assets/logo.png" height="139" alt="" /></p>
+
+[![CI](https://github.com/joekirincic/querytest-py/actions/workflows/ci.yml/badge.svg)](https://github.com/joekirincic/querytest-py/actions/workflows/ci.yml)
+[![Docs](https://img.shields.io/badge/docs-site-blue)](https://joekirincic.github.io/querytest-py/)
+[![PyPI](https://img.shields.io/pypi/v/querytest)](https://pypi.org/project/querytest/)
+![Python versions](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/joekirincic/querytest-py/blob/main/LICENSE)
 
 Unit-test SQL queries by replacing real table references with CTEs built
 from Python-supplied mock data. The rewritten query is self-contained, so
