@@ -14,7 +14,8 @@ break).
   `__qt_mock__orders AS (<6 mock rows>)`, so the 30 lines go to the query's
   own CTEs and final `SELECT`, which are shown as they ran. The heading says
   the mock rows are left out, and when nothing is cut a last line says where
-  to see the full SQL. (#75)
+  to see the full SQL; with `select_cte`, that pointer passes it on. Should
+  the collapsing fail, the full SQL is shown as before. (#75)
 - **`expected` of the wrong type raises `InvalidArgumentError`** in
   `assert_query_result`, a `QuerytestError` with `argument="expected"`,
   instead of a bare `TypeError`. It is also a `TypeError`, so
