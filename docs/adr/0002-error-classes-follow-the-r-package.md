@@ -38,6 +38,11 @@ same name by the existing rule (`querytest_unfaithful_translation_error` is
   both classes. `MockKeyError` is not a subclass of either invalid-argument
   class: it is raised for both `mocks` and `schemas` keys, and its
   `argument` attribute says which, the field R uses to choose the class.
+  (Amended for #109: `schemas` is removed, so `MockKeyError` is raised for
+  `mocks` keys only and `argument` is always `"mocks"`; `InvalidSchemasError`
+  and `SchemaTypeError` now concern a mock's `types`, and `UnusedSchemaError`
+  is gone, which keeps to this rule since Python can no longer meet the
+  situation. See ADR 0010.)
 - **An unsupported value is one with no text that means its value**: bytes,
   sets, and objects whose type defines neither `__str__` nor `__repr__`.
   R's unsupported classes are R column classes; in Python the boundary is
