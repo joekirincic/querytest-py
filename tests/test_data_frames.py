@@ -395,6 +395,27 @@ def test_an_empty_expected_with_the_right_columns_passes(expected: Any) -> None:
     assert rows == [] and rows.columns == ("a", "b")
 
 
+@pytest.mark.parametrize("expected", [pd.DataFrame(), Rows([])], ids=["pandas", "Rows"])
+def test_an_expected_with_no_columns_points_at_an_empty_list(expected: Any) -> None:
+    sql = "SELECT a FROM t WHERE a > 5"
+    with pytest.raises(AssertionError) as info:
+        assert_query_result(sql, {"t": [{"a": 1}]}, expected, "duckdb")
+    assert "expected has []. An `expected` DataFrame or `Rows`" in str(info.value)
+    assert "pass `expected=[]`" in str(info.value)
+    assert_query_result(sql, {"t": [{"a": 1}]}, [], "duckdb")
+
+
+def test_a_wrong_column_does_not_point_at_an_empty_list() -> None:
+    with pytest.raises(AssertionError) as info:
+        assert_query_result(
+            "SELECT a FROM t WHERE a > 5",
+            {"t": [{"a": 1}]},
+            pd.DataFrame(columns=["b"]),
+            "duckdb",
+        )
+    assert "expected=[]" not in str(info.value)
+
+
 def test_an_empty_expected_frame_takes_ignore_col_order() -> None:
     assert_query_result(
         "SELECT a, b FROM t WHERE a > 5",

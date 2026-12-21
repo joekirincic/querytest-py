@@ -358,7 +358,15 @@ def _diff(
             else actual_cols == expected_cols
         )
         if not same_columns:
-            return [f"Columns: actual has {actual_cols}, expected has {expected_cols}."]
+            line = f"Columns: actual has {actual_cols}, expected has {expected_cols}."
+            if not expected_cols and isinstance(expected, Rows) and not expected:
+                # A DataFrame or Rows with no columns, such as pd.DataFrame().
+                line += (
+                    " An `expected` DataFrame or `Rows` has its columns "
+                    "compared, even with no rows; to check only that there "
+                    "are no rows, whatever the columns, pass `expected=[]`."
+                )
+            return [line]
         if ignore_col_order:
             columns = expected_cols  # the query's columns, in expected's order
     for label, rows in (("actual", actual), ("expected", expected)):
