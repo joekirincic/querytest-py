@@ -83,7 +83,7 @@ never uses them should not pay for importing them.
   `Decimal` objects in pandas.
 - **Supported library versions are a documented floor, not a dependency.**
   pandas 2.1, numpy 1.26 and polars 1.22 or later; CI runs the tests on
-  pandas 2.2, numpy 1.26 and polars 1.22 as well as the latest. querytest
+  pandas 2.1, numpy 1.26 and polars 1.22 as well as the latest. querytest
   checks no version at run time.
 
 ## Consequences

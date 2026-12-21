@@ -7,8 +7,9 @@ on:
   workflow_dispatch:
   workflow_call: # from release.yml
   schedule:
-    # Mondays, 09:17 UTC. A new sqlglot or duckdb release can break querytest
-    # without a commit here; the `latest` test job is what notices.
+    # Mondays, 09:17 UTC. A new sqlglot, duckdb, pandas, numpy or polars
+    # release can break querytest without a commit here; the `latest` test job
+    # is what notices.
     - cron: "17 9 * * 1"
 
 permissions:
@@ -40,7 +41,8 @@ jobs:
       matrix:
         python: ["3.12", "3.13", "3.14"]
         # locked: the versions in uv.lock. latest: the newest sqlglot and duckdb
-        # pyproject.toml allows, which is what a fresh install of querytest gets.
+        # pyproject.toml allows, which is what a fresh install of querytest gets,
+        # and the newest pandas, numpy and polars, which users bring themselves.
         # lowest: every direct dependency at its declared floor, on the oldest
         # Python, so a floor that admits a version giving wrong results fails
         # here (#29).
@@ -63,9 +65,12 @@ jobs:
       - name: Install locked dependencies
         if: matrix.deps == 'locked' || matrix.deps == 'oldest-frames'
         run: uv sync --locked
-      - name: Install latest sqlglot and duckdb
+      - name: Install latest sqlglot, duckdb, pandas, numpy and polars
         if: matrix.deps == 'latest'
-        run: uv sync --upgrade-package sqlglot --upgrade-package duckdb
+        run: >-
+          uv sync --upgrade-package sqlglot --upgrade-package duckdb
+          --upgrade-package pandas --upgrade-package numpy
+          --upgrade-package polars
       - name: Install every direct dependency at its floor
         if: matrix.deps == 'lowest'
         run: uv sync --resolution lowest-direct
@@ -74,17 +79,17 @@ jobs:
         run: uv run --no-sync pytest -rs
       # `--with` layers these over the locked environment, ahead of its own
       # pandas, numpy and polars; the first command shows which are imported.
-      - name: Test with pandas 2.2, numpy 1.26 and polars 1.22
+      - name: Test with pandas 2.1, numpy 1.26 and polars 1.22
         if: matrix.deps == 'oldest-frames'
         run: |
-          uv run --no-sync --with 'pandas==2.2.*' --with 'numpy==1.26.*' \
+          uv run --no-sync --with 'pandas==2.1.*' --with 'numpy==1.26.*' \
             --with 'polars==1.22.*' python -c 'import numpy, pandas, polars
           for m in (pandas, numpy, polars):
               print(m.__name__, m.__version__)
-          assert pandas.__version__.startswith("2.2.")
+          assert pandas.__version__.startswith("2.1.")
           assert numpy.__version__.startswith("1.26.")
           assert polars.__version__.startswith("1.22.")'
-          uv run --no-sync --with 'pandas==2.2.*' --with 'numpy==1.26.*' \
+          uv run --no-sync --with 'pandas==2.1.*' --with 'numpy==1.26.*' \
             --with 'polars==1.22.*' pytest -rs
 
   example:

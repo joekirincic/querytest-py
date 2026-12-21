@@ -162,7 +162,8 @@ break).
   there are no rows. Supported: pandas 2.1 or later, numpy 1.26 or later,
   polars 1.22 or later (before 1.22, `to_polars()` drops a time zone; before
   1.2, polars reads a `NULL` struct as a struct of `NULL`s). A new CI job
-  runs the tests on pandas 2.2, numpy 1.26 and polars 1.22. (#110)
+  runs the tests on pandas 2.1, numpy 1.26 and polars 1.22, and the weekly
+  `latest` job now upgrades pandas, numpy and polars too. (#110)
 - **`Rows`, the result of `run_mocked` and `assert_query_result`**: a `list`
   of row dicts that compares equal to a plain list and also has:
   - `columns`, the column names, also when there are no rows, on any
