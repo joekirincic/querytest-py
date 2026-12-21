@@ -156,7 +156,8 @@ break).
 
 - **numpy and pandas values in a list of row dicts are read as Python
   values**, in a mock and in `expected`: a numpy scalar is its Python
-  equivalent, `NaT` and `pd.NA` are `NULL`, and a `Timestamp` or `Timedelta`
+  equivalent (on numpy 1.x too, whose bool scalar class has another name),
+  `NaT` and `pd.NA` are `NULL`, and a `Timestamp` or `Timedelta`
   is a `datetime` or `timedelta`. Before, `pd.NaT` in a mock raised a bare
   `ValueError` and `np.int64(3)` needed a `schemas` entry. In `expected`,
   `np.int64(3)`, a `Timestamp` and `NaT` never matched the query's `3`,
