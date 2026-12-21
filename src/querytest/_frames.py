@@ -53,6 +53,52 @@ def frame_library(obj: object) -> str | None:
     return None
 
 
+def frame_records(
+    obj: Any, label: str, error: Callable[[str], Exception]
+) -> tuple[list[dict[Any, Any]], str] | None:
+    """The rows of a pandas or polars DataFrame as row dicts, their values as
+    the frame gives them, and the frame's library, ``"pandas"`` or
+    ``"polars"``; None when `obj` is not one. `label` names it in a message,
+    and `error` makes the exception for a pandas frame whose column names
+    repeat. `frame_values` converts the values."""
+    library = frame_library(obj)
+    if library == "polars":
+        return obj.to_dicts(), library
+    if library != "pandas":
+        return None
+    repeated = [c for c, n in Counter(obj.columns).items() if n > 1]
+    if repeated:
+        # to_dict() would keep one of each and drop the rest, with only a
+        # warning.
+        raise error(
+            f"{label} is a DataFrame whose column names repeat: "
+            + ", ".join(f"{c!r}" for c in repeated)
+            + ". Rename them so each is unique."
+        )
+    return obj.to_dict("records"), library
+
+
+def frame_values(
+    rows: Sequence[Mapping[Any, Any]],
+    library: str | None,
+    label: str,
+    unsupported: Unsupported,
+    *,
+    first_row: int = 0,
+) -> Sequence[Mapping[Any, Any]]:
+    """`rows` with their values as Python values: by a pandas DataFrame's
+    rules when `library` is ``"pandas"`` (``NaN`` is None, nanoseconds cut to
+    microseconds), as they are for ``"polars"``, whose values are Python's
+    already (a float ``NaN`` in a polars frame is a value, not a missing
+    one), and by a list of rows' rules when `library` is None. See
+    `python_rows` for `label`, `unsupported` and `first_row`."""
+    if library == "polars":
+        return rows
+    return python_rows(
+        rows, label, unsupported, missing_nan=library == "pandas", first_row=first_row
+    )
+
+
 def frame_rows(
     obj: Any,
     label: str,
@@ -66,28 +112,15 @@ def frame_rows(
     exception for a pandas frame whose column names repeat, and, unless
     `unsupported` is given, for an array in a cell (see `python_rows`, which
     also takes `first_row`)."""
-    library = frame_library(obj)
-    if library == "polars":
-        # polars gives Python values already, None for a null. A float NaN
-        # in a polars frame is a value, not a missing one, so it stays.
-        return obj.to_dicts()
-    if library != "pandas":
+    records = frame_records(obj, label, error)
+    if records is None:
         return None
-    repeated = [c for c, n in Counter(obj.columns).items() if n > 1]
-    if repeated:
-        # to_dict() would keep one of each and drop the rest, with only a
-        # warning.
-        raise error(
-            f"{label} is a DataFrame whose column names repeat: "
-            + ", ".join(f"{c!r}" for c in repeated)
-            + ". Rename them so each is unique."
-        )
-    records = obj.to_dict("records")
-    return python_rows(
-        records,
+    rows, library = records
+    return frame_values(
+        rows,
+        library,
         label,
         unsupported or (lambda message, column, value: error(message)),
-        missing_nan=True,
         first_row=first_row,
     )
 
@@ -157,11 +190,11 @@ def python_value(value: Any, *, to_microseconds: bool = False) -> Any:
     there is one that means the same: a numpy number, bool or string as
     Python's, ``NaT`` and ``pd.NA`` as None, and a numpy or pandas datetime
     or duration as a ``date``, ``datetime`` or ``timedelta``, in a list,
-    tuple or dict too. Any other value is returned as it is, so under a
-    schema it is written as its own text, as before #91: a float ``NaN``, a
-    datetime in nanoseconds (unless `to_microseconds`, which cuts it to
-    microseconds), a ``datetime64`` in months or beyond the year 9999, a
-    structured numpy scalar.
+    tuple or dict too. Any other value is returned as it is, so under a type
+    given for its column it is written as its own text, as before #91: a
+    float ``NaN``, a datetime in nanoseconds (unless `to_microseconds`, which
+    cuts it to microseconds), a ``datetime64`` in months or beyond the year
+    9999, a structured numpy scalar.
 
     Raises `NoPythonValueError` for a numpy array of one or more
     dimensions, which never worked: as text it is ``[1 2]``."""

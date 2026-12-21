@@ -11,12 +11,14 @@ import pandas as pd
 import polars as pl
 
 from querytest import (
+    MockTable,
     QueryTestType,
     RewritePlan,
     Rows,
     SchemaType,
     analyze,
     assert_query_result,
+    mock_table,
     render_mocked,
     run_mocked,
 )
@@ -28,9 +30,8 @@ class Order(TypedDict):
 
 
 ORDERS: list[Order] = [{"id": 1, "amount": "19.99"}]
-SCHEMAS: dict[str, dict[str, SchemaType]] = {
-    "orders": {"id": QueryTestType.INT, "amount": "NUMERIC(18, 2)"}
-}
+TYPES: dict[str, SchemaType] = {"id": QueryTestType.INT, "amount": "NUMERIC(18, 2)"}
+REGISTRY: dict[str, dict[str, SchemaType]] = {"orders": TYPES}
 READ_ONLY: Mapping[str, Sequence[Mapping[str, object]]] = {"orders": ORDERS}
 
 
@@ -43,7 +44,7 @@ def check() -> None:
     assert_type(rows[:1], Rows)
     assert_type(rows.columns, tuple[str, ...])
 
-    sql = render_mocked("SELECT id FROM orders", READ_ONLY, "postgres", schemas=SCHEMAS)
+    sql = render_mocked("SELECT id FROM orders", READ_ONLY, "postgres")
     assert_type(sql, str)
 
     plan = analyze("SELECT id FROM orders", READ_ONLY, source_dialect="postgres")
@@ -62,3 +63,24 @@ def check_data_frames() -> None:
     assert_type(checked, Rows)
     assert_type(rows.to_pandas(), pd.DataFrame)
     assert_type(rows.to_polars(dtypes={"id": pl.Int64}), pl.DataFrame)
+
+
+def check_mock_table() -> None:
+    # Types go with the mock; rows, frames and typed mocks mix in one dict.
+    typed = mock_table(ORDERS, types=TYPES)
+    assert_type(typed, MockTable)
+    assert_type(typed.rows, tuple[Mapping[str, Any], ...])
+    assert_type(typed.types, Mapping[str, SchemaType])
+    mock_table(pd.DataFrame(), types=REGISTRY["orders"])
+    mock_table(pl.DataFrame())
+    mock_table([], types={"id": "INT"})
+    mocks = {
+        "orders": typed,
+        "customers": [{"id": 1}],
+        "events": pl.DataFrame(),
+    }
+    assert_type(run_mocked("SELECT 1", mocks, "postgres"), Rows)
+    assert_type(render_mocked("SELECT 1", {"orders": typed}, "postgres"), str)
+    plan = analyze("SELECT 1", {"orders": typed}, "postgres")
+    assert_type(plan.ignored_types, Mapping[str, tuple[str, ...]])
+    assert_query_result("SELECT 1", {"orders": typed}, [], "postgres")

@@ -182,7 +182,8 @@ def _splice_mock_ctes(
     tree: exp.Expression,
     mocked_order: list[str],
     norm_mocks: dict[str, Sequence[Mapping[str, Any]]],
-    norm_schemas: dict[str, dict[str, exp.DataType]],
+    norm_types: dict[str, dict[str, exp.DataType]],
+    ignored: dict[str, tuple[str, ...]] | None = None,
     labels: dict[str, str] | None = None,
     dialect: str | None = None,
     text_bodies: bool = False,
@@ -190,12 +191,14 @@ def _splice_mock_ctes(
 ) -> exp.Expression:
     """Return a copy of `tree` rewritten so each mocked table is a mock CTE.
 
-    `labels` maps a normalized name to the mock key the user wrote, so mock
-    errors name the user's key rather than the mangled CTE (defaulting to the
-    normalized name). `dialect` is the target dialect the result will be
-    rendered in, and `text_bodies` whether large mocks are left for
-    `_body.render_text_bodies` to write as text; both are passed through to
-    :func:`build_cte`.
+    `norm_types` maps a normalized name to the column types that apply to its
+    mock, and `ignored` to its `types` names that matched no column (see
+    `mocks.match_types`). `labels` maps a normalized name to the mock key the
+    user wrote, so mock errors name the user's key rather than the mangled
+    CTE (defaulting to the normalized name). `dialect` is the target dialect
+    the result will be rendered in, and `text_bodies` whether large mocks are
+    left for `_body.render_text_bodies` to write as text; both are passed
+    through to :func:`build_cte`.
 
     Consumes the mock/passthrough decision `analyze` already made: every table
     node it marked (via :func:`_mark_mocked`) carries its resolved mock key, so
@@ -221,7 +224,8 @@ def _splice_mock_ctes(
         build_cte(
             cte_names[qname],
             norm_mocks[qname],
-            norm_schemas.get(qname),
+            norm_types.get(qname),
+            (ignored or {}).get(qname, ()),
             label=(labels or {}).get(qname, qname),
             dialect=dialect,
             text_body=text_bodies,

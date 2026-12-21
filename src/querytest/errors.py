@@ -10,10 +10,12 @@ def _rebuild(cls, message, attrs):
 
 
 class MissingSchemaError(QuerytestError):
-    """Raised when a column's type can't be inferred and no schema pins it.
+    """Raised when a mock column's type can't be inferred and none is given.
 
-    A mock with zero rows and no schema, or an all-NULL unschema'd column —
-    add a schema entry so the CTE has a known type.
+    A mock with zero rows and no `types`, or an all-NULL column with no type:
+    give its type with ``mock_table(rows, types=...)`` so the CTE has a known
+    type. When `types` names a column the rows don't have that is a few
+    edits from the all-NULL one, the message suggests it.
     """
 
 
@@ -27,25 +29,6 @@ class UnmockedTableError(QuerytestError):
 
     Attributes:
         unused: the unused mock keys, normalized and sorted.
-    """
-
-    def __init__(self, message: str, *, unused: tuple[str, ...] = ()) -> None:
-        super().__init__(message)
-        self.unused = unused
-
-    def __reduce__(self):  # keep the attributes through pickling
-        return (_rebuild, (type(self), str(self), {"unused": self.unused}))
-
-
-class UnusedSchemaError(QuerytestError):
-    """Raised in strict mode when a `schemas` key has no mock of that name.
-
-    Usually a typo in the schema key, so the type pin never applies. Raised
-    when `strict=True`, the default; `RewritePlan.unused_schemas` reports it
-    always. The message suggests the mock each key was probably meant for.
-
-    Attributes:
-        unused: the unused schema keys, normalized and sorted.
     """
 
     def __init__(self, message: str, *, unused: tuple[str, ...] = ()) -> None:
@@ -106,27 +89,30 @@ class ExecutionError(QuerytestError):
 
 
 class AmbiguousTypeError(QuerytestError):
-    """Raised when a mock value can't render as a SQL literal without a schema.
+    """Raised when a mock value can't render as a SQL literal without a type.
 
     For example a UUID, a dict, a numpy ``datetime64`` with nanoseconds, or a
-    column mixing naive and aware datetimes. Add a schema entry to pin the
-    column's type so the value can be cast. One error names every such
-    column, with a `schemas` argument to start from.
+    column mixing naive and aware datetimes; give the column a type with
+    ``mock_table(rows, types=...)`` so the value can be cast. One error names
+    every such column, with the `mock_table` calls to start from.
     """
 
 
 class MockShapeError(QuerytestError):
-    """Raised when a mock's rows and schema are incoherent.
+    """Raised when a mock's rows and types are incoherent.
 
-    Rows with mismatched keys, a column name that isn't a non-empty string, or
-    a schema naming a column the rows don't have. For the last, the message
-    suggests the mock column each was probably meant for, and lists the mock's
-    columns.
+    Rows with mismatched keys, a column name that isn't a non-empty string
+    (in the rows or in `types`), or a pandas DataFrame whose column names
+    repeat. Also raised when the mock is rendered if its `types` names none
+    of the columns of its rows, which usually means the types of another
+    table; the message then lists the mock's columns. `types` naming only
+    some of them is not an error: the rest are ignored (see
+    `RewritePlan.ignored_types`).
 
     Attributes:
-        table: for a schema column the rows lack, the mock key as written;
-            else None.
-        columns: those schema columns; else empty.
+        table: when `types` matched no column, the mock key as written; else
+            None.
+        columns: those `types` columns; else empty.
     """
 
     def __init__(
@@ -181,14 +167,14 @@ class TranslationGapWarning(UserWarning):
 
 
 class MockKeyError(QuerytestError, ValueError):
-    """Raised by `analyze` when a key of `mocks` or `schemas` can't be used.
+    """Raised by `analyze` when a key of `mocks` can't be used.
 
     Either the key isn't exactly one table name (``[catalog.][schema.]table``,
-    no alias, nothing else), or two keys of the same argument normalize to the
-    same name, so one would silently replace the other. Also a `ValueError`.
+    no alias, nothing else), or two keys normalize to the same name, so one
+    would silently replace the other. Also a `ValueError`.
 
     Attributes:
-        argument: ``"mocks"`` or ``"schemas"`` — which argument the key is in.
+        argument: the argument the key is in, ``"mocks"``.
         keys: the offending keys as the user wrote them — one malformed key,
             or the two keys that normalize to the same name.
     """
@@ -235,8 +221,9 @@ class InvalidArgumentError(QuerytestError, ValueError, TypeError):
 
     For an unknown dialect the message suggests the nearest names (an alias
     such as ``"pg"`` for ``"postgres"``, a case slip, or a close spelling).
-    Also a `ValueError` and a `TypeError`, the exceptions such input raised
-    before.
+    Also raised for the removed `schemas` argument, saying what to write
+    instead. Also a `ValueError` and a `TypeError`, the exceptions such input
+    raised before.
 
     Attributes:
         argument: the name of the argument at fault, e.g. ``"source_dialect"``.
@@ -268,30 +255,35 @@ class InvalidArgumentError(QuerytestError, ValueError, TypeError):
 class InvalidMocksError(QuerytestError, ValueError):
     """Raised when `mocks` doesn't have the shape querytest needs.
 
-    `mocks` is a dict mapping each table name to a list of rows, each row a
-    dict of column values. A bad *key* raises `MockKeyError` instead, whose
-    ``argument`` is ``"mocks"``.
+    `mocks` is a dict mapping each table name to its rows: a list of row
+    dicts, a DataFrame, or a `mock_table` of either. A bad *key* raises
+    `MockKeyError` instead, whose ``argument`` is ``"mocks"``.
     """
 
 
 class InvalidSchemasError(QuerytestError, ValueError):
-    """Raised when `schemas` doesn't have the shape querytest needs.
+    """Raised when a mock's `types` can't be used.
 
-    `schemas` is a dict mapping each table name to a dict of column types.
-    `SchemaTypeError`, for a type that isn't a SQL type, is a subclass. A bad
-    *key* raises `MockKeyError` instead, whose ``argument`` is ``"schemas"``.
+    `types`, given to `mock_table`, maps column names to types. This class is
+    raised by `analyze` when two of its names are the same column in the
+    source dialect and only one of them could apply, such as ``amount`` and
+    ``AMOUNT`` on DuckDB, which ignores case; the Notes of `mock_table` give
+    the rule. `SchemaTypeError`, for a type that isn't a SQL type, is a
+    subclass. It is no longer raised for the shape of `schemas`, which was
+    removed.
     """
 
 
 class UnsupportedColumnError(QuerytestError, TypeError):
     """Raised when a mock value has a type querytest can't write as SQL.
 
-    querytest writes a value as a SQL literal, or under a schema's CAST as its
-    text. Bytes, sets and objects with no text form of their own (a plain
-    ``object()``, a class without ``__str__``) have no text that means their
-    value, so they can't be written either way. Convert them first. A numpy
-    array raises it too, as its text is ``[1 2]``: ``.tolist()`` makes it a
-    list. In `expected`, such an array raises `InvalidArgumentError`.
+    querytest writes a value as a SQL literal, or as its text under a CAST to
+    the type given for its column. Bytes, sets and objects with no text form
+    of their own (a plain ``object()``, a class without ``__str__``) have no
+    text that means their value, so they can't be written either way. Convert
+    them first. A numpy array raises it too, as its text is ``[1 2]``:
+    ``.tolist()`` makes it a list. In `expected`, such an array raises
+    `InvalidArgumentError`.
 
     Attributes:
         column: the mock column holding the value.
@@ -332,19 +324,23 @@ class UnsupportedStatementError(QuerytestError):
 
 
 class SchemaTypeError(InvalidSchemasError):
-    """Raised by `analyze` when a `schemas` entry isn't a usable SQL type.
+    """Raised when an entry of a mock's `types` isn't a usable SQL type.
 
-    A schema maps each table to ``{column: type}``, where a type is a
-    `QueryTestType` member or a type string such as ``"DECIMAL(18, 2)"``,
-    read in the source dialect. A subclass of `InvalidSchemasError`, and so
+    `types` maps each column to a `QueryTestType` member or a type string
+    such as ``"DECIMAL(18, 2)"``, read in the source dialect. `mock_table`
+    raises it for a value that is neither, and `analyze` for a string that
+    isn't a type in the source dialect, but only for an entry that applies
+    to a column of the mock (every entry, for a mock with no rows): an
+    ignored entry is never read. A subclass of `InvalidSchemasError`, and so
     also a `ValueError`.
 
     Attributes:
-        key: the `schemas` key (the table) as the user wrote it.
-        column: the column whose type is invalid, or None when the table's
-            schema itself isn't a mapping.
-        value: the offending type value (or the whole schema, when `column`
-            is None).
+        key: the mock key (the table) as the user wrote it, when `analyze`
+            raised it; None from `mock_table`, which has no key.
+        column: the column whose type is invalid, or None when `types`
+            itself isn't a mapping.
+        value: the offending type value (or the whole of `types`, when
+            `column` is None).
     """
 
     def __init__(

@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     # list (below), so a sqlglot release that adds or drops a type can't break
     # the import; tests/test_typing.py checks the static names exist at runtime.
     class QueryTestType(Enum):
-        """The SQL types a schema can name, as enum members: ``QueryTestType.DATE``.
+        """The SQL types `types` can name, as enum members: ``QueryTestType.DATE``.
 
         One member per type, named in upper case (``BIGINT``, ``DECIMAL``,
         ``TIMESTAMPTZ``, ...). A member carries no parameters: for
@@ -154,7 +154,7 @@ else:
         {t.name: t for t in exp.DataType.Type},
     )
     QueryTestType.__doc__ = (
-        "The SQL types a schema can name, as enum members: "
+        "The SQL types `types` can name, as enum members: "
         "``QueryTestType.DATE``.\n\n"
         "One member per type, named in upper case (``BIGINT``, ``DECIMAL``, "
         "``TIMESTAMPTZ``, ...). A member carries no parameters: for "
@@ -162,7 +162,7 @@ else:
     )
 
 SchemaType = QueryTestType | str
-"""What a schema may give as a column's type.
+"""What a mock's `types` may give as a column's type.
 
 A `QueryTestType` member, or a type string read in the query's source
 dialect, which may carry parameters: ``"NUMERIC(18, 2)"``, ``"VARCHAR(10)"``,

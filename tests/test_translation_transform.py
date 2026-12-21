@@ -14,33 +14,36 @@ from querytest import (
     QueryTestType,
     UnfaithfulTranslationError,
     analyze,
+    mock_table,
     render_mocked,
     run_mocked,
 )
 
-INT = {"t": {"a": QueryTestType.INT, "b": QueryTestType.INT}}
+INT = {"a": QueryTestType.INT, "b": QueryTestType.INT}
 
 
-def _run(sql, mocks, schemas=None):
+def _ints(rows):
+    """Mock `t` with `a` and `b` typed INT."""
+    return {"t": mock_table(rows, types=INT)}
+
+
+def _run(sql, mocks):
     # No connection: run_mocked runs on DuckDB, so it translates to DuckDB.
-    return run_mocked(sql, mocks, source_dialect="postgres", schemas=schemas or {})
+    return run_mocked(sql, mocks, source_dialect="postgres")
 
 
 def test_integer_division_rewritten_to_floordiv() -> None:
     out = analyze(
         "SELECT a / b AS c FROM t",
-        {"t": [{"a": 7, "b": 2}]},
+        _ints([{"a": 7, "b": 2}]),
         source_dialect="postgres",
-        schemas=INT,
     ).to_sql("duckdb")
     assert "//" in out
-    assert _run("SELECT a / b AS c FROM t", {"t": [{"a": 7, "b": 2}]}, INT) == [
-        {"c": 3}
-    ]
+    assert _run("SELECT a / b AS c FROM t", _ints([{"a": 7, "b": 2}])) == [{"c": 3}]
 
 
-def test_integer_division_inferred_from_rows_without_schema() -> None:
-    # No schema — integer-ness inferred from the mock CTE literals.
+def test_integer_division_inferred_from_rows_without_types() -> None:
+    # No types — integer-ness inferred from the mock CTE literals.
     assert _run("SELECT a / b AS c FROM t", {"t": [{"a": 7, "b": 2}]}) == [{"c": 3}]
 
 
@@ -50,17 +53,13 @@ def test_integer_division_truncates_toward_zero_on_negatives() -> None:
 
 
 def test_float_division_not_rewritten() -> None:
-    schemas = {"t": {"a": QueryTestType.DOUBLE, "b": QueryTestType.INT}}
-    out = analyze(
-        "SELECT a / b AS c FROM t",
-        {"t": [{"a": 7.0, "b": 2}]},
-        source_dialect="postgres",
-        schemas=schemas,
-    ).to_sql("duckdb")
+    types = {"a": QueryTestType.DOUBLE, "b": QueryTestType.INT}
+    mocks = {"t": mock_table([{"a": 7.0, "b": 2}], types=types)}
+    out = analyze("SELECT a / b AS c FROM t", mocks, source_dialect="postgres").to_sql(
+        "duckdb"
+    )
     assert "//" not in out
-    assert _run("SELECT a / b AS c FROM t", {"t": [{"a": 7.0, "b": 2}]}, schemas) == [
-        {"c": 3.5}
-    ]
+    assert _run("SELECT a / b AS c FROM t", mocks) == [{"c": 3.5}]
 
 
 def test_literal_integer_division() -> None:
@@ -72,9 +71,8 @@ def test_not_rewritten_when_not_translating() -> None:
     # so '/' is left untouched.
     out = render_mocked(
         "SELECT a / b AS c FROM t",
-        {"t": [{"a": 7, "b": 2}]},
+        _ints([{"a": 7, "b": 2}]),
         source_dialect="postgres",
-        schemas=INT,
     )
     assert "//" not in out
 
@@ -82,15 +80,14 @@ def test_not_rewritten_when_not_translating() -> None:
 def test_provable_integer_division_has_no_gap() -> None:
     plan = analyze(
         "SELECT a / b AS c FROM t",
-        {"t": [{"a": 7, "b": 2}]},
+        _ints([{"a": 7, "b": 2}]),
         source_dialect="postgres",
-        schemas=INT,
     )
     assert plan.translation_gaps("duckdb") == frozenset()
 
 
 def test_passthrough_division_is_a_gap() -> None:
-    # Unknown operand types (passthrough table, no schema) can't be proven
+    # Unknown operand types (passthrough table, no types) can't be proven
     # integer — recorded as a gap, left as-is by default.
     plan = analyze("SELECT a / b AS c FROM real_table", {}, source_dialect="postgres")
     assert plan.translation_gaps("duckdb")
@@ -112,9 +109,8 @@ def test_strict_translation_passes_when_provable() -> None:
     # No gap -> strict_translation does not raise.
     rows = run_mocked(
         "SELECT a / b AS c FROM t",
-        {"t": [{"a": 7, "b": 2}]},
+        _ints([{"a": 7, "b": 2}]),
         source_dialect="postgres",
-        schemas=INT,
         strict_translation=True,
     )
     assert rows == [{"c": 3}]
@@ -186,12 +182,11 @@ def test_same_dialect_render_has_no_sqlglot_gaps() -> None:
 NANO_ON_COLUMN = "SELECT EXTRACT(nanosecond FROM t) AS n FROM x"
 
 
-def test_sqlglot_gap_is_reported_for_a_schema_typed_mock_column() -> None:
+def test_sqlglot_gap_is_reported_for_a_typed_mock_column() -> None:
     plan = analyze(
         NANO_ON_COLUMN,
-        {"x": [{"t": "10:30:00"}]},
+        {"x": mock_table([{"t": "10:30:00"}], types={"t": "TIME"})},
         source_dialect="snowflake",
-        schemas={"x": {"t": "TIME"}},
     )
     assert plan.translation_gaps("duckdb") == frozenset({NANO_GAP})
 
@@ -204,9 +199,8 @@ def test_mock_column_gap_matches_the_literal_gap() -> None:
     )
     mocked = analyze(
         "SELECT EXTRACT(nanosecond FROM o.t) AS n FROM (SELECT t FROM x) AS o",
-        {"x": [{"t": "10:30:00"}]},
+        {"x": mock_table([{"t": "10:30:00"}], types={"t": QueryTestType.TIME})},
         source_dialect="snowflake",
-        schemas={"x": {"t": QueryTestType.TIME}},
     )
     assert mocked.translation_gaps("duckdb") == literal.translation_gaps("duckdb")
     assert literal.translation_gaps("duckdb") == frozenset({NANO_GAP})
@@ -215,9 +209,8 @@ def test_mock_column_gap_matches_the_literal_gap() -> None:
 def test_mock_column_without_the_type_has_no_gap() -> None:
     plan = analyze(
         NANO_ON_COLUMN,
-        {"x": [{"t": "2024-01-01 10:30:00"}]},
+        {"x": mock_table([{"t": "2024-01-01 10:30:00"}], types={"t": "TIMESTAMP"})},
         source_dialect="snowflake",
-        schemas={"x": {"t": "TIMESTAMP"}},
     )
     assert plan.translation_gaps("duckdb") == frozenset()
 
@@ -225,9 +218,12 @@ def test_mock_column_without_the_type_has_no_gap() -> None:
 def test_column_typing_does_not_change_the_rendered_sql() -> None:
     plan = analyze(
         "SELECT EXTRACT(epoch FROM ts) AS e FROM t",
-        {"t": [{"ts": "2024-01-01 00:00:00+00"}]},
+        {
+            "t": mock_table(
+                [{"ts": "2024-01-01 00:00:00+00"}], types={"ts": "TIMESTAMPTZ"}
+            )
+        },
         source_dialect="postgres",
-        schemas={"t": {"ts": "TIMESTAMPTZ"}},
     )
     assert plan.to_sql("duckdb") == (
         "WITH __qt_mock__t AS (SELECT CAST('2024-01-01 00:00:00+00' AS TIMESTAMPTZ)"

@@ -21,7 +21,7 @@ import duckdb
 import pytest
 
 import querytest
-from querytest import SchemaType, UnfaithfulTranslationError, analyze, run_mocked
+from querytest import UnfaithfulTranslationError, analyze, mock_table, run_mocked
 
 # DuckDB fixes a process's time zone when it first opens a database, so
 # setting TZ inside the test process changes nothing. Each zone runs in a fresh
@@ -38,7 +38,7 @@ import json
 
 import duckdb
 
-from querytest import run_mocked
+from querytest import mock_table, run_mocked
 
 def show(rows):
     return [{k: v.isoformat() if hasattr(v, "isoformat") else v
@@ -51,15 +51,13 @@ out["machine_zone"] = zone[0]
 # The reproduction from #26: BigQuery TIMESTAMP is DuckDB TIMESTAMPTZ.
 out["bigquery"] = show(run_mocked(
     "SELECT DATE(ts) AS d, EXTRACT(HOUR FROM ts) AS h, ts FROM e",
-    {"e": [{"ts": "2024-03-01 23:30:00+00"}]},
+    {"e": mock_table([{"ts": "2024-03-01 23:30:00+00"}], types={"ts": "TIMESTAMP"})},
     "bigquery",
-    schemas={"e": {"ts": "TIMESTAMP"}},
 ))
 out["postgres"] = show(run_mocked(
     "SELECT date_trunc('day', ts) AS day, ts::date AS d FROM e",
-    {"e": [{"ts": "2024-03-01 23:30:00+00"}]},
+    {"e": mock_table([{"ts": "2024-03-01 23:30:00+00"}], types={"ts": "TIMESTAMPTZ"})},
     "postgres",
-    schemas={"e": {"ts": "TIMESTAMPTZ"}},
 ))
 out["session_zone"] = run_mocked(
     "SELECT current_setting('TimeZone') AS tz FROM t", {"t": [{"a": 1}]}, "duckdb"
@@ -70,9 +68,8 @@ con = duckdb.connect()
 con.execute("SET TimeZone = 'Asia/Kolkata'")
 out["own_connection"] = show(run_mocked(
     "SELECT DATE(ts) AS d, EXTRACT(HOUR FROM ts) AS h, ts FROM e",
-    {"e": [{"ts": "2024-03-01 23:30:00+00"}]},
+    {"e": mock_table([{"ts": "2024-03-01 23:30:00+00"}], types={"ts": "TIMESTAMP"})},
     "bigquery",
-    schemas={"e": {"ts": "TIMESTAMP"}},
     connection=con,
 ))
 print(json.dumps(out))
@@ -143,9 +140,12 @@ def test_own_duckdb_connection_keeps_its_zone(
 def test_default_connection_returns_utc_timestamps() -> None:
     [row] = run_mocked(
         "SELECT ts FROM e",
-        {"e": [{"ts": "2024-03-01 23:30:00+00"}]},
+        {
+            "e": mock_table(
+                [{"ts": "2024-03-01 23:30:00+00"}], types={"ts": "TIMESTAMP"}
+            )
+        },
         "bigquery",
-        schemas={"e": {"ts": "TIMESTAMP"}},
     )
 
     assert row["ts"] == dt.datetime(2024, 3, 1, 23, 30, tzinfo=dt.timezone.utc)
@@ -243,18 +243,14 @@ def test_a_session_zone_read_is_not_a_gap(
     source: str, type_: str, expr: str, expected: object
 ) -> None:
     sql = f"SELECT {expr} AS v FROM e"
-    mocks = {"e": [{"ts": V}]}
-    schemas: dict[str, dict[str, SchemaType]] = {"e": {"ts": type_}}
+    mocks = {"e": mock_table([{"ts": V}], types={"ts": type_})}
 
-    assert (
-        analyze(sql, mocks, source, schemas=schemas).translation_gaps("duckdb")
-        == frozenset()
-    )
+    assert analyze(sql, mocks, source).translation_gaps("duckdb") == frozenset()
     # An ordinary timestamp query on the default connection neither warns nor,
     # with strict_translation, raises; and the answer is the UTC one.
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        rows = run_mocked(sql, mocks, source, schemas=schemas, strict_translation=True)
+        rows = run_mocked(sql, mocks, source, strict_translation=True)
     assert rows == [{"v": expected}]
 
 
@@ -283,7 +279,7 @@ def test_a_type_that_keeps_its_offset_is_one_gap(source: str, type_: str) -> Non
         source, "TIMESTAMP WITH TIME ZONE"
     )
     plan = analyze(
-        "SELECT ts FROM e", {"e": [{"ts": V}]}, source, schemas={"e": {"ts": type_}}
+        "SELECT ts FROM e", {"e": mock_table([{"ts": V}], types={"ts": type_})}, source
     )
     assert plan.translation_gaps("duckdb") == frozenset({_zoned_gap(name)})
 
@@ -301,9 +297,8 @@ def test_a_type_that_keeps_its_offset_is_one_gap(source: str, type_: str) -> Non
 def test_every_read_of_a_zoned_type_reports_the_same_gap(expr: str) -> None:
     gaps = analyze(
         f"SELECT {expr} AS v FROM e",
-        {"e": [{"ts": V}]},
+        {"e": mock_table([{"ts": V}], types={"ts": "TIMESTAMP_TZ"})},
         "snowflake",
-        schemas={"e": {"ts": "TIMESTAMP_TZ"}},
     ).translation_gaps("duckdb")
     assert gaps == frozenset({_zoned_gap("TIMESTAMP_TZ")})
 
@@ -327,9 +322,8 @@ def test_a_zoned_type_in_the_query_is_a_gap_too() -> None:
 def test_no_zoned_gap_without_translation_or_between_zoned_types() -> None:
     plan = analyze(
         "SELECT ts FROM e",
-        {"e": [{"ts": V}]},
+        {"e": mock_table([{"ts": V}], types={"ts": "TIMESTAMP_TZ"})},
         "snowflake",
-        schemas={"e": {"ts": "TIMESTAMP_TZ"}},
     )
     assert plan.translation_gaps() == frozenset()
     assert plan.translation_gaps("trino") == frozenset()

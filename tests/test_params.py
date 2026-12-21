@@ -9,7 +9,7 @@ from typing import Any
 import duckdb
 import pytest
 
-from querytest import ExecutionError, analyze, run_mocked
+from querytest import ExecutionError, analyze, mock_table, run_mocked
 
 # This module stands in for a DB-API driver: `_FakeConnection` is defined
 # here, and querytest finds a connection's paramstyle on its class's module.
@@ -177,9 +177,8 @@ def test_percent_in_mock_values_is_doubled_for_a_pyformat_driver() -> None:
     connection = _FakeConnection()
     run_mocked(
         "SELECT id FROM orders WHERE customer_id = %(c)s AND note LIKE '%%off'",
-        ORDERS,
+        {"orders": mock_table(ORDERS["orders"], types={"note": "TEXT"})},
         "postgres",
-        schemas={"orders": {"note": "TEXT"}},
         params={"c": 7},
         connection=connection,
     )

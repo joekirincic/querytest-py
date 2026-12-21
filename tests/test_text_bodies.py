@@ -22,7 +22,7 @@ from sqlglot.dialects.dialect import Dialect
 import querytest._body as body_module
 import querytest.cte as cte_module
 import querytest.plan as plan_module
-from querytest import AmbiguousTypeError, analyze, run_mocked
+from querytest import AmbiguousTypeError, analyze, mock_table, run_mocked
 from querytest._body import MOCK_BODY, TEXT_BODY_MIN_ROWS, encode_body
 from querytest.cte import build_cte
 
@@ -78,7 +78,7 @@ def awkward_rows(n: int = 37) -> list[dict[str, Any]]:
     ]
 
 
-AWKWARD_SCHEMA = {
+AWKWARD_TYPES = {
     "mixed": "VARCHAR",
     "day": "DATE",
     "ts": "TIMESTAMP",
@@ -127,18 +127,17 @@ def render() -> Iterator[Render]:
 
     def go(
         sql: str,
-        mocks: dict[str, list[dict[str, Any]]],
+        mocks: dict[str, Any],
         source: str,
         target: str | None = None,
         *,
-        schemas: dict[str, dict[str, Any]] | None = None,
         select_cte: str | None = None,
         pretty: bool = False,
         as_tree: bool = False,
     ) -> Outcome:
         cte_module.TEXT_BODY_MIN_ROWS = 10**9 if as_tree else threshold
         try:
-            plan = analyze(sql, mocks, source, schemas=schemas)
+            plan = analyze(sql, mocks, source)
             out = plan.to_sql(target, select_cte=select_cte, pretty=pretty)
             return ("ok", out, plan.translation_gaps(target))
         except Exception as error:
@@ -154,16 +153,11 @@ def render() -> Iterator[Render]:
 def test_text_and_tree_renders_agree_in_every_dialect(
     target: str, render: Render, text_renders: list[bool]
 ) -> None:
-    mocks = {"t": awkward_rows()}
-    schemas = {"t": AWKWARD_SCHEMA}
+    mocks = {"t": mock_table(awkward_rows(), types=AWKWARD_TYPES)}
     for source in ("duckdb", target):
         for sql, select_cte in QUERIES:
             for pretty in (False, True):
-                case: dict[str, Any] = {
-                    "schemas": schemas,
-                    "select_cte": select_cte,
-                    "pretty": pretty,
-                }
+                case: dict[str, Any] = {"select_cte": select_cte, "pretty": pretty}
                 as_text = render(sql, mocks, source, target, **case)
                 as_tree = render(sql, mocks, source, target, as_tree=True, **case)
                 assert as_text == as_tree, (source, target, sql, pretty)
@@ -178,14 +172,16 @@ def test_text_and_tree_renders_agree_in_every_dialect(
 def test_a_large_mock_agrees_across_dialects_and_layouts(
     pretty: bool, render: Render, text_renders: list[bool]
 ) -> None:
-    mocks = {"t": awkward_rows(3000), "analytics.users": awkward_rows(25)}
-    schemas = {"t": AWKWARD_SCHEMA, "analytics.users": AWKWARD_SCHEMA}
+    mocks = {
+        "t": mock_table(awkward_rows(3000), types=AWKWARD_TYPES),
+        "analytics.users": mock_table(awkward_rows(25), types=AWKWARD_TYPES),
+    }
     sql = (
         "SELECT t.id, u.name FROM t "
         "JOIN analytics.users AS u ON u.id = t.id WHERE t.amount / t.id > 1"
     )
     for source, target in [("duckdb", None), ("postgres", "duckdb")]:
-        case: dict[str, Any] = {"schemas": schemas, "pretty": pretty}
+        case: dict[str, Any] = {"pretty": pretty}
         as_text = render(sql, mocks, source, target, **case)
         assert as_text[0] == "ok"
         assert as_text == render(sql, mocks, source, target, as_tree=True, **case)
@@ -216,7 +212,7 @@ def test_the_result_is_right_when_executed() -> None:
     for row in rows:
         expected.setdefault(row["day"], []).append(row["v"])
 
-    out = run_mocked(sql, {"t": rows}, "duckdb", schemas={"t": {"day": "DATE"}})
+    out = run_mocked(sql, {"t": mock_table(rows, types={"day": "DATE"})}, "duckdb")
 
     assert [(r["day"], r["total"], r["n"]) for r in out] == [
         (day, sum(vs), len(vs)) for day, vs in sorted(expected.items())
@@ -234,7 +230,7 @@ def test_the_result_is_right_when_executed() -> None:
 
 def test_an_unrenderable_value_raises_as_on_the_tree_path(render: Render) -> None:
     rows: list[dict[str, Any]] = [{"id": i, "day": i} for i in range(40)]
-    rows[33]["day"] = datetime.date(2024, 1, 1)  # needs a schema
+    rows[33]["day"] = datetime.date(2024, 1, 1)  # needs a type
 
     as_text = render("SELECT * FROM t", {"t": rows}, "duckdb")
 
@@ -245,20 +241,19 @@ def test_an_unrenderable_value_raises_as_on_the_tree_path(render: Render) -> Non
 
 def test_gaps_on_mocked_columns_are_still_reported(render: Render) -> None:
     # sqlglot reports EXTRACT(nanosecond ...) on a TIME only when it can see
-    # the column's type, which it gets from the mock's schema.
-    rows = [{"t": datetime.time(10, 30), "n": i} for i in range(60)]
-    case: dict[str, Any] = {"schemas": {"t": {"t": "TIME"}}}
+    # the column's type, which it gets from the mock's `types`.
+    rows = mock_table(
+        [{"t": datetime.time(10, 30), "n": i} for i in range(60)], types={"t": "TIME"}
+    )
     sql = "SELECT EXTRACT(nanosecond FROM t) AS ns, n / 2 AS half FROM t"
 
-    as_text = render(sql, {"t": rows}, "snowflake", "duckdb", **case)
+    as_text = render(sql, {"t": rows}, "snowflake", "duckdb")
 
     assert as_text[0] == "ok"
     assert (
         "Parameter NANOSECOND is not supported with TIME type in DuckDB" in (as_text[2])
     )
-    assert as_text == render(
-        sql, {"t": rows}, "snowflake", "duckdb", as_tree=True, **case
-    )
+    assert as_text == render(sql, {"t": rows}, "snowflake", "duckdb", as_tree=True)
 
 
 def test_a_mismatch_falls_back_to_the_tree(

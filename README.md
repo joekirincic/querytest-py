@@ -86,18 +86,19 @@ with default settings), so its settings and its `TEMP` tables apply:
 ```python
 import duckdb
 
-from querytest import run_mocked
+from querytest import mock_table, run_mocked
 
 sql = "SELECT DATE(ts) AS d FROM e"
-mocks = {"e": [{"ts": "2024-03-02 03:30:00+00"}]}
-schemas = {"e": {"ts": "TIMESTAMP"}}
+mocks = {
+    "e": mock_table([{"ts": "2024-03-02 03:30:00+00"}], types={"ts": "TIMESTAMP"}),
+}
 
-run_mocked(sql, mocks, "bigquery", schemas=schemas)
+run_mocked(sql, mocks, "bigquery")
 # [{'d': datetime.date(2024, 3, 2)}]   UTC, as in BigQuery
 
 con = duckdb.connect()
 con.execute("SET TimeZone = 'America/New_York'")
-run_mocked(sql, mocks, "bigquery", schemas=schemas, connection=con)
+run_mocked(sql, mocks, "bigquery", connection=con)
 # [{'d': datetime.date(2024, 3, 1)}]   22:30 on 1 March in New York
 ```
 
@@ -109,40 +110,123 @@ value is not a translation gap. A source type that keeps each value's own UTC
 offset is: Snowflake `TIMESTAMP_TZ`, T-SQL `DATETIMEOFFSET`, and Trino, Presto,
 Athena and Oracle `TIMESTAMP WITH TIME ZONE` lose the offset in DuckDB's
 `TIMESTAMPTZ`, so querytest reports one gap for the type wherever the query or
-a schema uses it.
+a mock's `types` uses it.
 
-## Pinning column types with a schema
+## Giving column types with `mock_table`
 
-Without a schema, a column's type comes from its values. Integers, strings
+Without types, a column's type comes from its values. Integers, strings
 and booleans are bare literals the engine types; a `float` is a `DOUBLE`, a
 `date` a `DATE`, a naive `datetime` a `TIMESTAMP`, an aware one a
 `TIMESTAMPTZ`, and a `Decimal` the narrowest `DECIMAL` that holds every value
 of its column, each written as a `CAST`. (querytest-r makes an R `POSIXct` a
 `TIMESTAMP` holding the UTC wall clock instead, because DuckDB's R driver
 returns that as the same instant, while its Python driver returns a naive
-`datetime`; see `docs/adr/0008-datetime-mock-types-differ-from-r.md`.) Pass
-`schemas` to pin a column's type: every value is then wrapped in a `CAST` to
-it. A type is a type string read in `source_dialect`, so parameterized types
-copied from `information_schema` work as written, or a `QueryTestType` member:
+`datetime`; see `docs/adr/0008-datetime-mock-types-differ-from-r.md`.)
+
+To give a column its type, wrap that mock's rows in `mock_table` with
+`types`. Every value of the column is then written as a `CAST` to the type. A
+type is a type string read in `source_dialect`, so a type copied from
+`information_schema` works as written, or a `QueryTestType` member. Mocks
+that need no types stay plain rows or DataFrames:
 
 ```python
-from querytest import QueryTestType, run_mocked
+from querytest import QueryTestType, mock_table, run_mocked
 
 run_mocked(
-    "SELECT amount, placed_on FROM orders",
-    mocks={"orders": [{"amount": "19.99", "placed_on": "2024-01-31"}]},
-    schemas={"orders": {"amount": "NUMERIC(18, 2)", "placed_on": QueryTestType.DATE}},
+    "SELECT o.amount, o.placed_on, c.region "
+    "FROM orders AS o JOIN customers AS c USING (id)",
+    mocks={
+        "orders": mock_table(
+            [{"id": 1, "amount": "19.99", "placed_on": "2024-01-31"}],
+            types={"amount": "NUMERIC(18, 2)", "placed_on": QueryTestType.DATE},
+        ),
+        "customers": [{"id": 1, "region": "EU"}],
+    },
     source_dialect="postgres",
 )
 ```
 
-A schema is required for a mock with zero rows, for a column whose values are
-all `None`, and for values querytest can't type: a `UUID`, a `timedelta`, a
-`list` or `dict` (for an `ARRAY` or `STRUCT` column), or a column mixing kinds,
-such as naive and aware datetimes. One `AmbiguousTypeError` names every such
-column and shows a `schemas={...}` to start from. Under an `ARRAY` or `STRUCT`
-type, a list or dict is written as an array or struct literal, so `None` inside
-it is `NULL`.
+Types are needed for a mock with zero rows, for a column whose values are all
+`None`, and for values querytest can't type: a `UUID`, a `timedelta`, a `list`
+or `dict` (for an `ARRAY` or `STRUCT` column), or a column mixing kinds, such
+as naive and aware datetimes. One `AmbiguousTypeError` names every such column
+and shows the `mock_table(rows, types={...})` calls to start from. Under an
+`ARRAY` or `STRUCT` type, a list or dict is written as an array or struct
+literal, so `None` inside it is `NULL`.
+
+`mock_table` replaces the `schemas` argument of querytest 0.3: the
+[changelog](https://github.com/joekirincic/querytest-py/blob/main/CHANGELOG.md)
+shows how to move each use of it.
+
+The rows decide which columns a mock has, and `types` entries for other
+columns are ignored. So you can keep the types of your warehouse in one dict
+and pass a table's whole entry, for a mock that fills in only the columns a
+query reads. A small helper is all such a registry needs:
+
+```python
+from querytest import mock_table, run_mocked
+
+WAREHOUSE = {
+    "sales.orders": {
+        "id": "BIGINT",
+        "customer_id": "BIGINT",
+        "amount": "DECIMAL(12,2)",
+        "placed_at": "TIMESTAMP",
+        "status": "VARCHAR",
+    },
+}
+
+
+def typed(table, rows):
+    return {table: mock_table(rows, types=WAREHOUSE[table])}
+
+
+orders = [{"customer_id": 1, "amount": 10}, {"customer_id": 1, "amount": 5}]
+run_mocked(
+    "SELECT customer_id, SUM(amount) AS total FROM sales.orders GROUP BY customer_id",
+    mocks=typed("sales.orders", orders),
+    source_dialect="postgres",
+)
+# [{'customer_id': 1, 'total': Decimal('15.00')}]   amount is DECIMAL(12,2)
+```
+
+A `types` name types the column the query would resolve it to, so a registry
+copied from Snowflake in upper case (`AMOUNT`) types lower-case rows
+(`amount`). A mock with no rows takes every column in `types`, since it has
+nothing else to take them from: `typed("sales.orders", [])` is the whole
+table, empty. The [`mock_table`
+reference](https://joekirincic.github.io/querytest-py/reference/mock_table.html)
+gives the full rule: quoted names, MySQL, names as `information_schema` lists
+them, and empty mocks.
+
+The cost of ignoring names is that a misspelled one is ignored too, and its
+column's type is inferred from its values. Printing the plan, or
+`analyze(...).ignored_types`, shows what each mock ignored:
+
+```python
+from querytest import analyze, mock_table
+
+analyze(
+    "SELECT customer_id, SUM(amount) AS total FROM orders GROUP BY customer_id",
+    {
+        "orders": mock_table(
+            [{"customer_id": 1, "amount": 10}],
+            types={"customer_id": "BIGINT", "amout": "DECIMAL(12,2)"},
+        ),
+    },
+    "postgres",
+)
+# <RewritePlan> source dialect: postgres
+#   unused mocks: (none)
+#   ignored types: `types` names that match no column of the mock's rows
+#     orders: amout
+#   mocked:       orders
+#   passthrough:  (none)
+#   CTEs:         (none)
+```
+
+When no name matches any of a mock's columns, it most likely has another
+table's types, and running or rendering the query raises `MockShapeError`.
 
 A mock column name is folded like an unquoted name in the query: on Postgres
 `OrderId` is `orderid`. To mean a case-sensitive, quoted name, write the
@@ -241,8 +325,8 @@ A missing value in a pandas DataFrame (`NaN`, `NaT`, `pd.NA`) is `NULL`, as
 value is its Python equivalent. In a polars DataFrame `null` is `NULL`, and a
 float `NaN` stays `NaN`. The index is not part of the rows: call
 `reset_index()` first to keep it. Column types come from the values, as for a
-list of dicts, so an empty DataFrame needs a `schemas` entry as an empty list
-does.
+list of dicts, so an empty DataFrame needs `types`, as an empty list does:
+`mock_table(frame, types={...})`.
 
 A list of row dicts may hold numpy and pandas values too, such as rows from
 `df.to_dict("records")`. querytest reads each as the Python value it stands
@@ -256,8 +340,8 @@ for: `np.int64(3)` is `3`, a `Timestamp` is a `datetime`, and `NaT` and
 - **Only a DataFrame cuts nanoseconds**, to microseconds, as a Python
   `datetime` holds no more. In a list of rows, a value with no exact Python
   equivalent, such as a timestamp with nanoseconds, is kept as it is, and a
-  `schemas` entry writes it as its own text: a DuckDB `TIMESTAMP_NS` column
-  keeps the nanoseconds.
+  type given for its column with `mock_table` writes it as its own text: a
+  DuckDB `TIMESTAMP_NS` column keeps the nanoseconds.
 
 `run_mocked` and `assert_query_result` return `Rows`, a list of row dicts: it
 compares equal to a plain list, and indexing it gives a `dict`, so code
@@ -328,10 +412,11 @@ plan.passthrough   # frozenset({'dim_date'})  — runs against the real connecti
 plan.unused_mocks  # frozenset()              — no dead mock keys
 ```
 
-`plan.unused_schemas` likewise lists schema keys with no mock of that name, and
-`plan.suggestions` maps each unused mock to the table it was probably meant
-for, and `plan.mock_cte_names` maps each mocked table to the CTE injected for
-it (`{'analytics.events': '__qt_mock__analytics__events'}`), which is the name
+`plan.ignored_types` lists, for each mock made with `mock_table`, the `types`
+names that matched no column of its rows; `plan.suggestions` maps each unused
+mock to the table it was probably meant for; and `plan.mock_cte_names` maps
+each mocked table to the CTE injected for it
+(`{'analytics.events': '__qt_mock__analytics__events'}`), which is the name
 an engine error mentions. `querytest.normalize_key(key, dialect)` gives the
 normalized name a mock key matches by. Printing the plan shows the rest:
 
@@ -349,11 +434,11 @@ analyze("SELECT * FROM billing.invoices", {"invoices": [{"a": 1}]}, "postgres")
 ```
 
 `run_mocked` and `render_mocked` are strict by default: an unused mock raises
-`UnmockedTableError` and an unused schema `UnusedSchemaError`, each naming what
-it was probably meant for, instead of giving a silently wrong result. Pass
-`strict=False` to allow them, say to pass one shared fixture dict to many
-tests. Passthrough tables are allowed when you pass a `connection`: leaving
-real tables to resolve against it is a supported workflow. With no
+`UnmockedTableError`, naming the table it was probably meant for, instead of
+giving a silently wrong result. Pass `strict=False` to allow it, say to pass
+one shared fixture dict to many tests. Passthrough tables are allowed when you
+pass a `connection`: leaving real tables to resolve against it is a supported
+workflow. With no
 `connection`, the query runs on an empty in-memory DuckDB database where no
 real table exists, so a table with no mock raises `PassthroughError` before
 anything runs.
@@ -415,8 +500,9 @@ Every error querytest raises is a `QuerytestError`, so one `except` clause
 catches every failure querytest can explain. Malformed input gets a specific
 class: `ParseError` for SQL that doesn't parse, `InvalidArgumentError` for an
 unknown dialect (with a suggestion: `"pg"` gives *Did you mean "postgres"?*),
-`InvalidMocksError` and `InvalidSchemasError` for containers of the wrong
-shape, `UnsupportedColumnError` for a mock value querytest can't write as
+`InvalidMocksError` for mocks of the wrong shape, `SchemaTypeError` (an
+`InvalidSchemasError`) for a column type that isn't a SQL type,
+`UnsupportedColumnError` for a mock value querytest can't write as
 SQL, `PassthroughError` for a table with no mock when there is no
 connection, and `ExecutionError` when the database rejects the rewritten
 query. The R package raises the same classes, as `querytest_parse_error` and so
@@ -476,7 +562,7 @@ plan.to_sql("duckdb")
 The conversion is delegated to `sqlglot`'s transpiler, with a few targeted fixes where sqlglot would translate
 unfaithfully. For instance, Postgres/Redshift integer division (`7 / 2 = 3`)
 silently becomes true division (`3.5`) on DuckDB; querytest rewrites it to `//`
-when it can prove the operands are integers (from your mock schemas or rows),
+when it can prove the operands are integers (from your mocks' types or rows),
 and makes a zero divisor raise, as it does in Postgres (DuckDB would return
 `NULL` or infinity).
 

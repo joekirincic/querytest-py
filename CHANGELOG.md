@@ -7,6 +7,48 @@ break).
 
 ## [Unreleased]
 
+### Breaking
+
+- **The `schemas` argument is removed** from `run_mocked`, `render_mocked`,
+  `analyze` and `assert_query_result`. Column types now go with the mock they
+  describe, through `mock_table` (below). There is no compatibility form:
+  passing `schemas` at all, even `schemas=None`, by keyword or as `analyze`'s
+  fourth argument, raises `InvalidArgumentError` (also a `TypeError`, as an
+  unknown argument was) saying what to write, with `argument="schemas"`.
+  (#109) To migrate, import `mock_table` from `querytest`, then:
+  - For each table with a `schemas` entry, wrap its mock: write
+    `mocks={"orders": mock_table(rows, types={"amount": "DECIMAL(12, 2)"})}`
+    where you wrote `mocks={"orders": rows}, schemas={"orders": {"amount":
+    "DECIMAL(12, 2)"}}`. With several tables, wrap each mock that had an
+    entry and leave the others as they are.
+  - An empty mock with its columns in `schemas` becomes
+    `mock_table([], types={...})`.
+  - One dict of types for many tables, passed whole as `schemas` (with
+    `strict=False` so that unmocked tables didn't raise): look each mock up
+    in it, `mock_table(rows, types=registry["orders"])`. Its entries for
+    columns the rows lack are ignored. Drop `strict=False` if it was there
+    only for the dict: `strict` now governs mocks only.
+  - `analyze(sql, mocks, dialect, schemas)` becomes `analyze(sql, mocks,
+    dialect)`; `render_mocked` and `assert_query_result` change as
+    `run_mocked` does. A wrapper that forwards `schemas=None` must stop
+    passing it.
+- **`UnusedSchemaError` and `RewritePlan.unused_schemas` are removed.** Types
+  can no longer name a table with no mock, so there is nothing for them to
+  report. Delete an `except UnusedSchemaError` (importing it is now an
+  `ImportError`) and checks of `plan.unused_schemas`; a misspelled table
+  name in a registry lookup is the registry's own `KeyError`. For `types`
+  names that matched no column, read `plan.ignored_types` (below). (#109)
+- **A type for a column the rows lack is ignored**, where `schemas` raised
+  `MockShapeError` for it. `MockShapeError` is raised instead when `types`
+  names none of the rows' columns, and its `table` and `columns` then name
+  the mock and those `types` names. (#109)
+- **Messages that showed a `schemas={...}` to paste show the `mock_table`
+  form**: `AmbiguousTypeError` prints
+  `mocks={'orders': mock_table(rows, types={'id': '<TYPE>'})}`, and
+  `MissingSchemaError` for an all-`NULL` column or an empty mock does the
+  same. `SchemaTypeError.key` is the mock key when `analyze` raises it, and
+  None when `mock_table` does. (#109)
+
 ### Changed
 
 - **A failing `assert_query_result` shows the query, not the mock rows.**
@@ -32,6 +74,36 @@ break).
 
 ### Added
 
+- **`mock_table(rows, *, types=None)` attaches column types to a mock.** It
+  takes a list of row dicts or a pandas or polars DataFrame and returns a
+  `MockTable`, an immutable value holding a copy of the rows and the types;
+  a value of `mocks` may be plain rows, a DataFrame or a `MockTable`, so
+  only the mocks that need types are wrapped. `types` maps column names to a
+  type string read in the source dialect or a `QueryTestType` member, as a
+  `schemas` entry did. Both names are exported. (#109)
+  - The rows decide which columns a mock has. Entries of `types` for other
+    columns are ignored, so the types of a whole table can be passed for a
+    mock with a few of its columns; a mock with no rows takes every column
+    of `types`.
+  - A `types` name types the column the query would resolve it to, as the
+    source dialect folds column names: on Snowflake `AMOUNT` types `amount`,
+    and on MySQL, Doris, StarRocks and SingleStore any case does. A name in
+    double quotes is a quoted name, and a name as `information_schema`
+    lists it also types the column whose exact name it is (on Postgres,
+    `createdAt` types the row key `'"createdAt"'`). With no rows, names are
+    used as written. Two names raise `InvalidSchemasError` only when just
+    one of them could apply. The Notes of `mock_table`'s reference give the
+    full rule.
+  - `RewritePlan.ignored_types` lists, per mock, the `types` names that
+    matched no column, and the printed plan shows them. An all-`NULL`
+    column's `MissingSchemaError` suggests an ignored name a few edits away.
+  - Only the entries that apply are read as types, so an ignored entry may
+    hold a type querytest can't read, such as a Postgres enum. One that
+    applies raises `SchemaTypeError` from `analyze`, naming the mock key; a
+    value that is neither a string nor a `QueryTestType` member raises it
+    from `mock_table`.
+  - A `MockTable` holds a copy of its rows, lists and dicts in cells
+    included, and two are equal only with their columns in the same order.
 - **pandas and polars DataFrames are accepted as mocks and as `expected`**,
   wherever a list of row dicts is. querytest recognises a DataFrame by its
   class's module and converts it with `to_dict("records")` or `to_dicts()`,
@@ -71,14 +143,16 @@ break).
   `np.int64(3)`, a `Timestamp` and `NaT` never matched the query's `3`,
   `datetime` and `NULL`. A value with no exact Python equivalent (a
   timestamp with nanoseconds, a `datetime64` in months, a structured numpy
-  scalar) is kept, and a `schemas` entry writes it as its own text, as
-  before. A float `NaN` stays `NaN`, not `NULL`, as in a polars DataFrame:
-  rows from `df.to_dict("records")` keep the `NaN` pandas uses for a missing
-  value, so pass the DataFrame itself, or write `None`. (#91)
+  scalar) is kept, and a type given for its column with `mock_table`
+  (#109) writes it as its own text, as a `schemas` entry did. A float `NaN`
+  stays `NaN`, not `NULL`, as in a polars DataFrame: rows from
+  `df.to_dict("records")` keep the `NaN` pandas uses for a missing value, so
+  pass the DataFrame itself, or write `None`. The rows of a `mock_table` are
+  read the same way, a DataFrame's by a DataFrame's rules. (#91)
 - **A numpy array in a cell raises `UnsupportedColumnError`**, naming the
-  table, row and column, in a list of rows or a DataFrame (in `expected`,
-  `InvalidArgumentError`). Under a `schemas` entry it was written as its
-  text, `'[1 2]'`. (#91)
+  table, row and column, in a list of rows or a DataFrame, in a
+  `mock_table` too (in `expected`, `InvalidArgumentError`). Under a
+  `schemas` entry it was written as its text, `'[1 2]'`. (#91)
 
 ## [0.3.0] - 2026-12-19
 

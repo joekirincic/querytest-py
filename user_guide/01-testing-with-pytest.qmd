@@ -4,8 +4,8 @@ title: Testing with pytest
 
 The quick start runs one query against one set of mock rows. This page shows
 how to turn that into a test suite a team can maintain: a `conftest.py` that
-every test shares, queries kept in `.sql` files, and a GitHub Actions workflow
-that runs them.
+every test shares, queries kept in `.sql` files, the column types of your
+tables kept in one place, and a GitHub Actions workflow that runs them.
 
 All the code on this page comes from a small working project,
 [`examples/pytest-suite`](https://github.com/joekirincic/querytest-py/tree/main/examples/pytest-suite)
@@ -21,6 +21,7 @@ sql/
   customer_totals.sql
 tests/
   conftest.py
+  tables.py
   test_daily_revenue.py
   test_customer_orders.py
   test_customer_totals.py
@@ -111,7 +112,10 @@ and the SQL that ran. See [When a test fails](#when-a-test-fails).
 For BigQuery or Snowflake SQL, set `SOURCE_DIALECT = "bigquery"` (or
 `"snowflake"`). Mock keys are the table names as the query writes them,
 without the quotes: a query that reads `` `my-project.sales.orders` `` takes
-the mock key `"my-project.sales.orders"`.
+the mock key `"my-project.sales.orders"`. Column types copied from
+Snowflake's `information_schema` are in upper case (`AMOUNT`); they type
+lower-case mock columns (`amount`), because a column name matches as the
+query's own unquoted names do.
 :::
 
 ## Testing a .sql file
@@ -124,26 +128,73 @@ And its first test:
 
 {{< include ../examples/pytest-suite/tests/test_daily_revenue.py lines="1-30" >}}
 
-`check_sql` takes the file name without `.sql`, the mock rows keyed by table
-name, the rows you expect, and any of `run_mocked`'s other arguments by name,
-here the schemas. Rows compare in order, which works because the query has an
-`ORDER BY`. For a query without one, pass `ignore_row_order=True`. Numbers
-compare by value, so the `Decimal` DuckDB returns equals a `Decimal` or a
-`float` you expect.
+`check_sql` takes the file name without `.sql`, the mocks keyed by table name,
+the rows you expect, and any of `run_mocked`'s other arguments by name. Rows
+compare in order, which works because the query has an `ORDER BY`. For a
+query without one, pass `ignore_row_order=True`. Numbers compare by value, so
+the `Decimal` DuckDB returns equals a `Decimal` or a `float` you expect.
 
-**Pin column types with a schema.** A mock value with no schema entry is
-written with the type of its Python value: `int`, `str` and `bool` as bare
-literals, a `float` as `DOUBLE`, a `date` as `DATE`, a `datetime` as
-`TIMESTAMP` (`TIMESTAMPTZ` when it has a time zone), and a `Decimal` as the
-narrowest `DECIMAL` that holds the column. A string is only text, though:
-`"2024-03-01 09:00:00+00"` and `"20.00"` would both be `VARCHAR`. `SCHEMAS`
-pins each column to its type in the real table, which casts strings like
-these and gives the column its real precision: `NUMERIC(10, 2)`, where
-`Decimal("19.99")` alone would make it `DECIMAL(4, 2)`. Types are read in the
-source dialect, so you can copy them from `information_schema` as they are.
+## Column types
+
+A mock value with no type given is written with the type of its Python value:
+`int`, `str` and `bool` as bare literals, a `float` as `DOUBLE`, a `date` as
+`DATE`, a `datetime` as `TIMESTAMP` (`TIMESTAMPTZ` when it has a time zone),
+and a `Decimal` as the narrowest `DECIMAL` that holds the column. A string is
+only text, though: `"2024-03-01 09:00:00+00"` and `"20.00"` would both be
+`VARCHAR`. A column gets its real type when its mock is made with
+`mock_table(rows, types={...})`, and the tests do that through `typed`, from
+`tests/tables.py`:
+
+{{< include ../examples/pytest-suite/tests/tables.py >}}
+
+`TABLES` holds the column types of every table the queries read, as they are
+in the real database. `typed("shop.orders", rows)` is the mock
+`{"shop.orders": mock_table(rows, types=TABLES["shop.orders"])}`, and two
+combine with `|`. The types cast strings like these and give each column its
+real precision: `NUMERIC(10, 2)`, where `Decimal("19.99")` alone would make it
+`DECIMAL(4, 2)`.
+
+Copy the types from `information_schema` as they are. They are read in the
+source dialect, and a name types the column the query would resolve it to, so
+upper-case names from Snowflake type lower-case mock columns. `TABLES` is an
+ordinary dict that querytest never sees whole: keep it however suits your
+project.
+
+A mock's rows decide its columns. `typed` passes a table's whole entry, and
+the types of columns the rows leave out are ignored, so each test fills in
+only the columns its query reads. They aren't even read as types, so an entry
+querytest can't read, such as a Postgres enum, does no harm until a test's
+mock has that column. A mock with no rows has nothing else to take its
+columns from, so `typed("shop.refunds", [])` has every column in `TABLES`.
+Its names are then used as written, read bare: an `information_schema` name
+`createdAt`, for a column the query writes as `"createdAt"`, is the column
+`createdat` on Postgres. DuckDB ignores case, so this only matters on your own
+Postgres; there, write the name as `'"createdAt"'` in `TABLES`, which types
+the row key `'"createdAt"'` too. The [`mock_table`](../reference/mock_table.qmd)
+reference has the full rule.
+
+Two mistakes raise errors. When none of a mock's `types` names match its
+columns, `MockShapeError` says so, since they are most likely another table's
+types. An all-`None` column with no type raises `MissingSchemaError`, naming
+any `TABLES` entry spelled nearly like it. A misspelled name for a column that
+has values is not an error: it is ignored, and the column's type is inferred
+from its values. When a type seems not to apply, look at what the mock
+ignored:
+
+```python
+from querytest import analyze
+from tables import typed
+
+plan = analyze(
+    "SELECT customer_id, amount FROM shop.orders",
+    typed("shop.orders", [{"customer_id": 7, "amount": "19.99"}]),
+    "postgres",
+)
+plan.ignored_types["shop.orders"]  # ('id', 'status', 'created_at')
+```
 
 A value querytest can't give a type, such as a `UUID` or a `dict`, or a column
-that mixes naive and aware datetimes, needs a schema entry;
+that mixes naive and aware datetimes, needs one in `types`;
 `AmbiguousTypeError` names every such column at once. Floats are `DOUBLE`, so
 compare them with `pytest.approx`: `{"price": 0.1}` with `price * 3` gives
 `0.30000000000000004`.
@@ -174,7 +225,8 @@ mock and in the expected rows alike, so the `None` above is skipped by `SUM`
 as a `NULL` would be. numpy values are their Python equivalents. In a polars
 DataFrame, `null` is `NULL` and a float `NaN` stays `NaN`. The index is not
 part of the rows; call `reset_index()` first to keep it. Column types come
-from the values, as for a list of dicts, and `SCHEMAS` pins them the same way.
+from the values, as for a list of dicts, and `mock_table(frame, types={...})`,
+or `typed`, gives them the same way.
 
 A list of dicts may hold numpy and pandas values too, such as rows from
 `df.to_dict("records")`. querytest reads each as the Python value it stands
@@ -188,10 +240,11 @@ for, also inside a list or dict cell, in a mock and in the expected rows:
 - `NaT` and `pd.NA` are `NULL`.
 
 A value with no exact Python equivalent is kept as it is, such as a timestamp
-with nanoseconds or a `datetime64` in months, and `SCHEMAS` writes it as its
-own text: a DuckDB `TIMESTAMP_NS` column keeps the nanoseconds. A numpy array
-in a cell raises `UnsupportedColumnError` (`InvalidArgumentError` in the
-expected rows): `.tolist()` makes it a list.
+with nanoseconds or a `datetime64` in months, and a type given for its column
+with `mock_table`, or `typed`, writes it as its own text: a DuckDB
+`TIMESTAMP_NS` column keeps the nanoseconds. A numpy array in a cell raises
+`UnsupportedColumnError` (`InvalidArgumentError` in the expected rows):
+`.tolist()` makes it a list.
 
 Two things differ from passing the DataFrame itself:
 
@@ -251,9 +304,8 @@ positional ones.
 ```text
 >       check_sql(
             "customer_orders",
-            mocks={"shop.orders": ORDERS},
+            mocks=typed("shop.orders", ORDERS),
             expected=[{"id": 3, "status": "pending"}],
-            schemas={"shop.orders": {"created_at": "TIMESTAMP"}},
             params={"customer_id": 7},
         )
 E       AssertionError: The query's rows differ from `expected`.
@@ -295,7 +347,7 @@ When the rows match but their order doesn't, it says so, and suggests an
 `ORDER BY` or `ignore_row_order=True`; the same goes for column order. When the
 database rejects the query, the error is an `ExecutionError`, which carries
 the SQL that ran. Errors querytest raises itself, such as an unused mock key
-or a value that needs a schema, say what to fix. To see the SQL of a passing
+or a value that needs a type, say what to fix. To see the SQL of a passing
 test, run it with `uv run pytest --log-cli-level=DEBUG`: querytest logs each
 query it runs to the `querytest` logger.
 
@@ -303,7 +355,7 @@ query it runs to the `querytest` logger.
 
 The second test puts an order at 23:30 UTC and expects it on 1 March:
 
-{{< include ../examples/pytest-suite/tests/test_daily_revenue.py lines="33-42" >}}
+{{< include ../examples/pytest-suite/tests/test_daily_revenue.py lines="33-39" >}}
 
 Casting a `TIMESTAMPTZ` to `DATE` uses the session's time zone. In a session
 in Tokyo, that order is on 2 March, so a suite that leaves the zone to the
@@ -344,7 +396,7 @@ When the final result hides the step you want to check, test the CTE
 directly. `select_cte` returns the rows of a top-level CTE instead of the
 query's final `SELECT`:
 
-{{< include ../examples/pytest-suite/tests/test_daily_revenue.py lines="45-58" >}}
+{{< include ../examples/pytest-suite/tests/test_daily_revenue.py lines="42-55" >}}
 
 The name must match a CTE in the query; otherwise querytest raises
 `UnknownCTEError`.
@@ -353,7 +405,7 @@ The name must match a CTE in the query; otherwise querytest raises
 
 A snapshot test saves the SQL that runs to a file and fails when it changes:
 
-{{< include ../examples/pytest-suite/tests/test_daily_revenue.py lines="61-69" >}}
+{{< include ../examples/pytest-suite/tests/test_daily_revenue.py lines="58-63" >}}
 
 The `snapshot` fixture in `conftest.py` renders the query for DuckDB, as
 `check_sql` runs it, and compares it with `tests/snapshots/daily_revenue.sql`.

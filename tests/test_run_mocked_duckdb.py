@@ -9,7 +9,7 @@ import duckdb
 import pytest
 from sqlglot import exp
 
-from querytest import QueryTestType, SchemaTypeError, run_mocked
+from querytest import QueryTestType, SchemaTypeError, mock_table, run_mocked
 
 
 def test_multi_row_typed_column_keeps_type() -> None:
@@ -20,12 +20,14 @@ def test_multi_row_typed_column_keeps_type() -> None:
     rows = run_mocked(
         "SELECT a, d FROM t ORDER BY a",
         mocks={
-            "t": [
-                {"a": Decimal("2.5"), "d": datetime.date(2020, 1, 1)},
-                {"a": Decimal("3.5"), "d": datetime.date(2021, 6, 15)},
-            ]
+            "t": mock_table(
+                [
+                    {"a": Decimal("2.5"), "d": datetime.date(2020, 1, 1)},
+                    {"a": Decimal("3.5"), "d": datetime.date(2021, 6, 15)},
+                ],
+                types={"a": QueryTestType.DECIMAL, "d": QueryTestType.DATE},
+            )
         },
-        schemas={"t": {"a": QueryTestType.DECIMAL, "d": QueryTestType.DATE}},
         source_dialect="duckdb",
     )
     assert rows == [
@@ -77,21 +79,24 @@ def test_join() -> None:
     assert rows == [{"name": "a", "amount": 10}, {"name": "b", "amount": 20}]
 
 
-def test_schema_pins_type_for_all_null_column() -> None:
+def test_types_pin_type_for_all_null_column() -> None:
     rows = run_mocked(
         "SELECT id, name FROM users",
-        mocks={"users": [{"id": 1, "name": None}]},
-        schemas={"users": {"id": QueryTestType.BIGINT, "name": QueryTestType.TEXT}},
+        mocks={
+            "users": mock_table(
+                [{"id": 1, "name": None}],
+                types={"id": QueryTestType.BIGINT, "name": QueryTestType.TEXT},
+            )
+        },
         source_dialect="duckdb",
     )
     assert rows == [{"id": 1, "name": None}]
 
 
-def test_empty_table_with_schema() -> None:
+def test_empty_table_with_types() -> None:
     rows = run_mocked(
         "SELECT COUNT(*) AS n FROM users",
-        mocks={"users": []},
-        schemas={"users": {"id": QueryTestType.BIGINT}},
+        mocks={"users": mock_table([], types={"id": QueryTestType.BIGINT})},
         source_dialect="duckdb",
     )
     assert rows == [{"n": 0}]
@@ -125,7 +130,7 @@ def test_existing_cte_not_shadowed() -> None:
     assert rows == [{"x": 1, "id": 10}, {"x": 1, "id": 20}]
 
 
-def test_missing_schema_for_empty_table_errors() -> None:
+def test_missing_types_for_empty_table_errors() -> None:
     from querytest.errors import MissingSchemaError
 
     with pytest.raises(MissingSchemaError):
@@ -182,18 +187,20 @@ def test_quoted_table_name_with_a_space_is_mockable() -> None:
     assert rows == [{"k": 1}]
 
 
-def test_non_finite_floats_round_trip_with_a_schema() -> None:
+def test_non_finite_floats_round_trip_with_a_type() -> None:
     rows = run_mocked(
         "SELECT i, x FROM t ORDER BY i",
         mocks={
-            "t": [
-                {"i": 1, "x": float("nan")},
-                {"i": 2, "x": float("inf")},
-                {"i": 3, "x": float("-inf")},
-                {"i": 4, "x": 1.5},
-            ]
+            "t": mock_table(
+                [
+                    {"i": 1, "x": float("nan")},
+                    {"i": 2, "x": float("inf")},
+                    {"i": 3, "x": float("-inf")},
+                    {"i": 4, "x": 1.5},
+                ],
+                types={"x": QueryTestType.DOUBLE},
+            )
         },
-        schemas={"t": {"x": QueryTestType.DOUBLE}},
         source_dialect="duckdb",
     )
     xs = [r["x"] for r in rows]
@@ -296,14 +303,17 @@ def test_awkward_mock_column_names_run_on_duckdb() -> None:
 def test_awkward_mock_column_names_in_an_empty_mock() -> None:
     rows = run_mocked(
         'SELECT COUNT("order id") AS n FROM t',
-        mocks={"t": []},
-        schemas={"t": {"order id": QueryTestType.INT, "select": QueryTestType.INT}},
+        mocks={
+            "t": mock_table(
+                [], types={"order id": QueryTestType.INT, "select": QueryTestType.INT}
+            )
+        },
         source_dialect="duckdb",
     )
     assert rows == [{"n": 0}]
 
 
-# --- #10: parameterized types in schemas ------------------------------------
+# --- #10: parameterized types in `types` ------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -317,11 +327,10 @@ def test_awkward_mock_column_names_in_an_empty_mock() -> None:
         (QueryTestType.BIGINT, 7, 7, "BIGINT"),
     ],
 )
-def test_schema_type_pins_type_and_parameters(type_, value, expected, typeof) -> None:
+def test_given_type_pins_type_and_parameters(type_, value, expected, typeof) -> None:
     rows = run_mocked(
         "SELECT x, typeof(x) AS t FROM t",
-        mocks={"t": [{"x": value}]},
-        schemas={"t": {"x": type_}},
+        mocks={"t": mock_table([{"x": value}], types={"x": type_})},
         source_dialect="duckdb",
     )
     if expected is not None:
@@ -330,28 +339,22 @@ def test_schema_type_pins_type_and_parameters(type_, value, expected, typeof) ->
         assert rows[0]["t"] == typeof
 
 
-def test_schema_type_string_is_read_in_the_source_dialect() -> None:
+def test_type_string_is_read_in_the_source_dialect() -> None:
     # `double precision` is Postgres spelling; the CAST is emitted for DuckDB.
     rows = run_mocked(
         "SELECT x FROM t",
-        mocks={"t": [{"x": 1.5}]},
-        schemas={"t": {"x": "double precision"}},
+        mocks={"t": mock_table([{"x": 1.5}], types={"x": "double precision"})},
         source_dialect="postgres",
     )
     assert rows == [{"x": 1.5}]
 
 
 def test_a_sqlglot_data_type_is_not_a_schema_type() -> None:
-    # Schemas take a type string or a QueryTestType member; the message spells
-    # the DataType as the string to write instead.
+    # `types` takes a type string or a QueryTestType member; the message
+    # spells the DataType as the string to write instead.
     dtype: Any = exp.DataType.build("DECIMAL(18,4)")  # no longer a SchemaType
     with pytest.raises(SchemaTypeError, match="write the type as a string, 'DECIMAL"):
-        run_mocked(
-            "SELECT x FROM t",
-            mocks={"t": [{"x": 1}]},
-            schemas={"t": {"x": dtype}},
-            source_dialect="duckdb",
-        )
+        mock_table([{"x": 1}], types={"x": dtype})
 
 
 def test_two_unaliased_mocks_sharing_a_table_name() -> None:
