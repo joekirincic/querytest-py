@@ -48,6 +48,16 @@ break).
   `MissingSchemaError` for an all-`NULL` column or an empty mock does the
   same. `SchemaTypeError.key` is the mock key when `analyze` raises it, and
   None when `mock_table` does. (#109)
+- **`assert_query_result` compares an integer exactly, also against a
+  float.** It compared an integer with a float within the float tolerance, so
+  a result of `3000000040` matched an expected `3000000000.0`: the float a
+  pandas integer column holds once it has a missing value, so a pandas
+  `expected` let wrong IDs pass. Now, when either value is an integer, they
+  must be equal exactly (`2` still equals `2.0`). A test that compared a
+  float result such as `SUM(price)` with an integer within the tolerance
+  fails now: write the expected value as a float (`30.0`) to keep the
+  tolerance. Float against float, and float against decimal, are unchanged.
+  (#110)
 
 ### Changed
 

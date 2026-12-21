@@ -322,6 +322,28 @@ def test_pandas_timestamps_in_expected_match_datetimes() -> None:
     )
 
 
+def test_an_integer_column_with_a_missing_value_compares_exactly() -> None:
+    # pandas makes such a column float64; the float must not match a nearby
+    # integer within the float tolerance (#110).
+    expected = pd.DataFrame({"user_id": [3_000_000_000, None], "amount": [5, 7]})
+    assert expected["user_id"].dtype == "float64"
+    mocks = {
+        "orders": [
+            {"user_id": 3_000_000_040, "amount": 5},
+            {"user_id": None, "amount": 7},
+        ]
+    }
+    with pytest.raises(
+        AssertionError,
+        match=r"Row 1, 'user_id': actual 3000000040, expected 3000000000.0",
+    ):
+        assert_query_result(
+            "SELECT user_id, amount FROM orders", mocks, expected, "duckdb"
+        )
+    mocks["orders"][0]["user_id"] = 3_000_000_000
+    assert_query_result("SELECT user_id, amount FROM orders", mocks, expected, "duckdb")
+
+
 def test_a_frame_that_differs_still_fails() -> None:
     with pytest.raises(AssertionError, match=r"Row 2, 'gmv': actual 5.0, expected"):
         assert_query_result(

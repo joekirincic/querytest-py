@@ -69,8 +69,12 @@ def assert_query_result(
     The comparison is about values:
 
     - Integers, floats and decimals compare by value, so a ``COUNT(*)`` equals
-      ``2``, and floats compare within a relative tolerance of about 1.5e-8.
-      ``NaN`` equals ``NaN``.
+      ``2`` and ``2.0``. When either value is an integer the comparison is
+      exact: ``3000000040`` does not equal ``3000000000.0``, the float that a
+      pandas integer column holds once it has a missing value. A float
+      compares with a float or a decimal within a relative tolerance of about
+      1.5e-8, so to allow for float rounding in a result, write the expected
+      value as a float. ``NaN`` equals ``NaN``.
     - Datetimes compare as Python compares them: two aware datetimes as
       instants, whatever their time zones; a naive one never equals an aware
       one.
@@ -239,6 +243,11 @@ def _same(a: object, b: object) -> bool:
         return isinstance(a, bool) and isinstance(b, bool) and a == b
     numbers = (int, float, Decimal)
     if isinstance(a, numbers) and isinstance(b, numbers):
+        if isinstance(a, int) or isinstance(b, int):
+            # Exact, with no tolerance: an integer is an exact value, such as
+            # an ID, and a pandas integer column with a missing value holds
+            # floats. Python compares an int with a float or a Decimal exactly.
+            return a == b
         if isinstance(a, float) or isinstance(b, float):
             x, y = float(a), float(b)
             if math.isnan(x) or math.isnan(y):

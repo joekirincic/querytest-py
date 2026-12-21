@@ -72,8 +72,24 @@ def test_values_that_compare_equal(sql: str, expected: Any) -> None:
         ("SELECT 1.5 AS x FROM t", 1.5000001),  # outside float tolerance
         ("SELECT NULL AS x FROM t", 0),
         ("SELECT 'a' AS x FROM t", None),
+        # An integer is exact against a float: no tolerance (#110).
+        ("SELECT CAST(3000000040 AS BIGINT) AS x FROM t", 3000000000.0),
+        ("SELECT 1 AS x FROM t", 1.0000000001),
+        ("SELECT CAST(2.0000000001 AS DOUBLE) AS x FROM t", 2),
+        ("SELECT 9007199254740993 AS x FROM t", 9007199254740992.0),
     ],
-    ids=["bool-int", "date-str", "date-datetime", "tolerance", "null-zero", "str-null"],
+    ids=[
+        "bool-int",
+        "date-str",
+        "date-datetime",
+        "tolerance",
+        "null-zero",
+        "str-null",
+        "big-int-float",
+        "int-near-float",
+        "float-near-int",
+        "int-beyond-float",
+    ],
 )
 def test_values_that_differ(sql: str, expected: Any) -> None:
     message = _failure(sql, {"t": [{"a": 1}]}, [{"x": expected}], "duckdb")
