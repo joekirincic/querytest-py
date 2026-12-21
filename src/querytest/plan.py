@@ -27,6 +27,7 @@ from ._ast import (
 )
 from ._body import has_text_bodies, render_text_bodies
 from ._differences import fix_known_differences, fix_schema_decimals
+from ._excerpt import generate_collapsed
 from ._options import resolve_source_dialect
 from ._suggest import (
     describe_mock_suggestions,
@@ -355,6 +356,28 @@ class RewritePlan:
             self._gaps_cache.setdefault(target, result[1])
         return result
 
+    def _render_collapsed(
+        self,
+        target_dialect: str | None,
+        select_cte: str | None,
+        escape_percent: bool = False,
+    ) -> str:
+        """The statement as `_render` writes it pretty-printed, but with each
+        mock CTE collapsed to ``<name> AS (<N mock rows>)`` on a line of its
+        own: the excerpt `assert_query_result` shows when it fails (#75).
+        Not cached, and warns about nothing: the query has already run."""
+        target = target_dialect or self._source_dialect
+        target_cte = self._resolve_cte(select_cte) if select_cte is not None else None
+        rows = {
+            self.mock_cte_names[name]: len(self._norm_mocks[name])
+            for name in self._mocked_order
+        }
+        result = self._render_once(
+            target, target_cte, True, True, escape_percent, collapse=rows
+        )
+        assert result is not None  # collapsing never takes the text path
+        return result[0]
+
     def _check_renderable(self) -> None:
         """Raise one AmbiguousTypeError naming every mocked column whose type
         can't be inferred, rather than one column per attempt."""
@@ -392,9 +415,12 @@ class RewritePlan:
         pretty: bool,
         text_bodies: bool,
         escape_percent: bool = False,
+        collapse: Mapping[str, int] | None = None,
     ) -> tuple[str, frozenset[str]] | None:
         """One render. None when `text_bodies` was asked for and the text path
-        could not reproduce sqlglot's output."""
+        could not reproduce sqlglot's output. With `collapse` (each mock CTE's
+        name mapped to its row count), mock CTEs are collapsed as for
+        `_render_collapsed`."""
         schemas, schema_gaps = fix_schema_decimals(
             self._norm_schemas, self._source_dialect, target
         )
@@ -435,6 +461,8 @@ class RewritePlan:
         tree = number_sqlite_placeholders(tree, self._source_dialect, target)
         if target_cte is not None:
             tree = _select_cte(tree, target_cte, self._source_dialect)
+        if collapse is not None:
+            return _generate_collapsed(tree, self._source_dialect, target, collapse)
         generated = _generate(tree, self._source_dialect, target, pretty)
         if generated is None:
             return None
@@ -479,6 +507,22 @@ def _generate(
     if source == target:
         return sql_out, frozenset()
     return sql_out, frozenset(m for m in messages if not is_session_zone_message(m))
+
+
+def _generate_collapsed(
+    tree: exp.Expression,
+    source_dialect: str,
+    target_dialect: str,
+    mock_rows: Mapping[str, int],
+) -> tuple[str, frozenset[str]]:
+    """Render `tree` pretty-printed in `target_dialect` as `_generate` does,
+    but with each mock CTE collapsed to one line (see
+    `_excerpt.generate_collapsed`). Reports no gaps."""
+    target = Dialect.get_or_raise(target_dialect)
+    if Dialect.get_or_raise(source_dialect) != target:
+        # As `_generate` does, so the generator sees the types it saw then.
+        annotate_column_types(tree, target_dialect)
+    return generate_collapsed(tree, target, mock_rows, pretty=True), frozenset()
 
 
 def _mark_shared_names(tree: exp.Expression) -> None:

@@ -178,8 +178,11 @@ production.
 ## Asserting on the result
 
 `assert_query_result` runs the query and compares its rows with the ones you
-expect. On a difference it raises `AssertionError` with the rows that differ and
-the rewritten SQL that ran, which pytest shows with the failure:
+expect. On a difference it raises `AssertionError`, which pytest shows with the
+failure: the rows that differ, then the rewritten SQL that ran, with each mock
+as one line, `<name> AS (<N mock rows>)`. The guide's [When a test
+fails](https://joekirincic.github.io/querytest-py/user-guide/testing-with-pytest.html#when-a-test-fails)
+shows one and how to read it.
 
 ```python
 from querytest import assert_query_result

@@ -96,8 +96,9 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
   placeholders, passed to the driver as given.
 - `assert_query_result(sql, mocks, expected, source_dialect, *, ...,
   ignore_row_order, ignore_col_order)`: run it and assert the rows equal
-  `expected`; a failure shows the rows that differ and the SQL that ran.
-  Returns the rows as `run_mocked` does.
+  `expected`; a failure shows the rows that differ and the SQL that ran,
+  each mock CTE as one line, `<name> AS (<N mock rows>)`, and names the call
+  that gives the full SQL. Returns the rows as `run_mocked` does.
 - `render_mocked(sql, mocks, source_dialect, *, schemas, strict, select_cte,
   pretty)`: the rewritten SQL, in `source_dialect`.
 - `analyze(sql, mocks, source_dialect, schemas)`: a `RewritePlan` with
