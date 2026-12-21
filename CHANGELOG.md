@@ -125,7 +125,9 @@ break).
   `NaN`. A timestamp's nanoseconds are cut to microseconds, as a `datetime`
   holds no more. The index is not part of the rows. A pandas DataFrame whose
   column names repeat raises `MockShapeError`, where `to_dict` would drop
-  columns. (#110)
+  columns. An `expected` DataFrame or `Rows` with no rows still has column
+  names, and they must match the query's; `expected=[]` checks only that
+  there are no rows. (#110)
 - **`Rows`, the result of `run_mocked` and `assert_query_result`**: a `list`
   of row dicts that compares equal to a plain list and also has:
   - `columns`, the column names, also when there are no rows, on any

@@ -27,6 +27,7 @@ from querytest import (
     MissingSchemaError,
     MockShapeError,
     QuerytestError,
+    Rows,
     analyze,
     assert_query_result,
     mock_table,
@@ -342,6 +343,58 @@ def test_an_integer_column_with_a_missing_value_compares_exactly() -> None:
         )
     mocks["orders"][0]["user_id"] = 3_000_000_000
     assert_query_result("SELECT user_id, amount FROM orders", mocks, expected, "duckdb")
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [
+        pd.DataFrame(columns=["wrong"]),
+        pl.DataFrame(schema={"wrong": pl.Int64}),
+        Rows([], ["wrong"]),
+        pd.DataFrame(),
+    ],
+    ids=["pandas", "polars", "Rows", "pandas-no-columns"],
+)
+def test_an_empty_expected_frame_still_has_columns(expected: Any) -> None:
+    # Its column names are compared with the result's, as when it has rows.
+    sql = "SELECT a, b FROM t WHERE a > 5"
+    mocks = {"t": [{"a": 1, "b": 2}]}
+    with pytest.raises(AssertionError, match=r"Columns: actual has \['a', 'b'\]"):
+        assert_query_result(sql, mocks, expected, "duckdb")
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [
+        pd.DataFrame(columns=["a", "b"]),
+        pl.DataFrame(schema={"a": pl.Int64, "b": pl.Int64}),
+        Rows([], ["a", "b"]),
+        [],
+    ],
+    ids=["pandas", "polars", "Rows", "list"],
+)
+def test_an_empty_expected_with_the_right_columns_passes(expected: Any) -> None:
+    rows = assert_query_result(
+        "SELECT a, b FROM t WHERE a > 5", {"t": [{"a": 1, "b": 2}]}, expected, "duckdb"
+    )
+    assert rows == [] and rows.columns == ("a", "b")
+
+
+def test_an_empty_expected_frame_takes_ignore_col_order() -> None:
+    assert_query_result(
+        "SELECT a, b FROM t WHERE a > 5",
+        {"t": [{"a": 1, "b": 2}]},
+        pd.DataFrame(columns=["b", "a"]),
+        "duckdb",
+        ignore_col_order=True,
+    )
+
+
+def test_an_empty_expected_frame_against_rows_names_the_columns() -> None:
+    with pytest.raises(AssertionError, match=r"expected has \['x'\]"):
+        assert_query_result(
+            "SELECT a FROM t", {"t": [{"a": 1}]}, pd.DataFrame(columns=["x"]), "duckdb"
+        )
 
 
 def test_a_frame_that_differs_still_fails() -> None:

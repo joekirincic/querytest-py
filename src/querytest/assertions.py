@@ -103,7 +103,9 @@ def assert_query_result(
         list of rows, such as one from ``df.to_dict("records")``, a float
         ``NaN`` stays ``NaN`` and does not match ``None``: pass the DataFrame
         itself, or write ``None``. A timestamp with nanoseconds in a list of
-        rows keeps them, so it does not match a ``datetime``.
+        rows keeps them, so it does not match a ``datetime``. A DataFrame or
+        a `Rows` has column names even with no rows, and they must match the
+        query's; an empty list expects no rows, whatever the columns.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
@@ -194,7 +196,11 @@ def assert_query_result(
 def _check_expected(expected: object) -> Sequence[Mapping[str, object]]:
     """`expected` as a list of rows: a pandas or polars DataFrame converted
     as a mock is, so that a pandas missing value is None, and numpy and
-    pandas values in a list of rows made Python values as in a mock."""
+    pandas values in a list of rows made Python values as in a mock.
+
+    A DataFrame or a `Rows` becomes a `Rows` with its column names, which
+    `_diff` compares with the query's even when there are no rows; a plain
+    list has none to compare."""
     # Rows are numbered from 1 in a message, as in the failure's diff.
     frame = frame_rows(
         expected,
@@ -203,7 +209,9 @@ def _check_expected(expected: object) -> Sequence[Mapping[str, object]]:
         first_row=1,
     )
     if frame is not None:
-        return frame
+        return Rows(
+            cast(Sequence[dict[str, Any]], frame), list(cast(Any, expected).columns)
+        )
     hint = ""
     if isinstance(expected, str):
         hint = (
@@ -225,6 +233,8 @@ def _check_expected(expected: object) -> Sequence[Mapping[str, object]]:
             ),
             first_row=1,
         )
+        if isinstance(expected, Rows):
+            return Rows(cast(Sequence[dict[str, Any]], rows), expected.columns)
         return list(cast(Sequence[Mapping[str, object]], rows))
     raise InvalidArgumentError(
         "`expected` must be a sequence of rows, each a mapping of column names "
@@ -304,8 +314,8 @@ def _diff(
 ) -> list[str]:
     """The differences between two sets of rows, as lines of a message;
     empty when there are none."""
-    actual_cols = list(actual[0].keys()) if actual else None
-    expected_cols = list(expected[0].keys()) if expected else None
+    actual_cols = _columns(actual)
+    expected_cols = _columns(expected)
     columns = actual_cols or expected_cols or []
     if actual_cols is not None and expected_cols is not None:
         same_columns = (
@@ -355,6 +365,18 @@ def _diff(
     if lines and ignore_row_order:
         lines.insert(0, "Rows are compared sorted, and numbered in that order.")
     return lines
+
+
+def _columns(rows: Sequence[Mapping[str, object]]) -> list[str] | None:
+    """The column names of `rows`: its first row's keys, or with no rows the
+    `columns` of a `Rows` (a query's result, or a DataFrame or `Rows` given
+    as `expected`); None for a plain empty list, which has no columns to
+    compare."""
+    if rows:
+        return list(rows[0].keys())
+    if isinstance(rows, Rows):
+        return list(rows.columns)
+    return None
 
 
 def _rendered_for_failure(
