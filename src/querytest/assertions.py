@@ -12,6 +12,7 @@ import functools
 import json
 import math
 import sys
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
@@ -320,7 +321,7 @@ def _diff(
     columns = actual_cols or expected_cols or []
     if actual_cols is not None and expected_cols is not None:
         same_columns = (
-            sorted(actual_cols) == sorted(expected_cols)
+            Counter(actual_cols) == Counter(expected_cols)
             if ignore_col_order
             else actual_cols == expected_cols
         )
@@ -330,7 +331,7 @@ def _diff(
             columns = expected_cols  # the query's columns, in expected's order
     for label, rows in (("actual", actual), ("expected", expected)):
         for i, row in enumerate(rows):
-            if sorted(row.keys()) != sorted(columns):
+            if Counter(row.keys()) != Counter(columns):
                 return [
                     f"Columns: {label} row {i + 1} has {list(row.keys())}, "
                     f"row 1 has {columns}."

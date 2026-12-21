@@ -390,6 +390,20 @@ def test_an_empty_expected_frame_takes_ignore_col_order() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "expected",
+    [pd.DataFrame(columns=[0, "a"]), pd.DataFrame({0: [1], "a": [1]})],
+    ids=["empty", "a-row"],
+)
+def test_a_non_string_column_name_in_expected_fails_as_a_difference(
+    expected: pd.DataFrame,
+) -> None:
+    # Comparing names in any order must not sort a str against an int.
+    for sql in ("SELECT 1 AS a WHERE false", "SELECT 1 AS a, 1 AS b"):
+        with pytest.raises(AssertionError, match="Columns: actual has"):
+            assert_query_result(sql, {}, expected, "duckdb", ignore_col_order=True)
+
+
 def test_an_empty_expected_frame_against_rows_names_the_columns() -> None:
     with pytest.raises(AssertionError, match=r"expected has \['x'\]"):
         assert_query_result(
