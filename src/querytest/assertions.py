@@ -90,7 +90,9 @@ def assert_query_result(
         matches ``None`` in the query's rows, and a numpy value is its Python
         equivalent. In a list of rows, numpy and pandas values are their
         Python equivalents too and ``NaT`` and ``pd.NA`` are ``None``, but a
-        float ``NaN`` stays ``NaN`` and does not match ``NULL``.
+        float ``NaN`` stays ``NaN`` and does not match ``NULL``, and a
+        timestamp in nanoseconds keeps them, so it does not match a
+        ``datetime``.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
@@ -183,8 +185,12 @@ def _check_expected(expected: object) -> Sequence[Mapping[str, object]]:
     """`expected` as a list of rows: a pandas or polars DataFrame converted
     as a mock is, so that a pandas missing value is None, and numpy and
     pandas values in a list of rows made Python values as in a mock."""
+    # Rows are numbered from 1 in a message, as in the failure's diff.
     frame = frame_rows(
-        expected, "`expected`", lambda m: InvalidArgumentError(m, argument="expected")
+        expected,
+        "`expected`",
+        lambda m: InvalidArgumentError(m, argument="expected"),
+        first_row=1,
     )
     if frame is not None:
         return frame
@@ -207,6 +213,7 @@ def _check_expected(expected: object) -> Sequence[Mapping[str, object]]:
             lambda message, column, value: InvalidArgumentError(
                 message, argument="expected"
             ),
+            first_row=1,
         )
         return list(cast(Sequence[Mapping[str, object]], rows))
     raise InvalidArgumentError(

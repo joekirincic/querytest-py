@@ -12,6 +12,7 @@ import math
 import os
 import subprocess
 import sys
+import warnings
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from querytest import (
     InvalidArgumentError,
     MissingSchemaError,
     QuerytestError,
+    QueryTestType,
     UnsupportedColumnError,
     assert_query_result,
     render_mocked,
@@ -95,7 +97,12 @@ def test_a_float_nan_in_a_row_dict_stays_nan() -> None:
         (np.uint64(2**63), 2**63),
         (np.float16(0.5), 0.5),
         (np.float32(1.5), 1.5),
+        # The decimal written, not the float32 nearest to it (1.100000023...).
+        (np.float32(1.1), 1.1),
+        (np.float32(0.1), 0.1),
+        (np.float16(0.1), 0.1),
         (np.float64(2.25), 2.25),
+        (np.float64(0.1), 0.1),
         (np.bool_(True), True),
         (np.bool_(False), False),
         (np.str_("a"), "a"),
@@ -108,14 +115,21 @@ def test_a_float_nan_in_a_row_dict_stays_nan() -> None:
         ),
         (
             # .item() alone would give an int of nanoseconds.
-            np.datetime64("2024-01-02T03:04:05.123456789", "ns"),
+            np.datetime64("2024-01-02T03:04:05.123456000", "ns"),
             dt.datetime(2024, 1, 2, 3, 4, 5, 123456),
         ),
+        (np.datetime64("2024-01-02T03", "h"), dt.datetime(2024, 1, 2, 3)),
         (np.datetime64("NaT", "D"), None),
         (np.datetime64("NaT", "ns"), None),
         (np.timedelta64(90, "s"), dt.timedelta(seconds=90)),
         (np.timedelta64(3, "D"), dt.timedelta(days=3)),
-        (np.timedelta64(1_500, "ns"), dt.timedelta(microseconds=1)),
+        (np.timedelta64(2_000, "ns"), dt.timedelta(microseconds=2)),
+        (np.timedelta64(2, "W"), dt.timedelta(days=14)),
+        (
+            pd.Timestamp("2024-01-02 03:04:05.123456"),
+            dt.datetime(2024, 1, 2, 3, 4, 5, 123456),
+        ),
+        (pd.Timedelta(2_000, "ns"), dt.timedelta(microseconds=2)),
         (np.timedelta64("NaT", "ns"), None),
         (np.float64("nan"), float("nan")),
     ],
@@ -128,6 +142,39 @@ def test_a_numpy_scalar_becomes_its_python_value(value: Any, expected: Any) -> N
         assert math.isnan(got)
     else:
         assert got == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # Finer than a microsecond: a datetime would lose the nanoseconds.
+        np.datetime64("2024-01-02T03:04:05.123456789", "ns"),
+        np.timedelta64(1_500, "ns"),
+        pd.Timestamp("2024-01-02 03:04:05.123456789"),
+        pd.Timedelta(1_500, "ns"),
+        # Spans, which a date would make their first day.
+        np.datetime64("2024-01", "M"),
+        np.datetime64("2024", "Y"),
+        np.datetime64("2024-01-01", "W"),
+        # No fixed length, and beyond the year 9999.
+        np.timedelta64(2, "M"),
+        np.timedelta64(1, "Y"),
+        np.datetime64("10000-01-01", "D"),
+        # No Python value means the same.
+        np.array([(1, 2.0)], dtype=[("a", "i4"), ("b", "f8")])[0],
+        np.longdouble("1.1"),
+        np.complex64(1 + 2j),
+        np.dtype("int64"),
+        np.ma.masked,
+        np.array(1),
+    ],
+    ids=repr,
+)
+def test_a_value_with_no_python_value_that_means_the_same_is_left(
+    value: Any,
+) -> None:
+    # Under a schema it is then written as its own text, as before #91.
+    assert python_value(value) is value
 
 
 @pytest.mark.parametrize(
@@ -157,6 +204,127 @@ def test_a_numpy_scalar_in_a_mock_runs_as_its_python_value(
     )
     assert rows == [{"x": expected, "t": sql_type}]
     assert type(rows[0]["x"]) is type(expected)
+
+
+# --- Values that worked under a schema before #91 still do ---------------------
+
+
+NANOSECONDS = {
+    "t": [
+        {"ts": pd.Timestamp("2024-01-01 00:00:00.123456789")},
+        {"ts": np.datetime64("2024-01-01T00:00:00.000000001", "ns")},
+    ]
+}
+
+
+def test_nanoseconds_are_kept_under_a_nanosecond_schema() -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # no "Discarding nonzero nanoseconds"
+        rows = run_mocked(
+            "SELECT ts::VARCHAR AS s FROM t",
+            NANOSECONDS,
+            "duckdb",
+            schemas={"t": {"ts": QueryTestType.TIMESTAMP_NS}},
+        )
+        sql = render_mocked(
+            "SELECT ts FROM t",
+            NANOSECONDS,
+            "snowflake",
+            schemas={"t": {"ts": "TIMESTAMP_NTZ(9)"}},
+        )
+    assert rows == [
+        {"s": "2024-01-01 00:00:00.123456789"},
+        {"s": "2024-01-01 00:00:00.000000001"},
+    ]
+    assert "CAST('2024-01-01 00:00:00.123456789' AS TIMESTAMPNTZ(9))" in sql
+    assert "CAST('2024-01-01T00:00:00.000000001' AS TIMESTAMPNTZ(9))" in sql
+
+
+def test_nanoseconds_in_expected_are_not_cut_to_match() -> None:
+    # The driver gives microseconds, so the nanoseconds expected show in the
+    # diff instead of being dropped to make the rows equal.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(AssertionError, match=r"expected Timestamp\('2024"):
+            assert_query_result(
+                "SELECT ts FROM t",
+                NANOSECONDS,
+                [{"ts": NANOSECONDS["t"][0]["ts"]}, {"ts": NANOSECONDS["t"][1]["ts"]}],
+                "duckdb",
+                schemas={"t": {"ts": QueryTestType.TIMESTAMP_NS}},
+            )
+
+
+def test_a_frame_cuts_nanoseconds_to_microseconds_without_a_warning() -> None:
+    # As #110 made it: a datetime the driver's rows can equal.
+    frame = pd.DataFrame({"ts": pd.to_datetime(["2024-01-01 00:00:00.123456789"])})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        rows = run_mocked("SELECT ts FROM t", {"t": frame}, "duckdb")
+        assert_query_result("SELECT ts FROM t", {"t": frame}, frame, "duckdb")
+    assert rows == [{"ts": dt.datetime(2024, 1, 1, 0, 0, 0, 123456)}]
+
+
+@pytest.mark.parametrize(
+    ("value", "sql_type", "expected"),
+    [
+        (np.float32(1.1), "DOUBLE", 1.1),
+        (np.float32(0.1), "DOUBLE", 0.1),
+        (np.timedelta64(2, "M"), "INTERVAL", dt.timedelta(days=60)),
+        (np.timedelta64(1, "Y"), "INTERVAL", dt.timedelta(days=360)),
+        (np.datetime64("10000-01-01", "D"), "VARCHAR", "10000-01-01"),
+        (np.datetime64("2024-01", "M"), "VARCHAR", "2024-01"),
+        (
+            np.array([(1, 2.0)], dtype=[("a", "i4"), ("b", "f8")])[0],
+            "STRUCT(a INT, b DOUBLE)",
+            {"a": 1, "b": 2.0},
+        ),
+        (np.dtype("int64"), "VARCHAR", "int64"),
+        (np.array(1), "INT", 1),
+    ],
+    ids=repr,
+)
+def test_a_value_that_worked_under_a_schema_still_does(
+    value: Any, sql_type: str, expected: Any
+) -> None:
+    rows = run_mocked(
+        "SELECT x FROM t",
+        {"t": [{"x": value}]},
+        "duckdb",
+        schemas={"t": {"x": sql_type}},
+    )
+    assert rows == [{"x": expected}]
+
+
+def test_float32_arithmetic_is_on_the_value_written() -> None:
+    for schemas in ({"t": {"x": "DOUBLE"}}, None):
+        rows = run_mocked(
+            "SELECT x, x * 10 = 11 AS eq FROM t",
+            {"t": [{"x": np.float32(1.1)}]},
+            "duckdb",
+            schemas=schemas,
+        )
+        assert rows == [{"x": 1.1, "eq": True}]
+
+
+def test_a_masked_value_still_needs_a_schema() -> None:
+    with pytest.raises(AmbiguousTypeError, match="column 'x': masked"):
+        run_mocked("SELECT x FROM t", {"t": [{"x": np.ma.masked}]}, "duckdb")
+
+
+def test_nested_values_in_the_callers_rows_are_not_changed() -> None:
+    xs = [np.int64(1), pd.NA]
+    s = {"n": np.int32(3)}
+    rows = [{"xs": xs, "s": s}]
+    run_mocked(
+        "SELECT xs, s FROM t",
+        {"t": rows},
+        "duckdb",
+        schemas={"t": {"xs": "INT[]", "s": "STRUCT(n INT)"}},
+    )
+    assert rows[0]["xs"] is xs and rows[0]["s"] is s
+    assert type(xs[0]) is np.int64 and xs[1] is pd.NA
+    assert type(s["n"]) is np.int32
 
 
 def test_a_numpy_timedelta_in_a_mock_needs_a_schema_as_a_timedelta_does() -> None:
@@ -420,23 +588,25 @@ def test_nan_in_a_plain_expected_does_not_match_null() -> None:
 
 @pytest.mark.parametrize(
     "value",
-    [
-        np.array([1, 2]),
-        np.array(1),  # .item() would quietly make it 1
-        np.datetime64("10000-01-01", "us"),  # beyond datetime's year 9999
-        np.timedelta64(2, "M"),  # months have no fixed length
-    ],
-    ids=["array", "0-d array", "datetime64 out of range", "timedelta64 months"],
+    [np.array([1, 2]), np.array([[1], [2]]), np.ma.array([1, 2])],
+    ids=["array", "2-d array", "masked array"],
 )
-def test_a_numpy_value_with_no_python_equivalent_is_refused(value: Any) -> None:
-    with pytest.raises(UnsupportedColumnError) as info:
-        run_mocked("SELECT a FROM t", {"t": [{"id": 1, "a": value}]}, "duckdb")
-    message = str(info.value)
-    assert message.startswith("mock table 't' row 0 column 'a' holds ")
-    assert "Convert it first" in message
-    assert info.value.column == "a"
-    assert info.value.column_class == type(value).__name__
-    assert isinstance(info.value, QuerytestError)
+def test_a_numpy_array_is_refused(value: Any) -> None:
+    # It never worked: as text an array is [1 2].
+    for schemas in (None, {"t": {"a": "INT[]"}}):
+        with pytest.raises(UnsupportedColumnError) as info:
+            run_mocked(
+                "SELECT a FROM t",
+                {"t": [{"id": 1, "a": value}]},
+                "duckdb",
+                schemas=schemas,
+            )
+        message = str(info.value)
+        assert message.startswith("mock table 't' row 0 column 'a' holds ")
+        assert "a numpy array" in message and "Convert it first" in message
+        assert info.value.column == "a"
+        assert info.value.column_class == type(value).__name__
+        assert isinstance(info.value, QuerytestError)
 
 
 def test_an_array_cell_says_how_to_make_it_a_list() -> None:
@@ -452,21 +622,33 @@ def test_an_array_cell_in_a_frame_is_refused_the_same_way() -> None:
 
 
 def test_an_array_inside_a_nested_value_is_refused() -> None:
-    with pytest.raises(UnsupportedColumnError, match="column 'xs'"):
+    with pytest.raises(UnsupportedColumnError) as info:
         run_mocked(
             "SELECT xs FROM t",
             {"t": [{"xs": [np.array([1, 2])]}]},
             "duckdb",
             schemas={"t": {"xs": "INT[][]"}},
         )
+    assert "column 'xs' holds [array([1, 2])], with array([1, 2]) in it" in str(
+        info.value
+    )
+    assert info.value.column == "xs"
+    assert info.value.column_class == "ndarray"  # the array, not the list
 
 
 def test_an_array_in_expected_is_an_invalid_argument() -> None:
-    with pytest.raises(InvalidArgumentError, match="`expected` row 1 column 'a'") as i:
+    # Rows are numbered from 1, as in the failure's diff.
+    with pytest.raises(InvalidArgumentError, match="`expected` row 2 column 'a'") as i:
         assert_query_result(
-            "SELECT 1 AS a", {}, [{"a": 1}, {"a": np.array([1])}], "duckdb"
+            "SELECT 1 AS a", {}, [{"a": 1}, {"a": np.array([1, 2])}], "duckdb"
         )
     assert i.value.argument == "expected"
+
+
+def test_an_array_in_an_expected_frame_is_numbered_from_1_too() -> None:
+    frame = pd.DataFrame({"a": [np.array([1, 2])]})
+    with pytest.raises(InvalidArgumentError, match="`expected` row 1 column 'a'"):
+        assert_query_result("SELECT 1 AS a", {}, frame, "duckdb")
 
 
 # --- Conversion ----------------------------------------------------------------

@@ -129,7 +129,8 @@ def check_mocks(mocks: object) -> dict[Any, Sequence[Mapping[str, Any]]]:
                         f"mock table {key!r} row {i} has the column name "
                         f"{column!r}; column names must be non-empty strings."
                     )
-        out[key] = python_rows(out[key], f"mock table {key!r}", _unsupported_value)
+        if frame is None:  # a DataFrame's rows are converted already
+            out[key] = python_rows(out[key], f"mock table {key!r}", _unsupported_value)
     return out
 
 
