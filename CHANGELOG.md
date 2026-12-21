@@ -48,6 +48,28 @@ break).
   `MissingSchemaError` for an all-`NULL` column or an empty mock does the
   same. `SchemaTypeError.key` is the mock key when `analyze` raises it, and
   None when `mock_table` does. (#109)
+- **`run_mocked` and `assert_query_result` return `Rows`, not a plain
+  `list`.** `Rows` (below) is a subclass of `list[dict[str, Any]]` that
+  compares equal to a list of the same dicts, so indexing, iterating, `len`,
+  `==` against a list, `json.dumps`, pandas' and polars' own constructors and
+  annotations of `list[dict[str, Any]]` keep working. Code that checks or
+  serialises the exact type does not:
+  - `type(rows) is list` is `False`.
+  - `yaml.safe_dump(rows)` raises `RepresenterError`, and so does
+    pytest-regressions' `data_regression.check(rows)`, which uses it.
+  - A syrupy snapshot of the result is written `Rows([...])`, so a snapshot
+    stored as `list([...])` no longer matches.
+  - DeepDiff reports a `type_changes` difference between the result and a
+    plain list of the same rows.
+  - mypy reports `Incompatible types in assignment` when the variable that
+    held the result is reassigned a list, as in `rows = [r for r in rows if
+    ...]`, since its inferred type is `Rows`; a type checker's
+    `assert_type(rows, list[dict[str, Any]])` fails too.
+  - unittest's `assertEqual(rows, [...])` no longer shows its element-by-
+    element list diff, only the two reprs (`assertListEqual` still does).
+
+  To migrate, convert the result where the exact type matters:
+  `rows = list(run_mocked(...))`. (#110)
 - **`assert_query_result` compares an integer exactly, also against a
   float.** It compared an integer with a float within the float tolerance, so
   a result of `3000000040` matched an expected `3000000000.0`: the float a
@@ -84,10 +106,6 @@ break).
   `expected`, `{"user_id": [1, 1, 2]}` was told to wrap it in a list, which
   only led to `AmbiguousTypeError`; the message now says it needs one dict
   per row and shows the first. (#110)
-- **The return type of `run_mocked` and `assert_query_result` is `Rows`**
-  (below), a subclass of `list[dict[str, Any]]`. Code and annotations
-  written for a list keep working; a type checker's `assert_type(rows,
-  list[dict[str, Any]])` now sees `Rows`. (#110)
 
 ### Added
 
