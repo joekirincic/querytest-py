@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import datetime as dt
 import pickle
 import sqlite3
 import sys
@@ -340,6 +341,18 @@ def test_a_dtypes_entry_pandas_cannot_build_names_the_column(
     assert f"column 'x' the type {dtype!r}, which pandas could not build" in message
     assert pandas_says in message  # pandas' own message is kept
     assert info.value.__cause__ is not None
+
+
+def test_a_time_zone_dtype_for_a_naive_timestamp() -> None:
+    # As the docs of `dtypes` say: pandas reads the naive value as a
+    # wall-clock time in the zone, polars as UTC.
+    rows = run_mocked("SELECT TIMESTAMP '2024-01-01 12:00:00' AS t", {}, "duckdb")
+    zone = "America/New_York"
+    in_pandas = rows.to_pandas(dtypes={"t": f"datetime64[us, {zone}]"})["t"][0]
+    assert in_pandas == pd.Timestamp("2024-01-01 12:00", tz=zone)
+    in_polars = rows.to_polars(dtypes={"t": pl.Datetime("us", zone)})["t"][0]
+    assert in_polars == dt.datetime(2024, 1, 1, 12, tzinfo=dt.timezone.utc)
+    assert in_polars.hour == 7  # shown in New York time
 
 
 def test_to_pandas_keeps_decimals_exact() -> None:

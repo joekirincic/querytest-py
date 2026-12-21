@@ -185,7 +185,9 @@ break).
     hand), where pandas and polars would drop or blank its values.
     `to_pandas` raises it too, naming the column, when pandas can't build a
     column with its `dtypes` entry, and for a `NULL` under a type with no
-    missing value (`"int64"`) says to use the nullable form (`"Int64"`).
+    missing value (`"int64"`) says to use the nullable form (`"Int64"`). A
+    time-zone type for a naive `TIMESTAMP` reads its values as wall-clock
+    times in that zone in pandas, and as UTC in polars.
 
   Operations that build a new list (`rows + other`, `sorted(rows)`, a list
   comprehension) return a plain `list`, as for any `list` subclass. (#110)

@@ -195,8 +195,12 @@ class Rows(list[dict[str, Any]]):
             with its type, as ``pd.Series(values, dtype=...)`` builds it, so
             an integer is not made a float on the way. For an integer column
             that may hold a ``NULL``, use the nullable ``"Int64"``: numpy's
-            ``"int64"`` has no missing value, and raises for one. Columns
-            left out are inferred from their values.
+            ``"int64"`` has no missing value, and raises for one. A type with
+            a time zone, such as ``"datetime64[us, America/New_York]"``, for
+            a naive ``TIMESTAMP`` column reads each value as a wall-clock
+            time in that zone (12:00 becomes 12:00 New York time); polars
+            reads it as UTC instead. Columns left out are inferred from their
+            values.
 
         Returns
         -------
@@ -259,7 +263,11 @@ class Rows(list[dict[str, Any]]):
             Types for some or all of the columns, each a column name mapped to
             a polars type, such as ``pl.Int64``, ``pl.Float64`` or
             ``pl.Datetime``, given to the DataFrame as ``schema_overrides``.
-            Columns left out are inferred from their values.
+            A type with a time zone, such as ``pl.Datetime("us",
+            "America/New_York")``, for a naive ``TIMESTAMP`` column reads each
+            value as UTC and shows it in that zone (12:00 becomes 07:00 New
+            York time); pandas reads it as a wall-clock time in the zone
+            instead. Columns left out are inferred from their values.
 
         Returns
         -------
