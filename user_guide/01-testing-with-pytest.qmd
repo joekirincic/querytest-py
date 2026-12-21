@@ -246,8 +246,10 @@ positional ones.
 
 ## When a test fails
 
-`assert_query_result` says what differs, then shows the SQL that ran, cut to
-its first 30 lines:
+`assert_query_result` says what differs, then shows the SQL that ran with
+each mock as one line, `<name> AS (<N mock rows>)`, so that the lines go to
+your query. It is cut to its first 30 lines, and its last line says where to
+see the whole statement, mock rows included:
 
 ```text
 >       check_sql(
@@ -262,16 +264,18 @@ E
 E       actual has 2 rows, expected has 1.
 E       Row 2 is only in actual: {'id': 1, 'status': 'paid'}
 E
-E       The rewritten SQL that ran:
-E       WITH __qt_mock__shop__orders AS (
-E         SELECT
-E           1 AS id,
-E           7 AS customer_id,
-E           'paid' AS status,
-E           CAST('2024-03-01' AS TIMESTAMP) AS created_at
-E         UNION ALL
-E         ...
-E       ... 4 more lines: see `analyze(...).to_sql("duckdb", pretty=True)`.
+E       The rewritten SQL that ran, with the mock rows left out:
+E       WITH __qt_mock__shop__orders AS (<4 mock rows>)
+E       /* One customer's orders, newest first, without cancelled ones. */
+E       SELECT
+E         id,
+E         status
+E       FROM __qt_mock__shop__orders AS orders
+E       WHERE
+E         customer_id = $customer_id AND status <> 'cancelled'
+E       ORDER BY
+E         created_at DESC NULLS FIRST
+E       For the full SQL, see `analyze(...).to_sql("duckdb", pretty=True)`.
 ```
 
 When the rows match but their order doesn't, it says so, and suggests an

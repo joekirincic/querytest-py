@@ -179,7 +179,8 @@ production.
 
 `assert_query_result` runs the query and compares its rows with the ones you
 expect. On a difference it raises `AssertionError` with the rows that differ and
-the rewritten SQL that ran, which pytest shows with the failure:
+the rewritten SQL that ran, each mock shown as one line (`<name> AS (<N mock
+rows>)`), which pytest shows with the failure:
 
 ```python
 from querytest import assert_query_result

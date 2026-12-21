@@ -30,6 +30,11 @@ lists with no SQL. The public R and Python APIs are meant to be identical.
   same. The message gives a hint for each order that must be fixed and, with
   the other fixed too, is enough to match. The message ends with the rewritten SQL that
   ran, pretty-printed and cut to 30 lines, and says where to see the rest.
+  (Amended for #75: each mock CTE is shown as one line, `<name> AS (<N mock
+  rows>)`, so the 30 lines go to the query rather than to mock rows. The
+  heading says the mock rows are left out, and the message says where to see
+  the full SQL even when nothing is cut. R's `expect_query_result()` is to
+  match, querytest-r#79.)
 - **Python's own equality where R has none to mirror.** A `bool` is not a
   number (Python's `True == 1` would hide a type difference R reports), a
   `date` never equals a `datetime`, and aware datetimes compare as instants

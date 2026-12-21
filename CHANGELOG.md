@@ -9,6 +9,12 @@ break).
 
 ### Changed
 
+- **A failing `assert_query_result` shows the query, not the mock rows.**
+  In the rewritten SQL that ends the message, each mock CTE is now one line,
+  `__qt_mock__orders AS (<6 mock rows>)`, so the 30 lines go to the query's
+  own CTEs and final `SELECT`, which are shown as they ran. The heading says
+  the mock rows are left out, and when nothing is cut a last line says where
+  to see the full SQL. (#75)
 - **`expected` of the wrong type raises `InvalidArgumentError`** in
   `assert_query_result`, a `QuerytestError` with `argument="expected"`,
   instead of a bare `TypeError`. It is also a `TypeError`, so
