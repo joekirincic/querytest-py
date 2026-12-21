@@ -88,7 +88,9 @@ def assert_query_result(
         to values, or a pandas or polars DataFrame. In a pandas DataFrame, a
         missing value (``NaN``, ``NaT``, ``pd.NA``) is ``NULL``, so it
         matches ``None`` in the query's rows, and a numpy value is its Python
-        equivalent.
+        equivalent. In a list of rows, numpy and pandas values are their
+        Python equivalents too and ``NaT`` and ``pd.NA`` are ``None``, but a
+        float ``NaN`` stays ``NaN`` and does not match ``NULL``.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed

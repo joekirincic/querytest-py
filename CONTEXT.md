@@ -21,7 +21,9 @@ dicts first (`_frames.frame_rows`), recognised by its class's module so that
 querytest never imports pandas, polars or numpy. A pandas missing value
 (`NaN`, `NaT`, `pd.NA`) becomes None and a numpy scalar its Python value; a
 polars frame's values are already Python's, and a float `NaN` there stays
-`NaN`.
+`NaN`. In a list of row dicts, numpy and pandas values are made Python values
+the same way (`_frames.python_rows`), but a float `NaN` stays `NaN`, as in
+polars: only a pandas DataFrame's `NaN` is a missing value.
 
 **Mock shape** — the ordered columns and resolved types a Mock resolves to,
 after coherence checks. Columns come from the first row (or the schema, when

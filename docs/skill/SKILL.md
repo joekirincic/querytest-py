@@ -76,7 +76,10 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
   instead of the final `SELECT`.
 - **DataFrames.** A mock, or `expected`, can be a pandas or polars DataFrame
   instead of a list of row dicts. In pandas, `NaN`, `NaT` and `pd.NA` are
-  `NULL`; in polars, `null` is `NULL` and `NaN` stays `NaN`. The result
+  `NULL`; in polars, `null` is `NULL` and `NaN` stays `NaN`. In a list of
+  row dicts, numpy and pandas values work and `pd.NaT`/`pd.NA` are `NULL`,
+  but `NaN` stays `NaN`, so pass a pandas DataFrame itself rather than
+  `df.to_dict("records")` when its `NaN`s mean `NULL`. The result
   converts back with `rows.to_pandas()` or `rows.to_polars()`; pass
   `dtypes={"col": type}` for columns with no rows or only `NULL`s. querytest
   does not depend on either library.

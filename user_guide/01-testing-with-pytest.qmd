@@ -176,6 +176,12 @@ DataFrame, `null` is `NULL` and a float `NaN` stays `NaN`. The index is not
 part of the rows; call `reset_index()` first to keep it. Column types come
 from the values, as for a list of dicts, and `SCHEMAS` pins them the same way.
 
+In a list of dicts, numpy and pandas values are their Python equivalents too,
+and `NaT` and `pd.NA` are `NULL`, but a float `NaN` is a value. Rows from
+`df.to_dict("records")` keep the `NaN` pandas uses for a missing value, so
+a test of `NULL` handling would run on no `NULL`s: pass the DataFrame itself,
+or write `None`.
+
 `run_mocked` and `assert_query_result` return `Rows`, a list of row dicts that
 compares equal to a plain list. It also holds the column names as `columns`,
 even when there are no rows, and converts with `to_pandas()` or

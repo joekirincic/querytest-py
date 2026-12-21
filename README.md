@@ -241,6 +241,13 @@ float `NaN` stays `NaN`. The index is not part of the rows: call
 list of dicts, so an empty DataFrame needs a `schemas` entry as an empty list
 does.
 
+A list of row dicts may hold numpy and pandas values too: a numpy value is its
+Python equivalent, `NaT` and `pd.NA` are `NULL`, and a `Timestamp` is a
+`datetime`. A float `NaN` there is a value, not `NULL`, so rows from
+`df.to_dict("records")` keep the `NaN` pandas uses for a missing value, and
+`x IS NULL` is false for it. Pass the DataFrame itself to have it be `NULL`,
+or write `None`.
+
 `run_mocked` and `assert_query_result` return `Rows`, a list of row dicts: it
 compares equal to a plain list, and indexing it gives a `dict`, so code
 written for a list keeps working. It also holds the column names as

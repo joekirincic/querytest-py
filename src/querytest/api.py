@@ -169,6 +169,10 @@ def render_mocked(
         row of one mock; or a pandas or polars DataFrame. In a pandas
         DataFrame, a missing value (``NaN``, ``NaT``, ``pd.NA``) is ``NULL``
         and a numpy value is its Python equivalent; the index is left out.
+        In a list of rows, too, a numpy or pandas value is its Python
+        equivalent and ``NaT`` and ``pd.NA`` are ``NULL``, but a float
+        ``NaN`` stays ``NaN``: rows from ``df.to_dict("records")`` keep
+        pandas' ``NaN``, which the DataFrame itself would make ``NULL``.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
@@ -254,6 +258,10 @@ def run_mocked(
         row of one mock; or a pandas or polars DataFrame. In a pandas
         DataFrame, a missing value (``NaN``, ``NaT``, ``pd.NA``) is ``NULL``
         and a numpy value is its Python equivalent; the index is left out.
+        In a list of rows, too, a numpy or pandas value is its Python
+        equivalent and ``NaT`` and ``pd.NA`` are ``NULL``, but a float
+        ``NaN`` stays ``NaN``: rows from ``df.to_dict("records")`` keep
+        pandas' ``NaN``, which the DataFrame itself would make ``NULL``.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
