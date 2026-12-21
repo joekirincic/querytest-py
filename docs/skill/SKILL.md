@@ -59,16 +59,16 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
   "NUMERIC(10, 2)", "created_at": "TIMESTAMPTZ"})}`, read in
   `source_dialect`. Required for a mock with no rows, an all-`None` column,
   and values querytest can't type (a UUID, a dict): `AmbiguousTypeError`
-  names every such column. There is no `schemas` argument; passing one
-  raises `InvalidArgumentError`.
+  names every such column. `schemas=` was removed in favour of
+  `mock_table`; passing it raises `InvalidArgumentError`.
 - **A registry of types.** `types` entries for columns the rows lack are
   ignored, so a table's whole entry from one dict of warehouse types can be
   passed: `mock_table(rows, types=WAREHOUSE["sales.orders"])`. A mock with
-  no rows takes every column of `types`. Names match columns as the source
-  dialect resolves column names (Snowflake `AMOUNT` types `amount`; MySQL
-  ignores case); if none match, `MockShapeError`. Only matching entries are
-  parsed, so an unreadable type (an enum) elsewhere in the entry is fine. `analyze(...).ignored_types` lists what was
-  ignored, so check it for a misspelled name.
+  no rows takes every column of `types`, each name as written (bare unless
+  in double quotes). With rows, a name types the column the query would
+  resolve it to (Snowflake `AMOUNT` types `amount`). If no name
+  matches, `MockShapeError`; a misspelled name is ignored silently, so check
+  `analyze(...).ignored_types`.
 - **Translation gaps.** When a construct may not keep its meaning on the
   engine, `run_mocked` warns with `TranslationGapWarning`;
   `strict_translation=True` raises `UnfaithfulTranslationError` instead.
@@ -92,10 +92,9 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
   DataFrame itself, not `df.to_dict("records")`, or write `None`. A DataFrame
   cuts nanoseconds; a list of row dicts keeps them under a type such as
   DuckDB's `TIMESTAMP_NS`, given with `mock_table`. The same holds for the
-  rows in a `mock_table`. The result
-  converts back with `rows.to_pandas()` or `rows.to_polars()`; pass
-  `dtypes={"col": type}` for columns with no rows or only `NULL`s. querytest
-  does not depend on either library.
+  rows in a `mock_table`. The result converts back with `rows.to_pandas()`
+  or `rows.to_polars()`; pass `dtypes={"col": type}` for columns with no
+  rows or only `NULL`s. querytest does not depend on either library.
 
 ## API
 

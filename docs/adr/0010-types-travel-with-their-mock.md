@@ -24,12 +24,19 @@ a translation gap for a type on a table the test never mocked.
 
 - **Types are attached to the mock they describe**, with
   `mock_table(rows, *, types=None)`. It returns a `MockTable`, an immutable
-  value holding a copy of the rows (a list of row dicts or a pandas or polars
-  DataFrame, converted as for a plain mock) and the types. A value of `mocks`
-  may be plain rows, a DataFrame or a `MockTable`, so only the mocks that need
-  types are wrapped. The name is `mock_table` and not `mock`, which would
-  shadow `unittest.mock` in Python and `mockery::mock()` in R; it is the same
-  in both packages.
+  value holding a copy of the rows (a list of row dicts, or a pandas or
+  polars DataFrame's records) and the types. A value of `mocks` may be plain
+  rows, a DataFrame or a `MockTable`, so only the mocks that need types are
+  wrapped. The name is `mock_table` and not `mock`, which would shadow
+  `unittest.mock` in Python and `mockery::mock()` in R; the R package is to
+  use the same name (querytest-r#107).
+- **Row values are converted when the mock is used, not when it is made.**
+  `mock_table` checks the rows' shape and keeps their values as given, with
+  the DataFrame library they came from. When the mock is used, numpy and
+  pandas values are read as Python values by the same rules as unwrapped
+  rows and DataFrames (#91, #110), a DataFrame's by a DataFrame's rules, so
+  a pandas `NaN` is still `NULL`. Converting there lets a message about a
+  value name the mock's key, which `mock_table` doesn't know.
 - **The rows decide which columns a mock has.** A `types` entry for a column
   the rows lack is ignored, so a whole registry entry for a table can be
   passed for a mock with a few of its columns. With no rows, every entry is a
@@ -74,11 +81,12 @@ a translation gap for a type on a table the test never mocked.
   of the rows, or, for a mock with no rows, to give rows or leave it out of
   `types`.
 - **Three safeguards, and no more.** `types` that names none of the columns
-  of the rows raises `MockShapeError`, since a correct registry entry always
-  overlaps the rows. An all-`NULL` column's `MissingSchemaError` suggests an
-  ignored `types` name a few edits away; a near miss is never raised or
-  warned on its own, because a table may have both `start_at` and
-  `started_at`. `RewritePlan.ignored_types` lists the ignored names per mock,
+  of the rows raises `MockShapeError` when the mock is rendered, since a
+  correct registry entry always overlaps the rows. (`analyze` doesn't build
+  the mock CTEs, so it reports the names in `ignored_types` instead.) An
+  all-`NULL` column's `MissingSchemaError` suggests an ignored `types` name
+  a few edits away; a near miss is never raised or warned on its own,
+  because a table may have both `start_at` and `started_at`. `RewritePlan.ignored_types` lists the ignored names per mock,
   and the printed plan shows them.
 - **`schemas` is removed** from `run_mocked`, `render_mocked`, `analyze` and
   `assert_query_result`, with no compatibility form. Passing it, by keyword
@@ -108,7 +116,7 @@ a translation gap for a type on a table the test never mocked.
 - `InvalidSchemasError` is no longer raised for a `schemas` container of the
   wrong shape, which is gone. It remains the base class of `SchemaTypeError`,
   as R gives a schema type error both classes, and is raised itself when two
-  `types` names are one column.
+  `types` names are one column and only one of them could apply (above).
 - `MockKeyError` is raised for `mocks` keys only, so its `argument` is
   always `"mocks"`.
 
@@ -141,7 +149,15 @@ answer, `"mocks"`.
   table can't make a translation gap. A misspelled table name in the lookup
   is the registry's own `KeyError`.
 - A misspelled `types` name for a column that has values is ignored, and the
-  column's type is inferred. This is the price of passing a registry entry
+  column's type is inferred, unless no other name matches either, when
+  `MockShapeError` is raised. This is the price of passing a registry entry
   whole; `RewritePlan.ignored_types` keeps it visible.
 - With a full registry entry, an empty mock has every column of the table
   while a non-empty one has only the columns of its rows.
+- An empty mock's columns are its `types` names as written, read bare unless
+  in double quotes, so the exact-name match has no counterpart there: on
+  Postgres an `information_schema` name `createdAt` is the column
+  `createdat` of an empty mock. DuckDB ignores case, so this shows only on a
+  case-sensitive engine, such as the user's own Postgres; there, the
+  registry writes the name `'"createdAt"'`, which types the row key
+  `'"createdAt"'` of a non-empty mock too.

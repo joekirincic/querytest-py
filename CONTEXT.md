@@ -50,12 +50,17 @@ the columns: a `types` name applies to the row column it resolves to
 (**Column name matching**), and is **ignored** when it resolves to none, so a
 whole registry entry for a table can be passed for a mock with a few of its
 columns. Ignored names are reported per mock by `RewritePlan.ignored_types`.
-With no rows, every `types` name is a column. Only the entries that apply are
-parsed: a string that isn't a SQL type querytest can read (a Postgres enum,
-`tsvector`) raises `SchemaTypeError` when it applies, and does nothing in an
-ignored entry; for a mock with no rows every entry applies, and the error says
-to give rows or leave that column out. Two names that resolve to the same
-column raise `InvalidSchemasError`.
+With no rows, every `types` name is a column, emitted as written: bare unless
+written with literal double quotes, as a mock column name is. So the
+exact-name match below has no counterpart there: an `information_schema` name
+`createdAt` on an empty Postgres mock is the column `createdat` (which DuckDB,
+ignoring case, doesn't mind), and a registry meant for an empty mock on a
+case-sensitive engine writes it `'"createdAt"'`. Only the entries that apply
+are parsed: a string that isn't a SQL type querytest can read (a Postgres
+enum, `tsvector`) raises `SchemaTypeError` when it applies, and does nothing
+in an ignored entry; for a mock with no rows every entry applies, and the
+error says to give rows or leave that column out. Two names of which only one
+could apply raise `InvalidSchemasError` (**Column name matching**).
 
 **Column name matching** — a `types` name matches a row column when the query
 would resolve both to the same column in the source dialect
@@ -215,7 +220,10 @@ lists only the CTEs the user wrote.
 on policy (passthrough, unused mocks, ignored types), only on genuine errors:
 unparseable SQL, more than one statement (`MultipleStatementsError`), a bad
 mock key (`MockKeyError`) or a bad type in a mock's `types`
-(`SchemaTypeError`). Policy is the caller's to decide.
+(`SchemaTypeError`, or `InvalidSchemasError` for two names of one column).
+`types` that names none of a mock's columns is found when the mock CTE is
+built (`MockShapeError` from `to_sql`, like a row whose keys don't match),
+not by `analyze`. Policy is the caller's to decide.
 
 **Dialect** — a SQL dialect understood by sqlglot. `source_dialect` parses the
 query. What it is rendered in depends on the entry point: `render_mocked`

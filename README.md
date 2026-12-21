@@ -121,12 +121,13 @@ and booleans are bare literals the engine types; a `float` is a `DOUBLE`, a
 of its column, each written as a `CAST`. (querytest-r makes an R `POSIXct` a
 `TIMESTAMP` holding the UTC wall clock instead, because DuckDB's R driver
 returns that as the same instant, while its Python driver returns a naive
-`datetime`; see `docs/adr/0008-datetime-mock-types-differ-from-r.md`.) To give
-a column its type, wrap the mock's rows in `mock_table` with `types`: every
-value of the column is then wrapped in a `CAST` to it. A type is a type string
-read in `source_dialect`, so parameterized types copied from
-`information_schema` work as written, or a `QueryTestType` member. Only the
-mocks that need types are wrapped; the others stay plain rows or DataFrames:
+`datetime`; see `docs/adr/0008-datetime-mock-types-differ-from-r.md`.)
+
+To give a column its type, wrap that mock's rows in `mock_table` with
+`types`. Every value of the column is then written as a `CAST` to the type. A
+type is a type string read in `source_dialect`, so a type copied from
+`information_schema` works as written, or a `QueryTestType` member. Mocks
+that need no types stay plain rows or DataFrames:
 
 ```python
 from querytest import QueryTestType, mock_table, run_mocked
@@ -153,11 +154,14 @@ and shows the `mock_table(rows, types={...})` calls to start from. Under an
 `ARRAY` or `STRUCT` type, a list or dict is written as an array or struct
 literal, so `None` inside it is `NULL`.
 
-The rows decide which columns a mock has. `types` gives the types of those
-columns, and its entries for other columns are ignored, so you can keep the
-types of your warehouse in one dict and pass a table's whole entry for a mock
-that fills in only the columns a query reads. querytest needs no support for
-such a registry: look each mock up in it, for example with a small helper:
+`mock_table` replaces the `schemas` argument of querytest 0.3: the
+[changelog](https://github.com/joekirincic/querytest-py/blob/main/CHANGELOG.md)
+shows how to move each use of it.
+
+The rows decide which columns a mock has, and `types` entries for other
+columns are ignored. So you can keep the types of your warehouse in one dict
+and pass a table's whole entry, for a mock that fills in only the columns a
+query reads. A small helper is all such a registry needs:
 
 ```python
 from querytest import mock_table, run_mocked
@@ -186,26 +190,43 @@ run_mocked(
 # [{'customer_id': 1, 'total': Decimal('15.00')}]   amount is DECIMAL(12,2)
 ```
 
-A mock with no rows takes its columns from `types`, all of them, since there
-is nothing else to take them from: `typed("sales.orders", [])` is the whole
-table, empty. A `types` name matches a column of the rows when the query
-would resolve both to the same column, as the source dialect folds column
-names: a registry copied from Snowflake in upper case (`AMOUNT`) types
-lower-case rows (`amount`), and on MySQL, whose column names are
-case-insensitive, any case matches. A name in double quotes (`'"Amount"'`) is
-a quoted name, which keeps its case where the dialect keeps a quoted name's
-case (Postgres, Snowflake) and is folded where it doesn't (DuckDB, BigQuery).
-A name that matches no column that way also matches a column whose exact name
-it is, as `information_schema` lists names, so on Postgres a registry name
-`createdAt` types the row key `'"createdAt"'`, the column a query reads as
-`"createdAt"`; the bare reading wins where both are possible. Only the entries
-that apply are read as types, so an entry for another column may hold a type
-querytest can't read, such as a Postgres enum. When none of the
-names match, `mock_table` was most likely given another table's types, and
-`MockShapeError` says so. A misspelled name is ignored like any other, and the
-column's type is inferred from its values; `analyze(...).ignored_types` lists
-the ignored names for each mock, and an all-`None` column's
-`MissingSchemaError` suggests a near miss.
+A `types` name types the column the query would resolve it to, so a registry
+copied from Snowflake in upper case (`AMOUNT`) types lower-case rows
+(`amount`). A mock with no rows takes every column in `types`, since it has
+nothing else to take them from: `typed("sales.orders", [])` is the whole
+table, empty. The [`mock_table`
+reference](https://joekirincic.github.io/querytest-py/reference/mock_table.html)
+gives the full rule: quoted names, MySQL, names as `information_schema` lists
+them, and empty mocks.
+
+The cost of ignoring names is that a misspelled one is ignored too, and its
+column's type is inferred from its values. Printing the plan, or
+`analyze(...).ignored_types`, shows what each mock ignored:
+
+```python
+from querytest import analyze, mock_table
+
+analyze(
+    "SELECT customer_id, SUM(amount) AS total FROM orders GROUP BY customer_id",
+    {
+        "orders": mock_table(
+            [{"customer_id": 1, "amount": 10}],
+            types={"customer_id": "BIGINT", "amout": "DECIMAL(12,2)"},
+        ),
+    },
+    "postgres",
+)
+# <RewritePlan> source dialect: postgres
+#   unused mocks: (none)
+#   ignored types: `types` names that match no column of the mock's rows
+#     orders: amout
+#   mocked:       orders
+#   passthrough:  (none)
+#   CTEs:         (none)
+```
+
+When no name matches any of a mock's columns, it most likely has another
+table's types, and running or rendering the query raises `MockShapeError`.
 
 A mock column name is folded like an unquoted name in the query: on Postgres
 `OrderId` is `orderid`. To mean a case-sensitive, quoted name, write the
@@ -393,8 +414,9 @@ plan.unused_mocks  # frozenset()              — no dead mock keys
 
 `plan.ignored_types` lists, for each mock made with `mock_table`, the `types`
 names that matched no column of its rows; `plan.suggestions` maps each unused
-mock to the table it was probably meant for; and `plan.mock_cte_names` maps each mocked table to the CTE injected for
-it (`{'analytics.events': '__qt_mock__analytics__events'}`), which is the name
+mock to the table it was probably meant for; and `plan.mock_cte_names` maps
+each mocked table to the CTE injected for it
+(`{'analytics.events': '__qt_mock__analytics__events'}`), which is the name
 an engine error mentions. `querytest.normalize_key(key, dialect)` gives the
 normalized name a mock key matches by. Printing the plan shows the rest:
 
@@ -414,8 +436,9 @@ analyze("SELECT * FROM billing.invoices", {"invoices": [{"a": 1}]}, "postgres")
 `run_mocked` and `render_mocked` are strict by default: an unused mock raises
 `UnmockedTableError`, naming the table it was probably meant for, instead of
 giving a silently wrong result. Pass `strict=False` to allow it, say to pass
-one shared fixture dict to many tests. Passthrough tables are allowed when you pass a `connection`: leaving
-real tables to resolve against it is a supported workflow. With no
+one shared fixture dict to many tests. Passthrough tables are allowed when you
+pass a `connection`: leaving real tables to resolve against it is a supported
+workflow. With no
 `connection`, the query runs on an empty in-memory DuckDB database where no
 real table exists, so a table with no mock raises `PassthroughError` before
 anything runs.
