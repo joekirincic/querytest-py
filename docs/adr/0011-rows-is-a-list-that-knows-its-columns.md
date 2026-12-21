@@ -80,7 +80,10 @@ never uses them should not pay for importing them.
   the row values with its `dtypes` entry; with none, an integer column with a
   `NULL` is pandas' nullable `Int64` (or `UInt64`, or Python ints in an
   `object` column) rather than `float64`. `DECIMAL` values stay exact
-  `Decimal` objects in pandas.
+  `Decimal` objects in pandas. A `dtypes` entry is the caller's choice and
+  pandas' rules apply to it: `"int64"` raises for a `NULL`, which querytest
+  turns into a message naming the column, but `"bool"` makes a `NULL`
+  `False` without a word.
 - **Supported library versions are a documented floor, not a dependency.**
   pandas 2.1, numpy 1.26 and polars 1.22 or later; CI runs the tests on
   pandas 2.1, numpy 1.26 and polars 1.22 as well as the latest. querytest
@@ -95,6 +98,13 @@ never uses them should not pay for importing them.
 - The R package's `run_mocked()` returns a data frame, which has column
   names with no rows; `Rows` gives Python's list of dicts the same
   information, without changing what a Python result is.
+- A DataFrame is read through its records, so its dtypes are not: a pandas
+  integer column with a missing value is `float64`, and so a `DOUBLE` in a
+  mock, and a float32 value is its exact float64 widening
+  (`1.100000023841858` for `1.1`), where `np.float32(1.1)` in a list of rows
+  is `1.1`. An empty DataFrame as a mock has no records to take columns
+  from, and needs `mock_table` types as an empty list does; as `expected`,
+  its column names are compared.
 - A library that names its frame class `DataFrame` inside a `pandas` or
   `polars` package is taken for that library's frame. Other frame libraries
   (modin, dask, a polars `LazyFrame`) are not DataFrames to querytest; convert
