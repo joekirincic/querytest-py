@@ -5,7 +5,7 @@ import warnings
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot
 from sqlglot import exp
@@ -61,6 +61,10 @@ from .errors import (
 )
 from .matching import normalize_key, normalize_table, normalize_table_parts
 from .types import QueryTestType, SchemaType
+
+if TYPE_CHECKING:  # type hints only; querytest never imports either library
+    import pandas as pd
+    import polars as pl
 
 # A mock with this many rows or more draws a `LargeMockWarning` when rendered.
 LARGE_MOCK_ROWS = 100_000
@@ -639,7 +643,7 @@ def _normalize_keys[V](
 
 def analyze(
     sql: str,
-    mocks: Mapping[str, Sequence[Mapping[str, object]]],
+    mocks: Mapping[str, Sequence[Mapping[str, object]] | pd.DataFrame | pl.DataFrame],
     source_dialect: str | None = None,
     schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
 ) -> RewritePlan:
@@ -656,7 +660,8 @@ def analyze(
         One SQL statement, in `source_dialect`.
     mocks
         Rows for each table to replace, keyed by the table's name as the query
-        writes it, such as ``"analytics.events"``.
+        writes it, such as ``"analytics.events"``: a list of row dicts, or a
+        pandas or polars DataFrame, as for `run_mocked`.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
@@ -680,9 +685,11 @@ def analyze(
         If `sql` isn't a string or `source_dialect` isn't a dialect name; the
         message suggests the nearest names.
     InvalidMocksError
-        If `mocks` isn't a mapping of table names to sequences of rows.
+        If `mocks` isn't a mapping of table names to sequences of rows or
+        DataFrames.
     MockShapeError
-        If a row's column name isn't a non-empty string.
+        If a row's column name isn't a non-empty string, or a pandas
+        DataFrame's column names repeat.
     InvalidSchemasError
         If `schemas` isn't a mapping of table names to column types.
     SchemaTypeError
@@ -699,13 +706,14 @@ def analyze(
         ``UPDATE`` or other statement that isn't a ``SELECT``.
     """
     check_sql(sql, mocks)
-    check_mocks(mocks)
+    # DataFrames become rows here; everything after sees only row dicts.
+    rows = check_mocks(mocks)
     check_schemas(schemas)
     source_dialect = resolve_source_dialect(source_dialect)
     check_dialect(source_dialect, "source_dialect")
     schemas = schemas or {}
 
-    norm_mocks, mock_labels = _normalize_keys(mocks, source_dialect, "mocks")
+    norm_mocks, mock_labels = _normalize_keys(rows, source_dialect, "mocks")
     norm_raw_schemas, schema_labels = _normalize_keys(
         schemas, source_dialect, "schemas"
     )

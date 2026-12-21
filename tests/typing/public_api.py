@@ -7,11 +7,15 @@ accepting these ordinary calls, or stop giving their results a useful type.
 from collections.abc import Mapping, Sequence
 from typing import Any, TypedDict, assert_type
 
+import pandas as pd
+import polars as pl
+
 from querytest import (
     QueryTestType,
     RewritePlan,
     SchemaType,
     analyze,
+    assert_query_result,
     render_mocked,
     run_mocked,
 )
@@ -39,3 +43,13 @@ def check() -> None:
     plan = analyze("SELECT id FROM orders", READ_ONLY, source_dialect="postgres")
     assert_type(plan, RewritePlan)
     assert_type(plan.to_sql("duckdb"), str)
+
+
+def check_data_frames() -> None:
+    # DataFrames go in as mocks and as `expected`.
+    run_mocked("SELECT id FROM orders", {"orders": pd.DataFrame()}, "postgres")
+    plan = analyze("SELECT id FROM orders", {"orders": pl.DataFrame()}, "postgres")
+    assert_type(plan, RewritePlan)
+    assert_query_result(
+        "SELECT id FROM orders", {"orders": ORDERS}, pl.DataFrame(), "postgres"
+    )

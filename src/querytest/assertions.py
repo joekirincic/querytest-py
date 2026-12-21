@@ -13,13 +13,20 @@ import math
 import sys
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from ._engines import reads_percent
+from ._frames import frame_rows
 from ._options import resolve_source_dialect
+from ._validate import columns_hint
 from .api import _run_target, run_mocked
+from .errors import InvalidArgumentError
 from .plan import analyze
 from .types import SchemaType
+
+if TYPE_CHECKING:  # type hints only; querytest never imports either library
+    import pandas as pd
+    import polars as pl
 
 # Floats compare within this relative tolerance, as testthat's do in R.
 _TOLERANCE = math.sqrt(sys.float_info.epsilon)
@@ -31,8 +38,8 @@ _MAX_ROW_DIFFS = 10
 
 def assert_query_result(
     sql: str,
-    mocks: Mapping[str, Sequence[Mapping[str, object]]],
-    expected: Sequence[Mapping[str, object]],
+    mocks: Mapping[str, Sequence[Mapping[str, object]] | pd.DataFrame | pl.DataFrame],
+    expected: Sequence[Mapping[str, object]] | pd.DataFrame | pl.DataFrame,
     source_dialect: str | None = None,
     *,
     schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
@@ -73,9 +80,14 @@ def assert_query_result(
     sql
         One SQL statement, in `source_dialect`.
     mocks
-        Rows for each table to replace, as for `run_mocked`.
+        Rows for each table to replace, as for `run_mocked`: a list of row
+        dicts or a pandas or polars DataFrame.
     expected
-        The rows you expect, each a mapping of column names to values.
+        The rows you expect: a list of rows, each a mapping of column names
+        to values, or a pandas or polars DataFrame. In a pandas DataFrame, a
+        missing value (``NaN``, ``NaT``, ``pd.NA``) is ``NULL``, so it
+        matches ``None`` in the query's rows, and a numpy value is its Python
+        equivalent.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
@@ -113,8 +125,9 @@ def assert_query_result(
     ------
     AssertionError
         If the rows differ from `expected`.
-    TypeError
-        If `expected` is not a sequence of mappings.
+    InvalidArgumentError
+        If `expected` is neither a sequence of mappings nor a DataFrame. It is
+        also a `TypeError`, which this raised before.
     """
     __tracebackhide__ = True  # pytest: show the caller's line, not this one
     expected_rows = _check_expected(expected)
@@ -163,7 +176,14 @@ def assert_query_result(
     raise AssertionError("\n\n".join(parts))
 
 
-def _check_expected(expected: object) -> list[Mapping[str, object]]:
+def _check_expected(expected: object) -> Sequence[Mapping[str, object]]:
+    """`expected` as a list of rows: a pandas or polars DataFrame converted
+    as a mock is, so that a pandas missing value is None."""
+    frame = frame_rows(
+        expected, "`expected`", lambda m: InvalidArgumentError(m, argument="expected")
+    )
+    if frame is not None:
+        return frame
     hint = ""
     if isinstance(expected, str):
         hint = (
@@ -171,14 +191,18 @@ def _check_expected(expected: object) -> list[Mapping[str, object]]:
             f"dialect, pass it as `source_dialect={expected!r}`."
         )
     elif isinstance(expected, Mapping):
-        hint = " For a single row, wrap it in a list: `[row]`."
+        hint = (
+            columns_hint(expected) or " For a single row, wrap it in a list: `[row]`."
+        )
     elif isinstance(expected, Sequence) and all(
         isinstance(row, Mapping) for row in expected
     ):
         return list(cast(Sequence[Mapping[str, object]], expected))
-    raise TypeError(
+    raise InvalidArgumentError(
         "`expected` must be a sequence of rows, each a mapping of column names "
-        f"to values, not {type(expected).__name__}.{hint}"
+        f"to values, or a pandas or polars DataFrame, not "
+        f"{type(expected).__name__}.{hint}",
+        argument="expected",
     )
 
 
@@ -302,7 +326,7 @@ def _diff(
 
 def _rendered_for_failure(
     sql: str,
-    mocks: Mapping[str, Sequence[Mapping[str, object]]],
+    mocks: Mapping[str, Sequence[Mapping[str, object]] | pd.DataFrame | pl.DataFrame],
     source_dialect: str,
     schemas: Mapping[str, Mapping[str, SchemaType]] | None,
     select_cte: str | None,

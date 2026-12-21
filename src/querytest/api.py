@@ -4,7 +4,7 @@ import logging
 import os
 import warnings
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlglot.dialects.dialect import Dialect
 
@@ -28,6 +28,10 @@ from .execute import connect as _connect
 from .execute import run as _run
 from .plan import RewritePlan, analyze
 from .types import SchemaType
+
+if TYPE_CHECKING:  # type hints only; querytest never imports either library
+    import pandas as pd
+    import polars as pl
 
 _log = logging.getLogger("querytest")
 
@@ -137,7 +141,7 @@ def _warn_translation_gaps(
 
 def render_mocked(
     sql: str,
-    mocks: Mapping[str, Sequence[Mapping[str, object]]],
+    mocks: Mapping[str, Sequence[Mapping[str, object]] | pd.DataFrame | pl.DataFrame],
     source_dialect: str | None = None,
     *,
     schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
@@ -159,8 +163,11 @@ def render_mocked(
         One SQL statement, in `source_dialect`.
     mocks
         Rows for each table to replace, keyed by the table's name as the query
-        writes it, such as ``"analytics.events"``. A row maps column names to
-        Python values, and every row of one mock has the same keys.
+        writes it, such as ``"analytics.events"``: a list of rows, each a dict
+        mapping column names to Python values, with the same keys in every
+        row of one mock; or a pandas or polars DataFrame. In a pandas
+        DataFrame, a missing value (``NaN``, ``NaT``, ``pd.NA``) is ``NULL``
+        and a numpy value is its Python equivalent; the index is left out.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
@@ -204,7 +211,7 @@ def render_mocked(
 
 def run_mocked(
     sql: str,
-    mocks: Mapping[str, Sequence[Mapping[str, object]]],
+    mocks: Mapping[str, Sequence[Mapping[str, object]] | pd.DataFrame | pl.DataFrame],
     source_dialect: str | None = None,
     *,
     schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
@@ -241,8 +248,11 @@ def run_mocked(
         One SQL statement, in `source_dialect`.
     mocks
         Rows for each table to replace, keyed by the table's name as the query
-        writes it, such as ``"analytics.events"``. A row maps column names to
-        Python values, and every row of one mock has the same keys.
+        writes it, such as ``"analytics.events"``: a list of rows, each a dict
+        mapping column names to Python values, with the same keys in every
+        row of one mock; or a pandas or polars DataFrame. In a pandas
+        DataFrame, a missing value (``NaN``, ``NaT``, ``pd.NA``) is ``NULL``
+        and a numpy value is its Python equivalent; the index is left out.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
