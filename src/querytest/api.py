@@ -16,6 +16,7 @@ from ._removed import no_schemas
 from ._suggest import describe_mock_suggestions
 from .errors import (
     PassthroughError,
+    QuerytestError,
     TranslationGapWarning,
     UnfaithfulTranslationError,
     UnmockedTableError,
@@ -333,6 +334,11 @@ def run_mocked(
     ExecutionError
         If the database rejects the rewritten query. It carries the SQL as
         `sql` and the driver's exception as ``__cause__``.
+    InvalidArgumentError
+        If the query returns two columns of the same name, such as the
+        ``id`` of each table in ``SELECT *`` of a join: a row dict would
+        keep only one of them. The message names them; alias them with
+        ``AS``.
     ModuleNotFoundError
         With no `connection`, if DuckDB isn't installed.
 
@@ -381,6 +387,8 @@ def run_mocked(
     _log.debug("run_mocked SQL (%s):\n%s", target, sql_out)
     try:
         return _run(sql_out, conn, params)
+    except QuerytestError:
+        raise  # querytest's own, about the result: not the database's error
     except Exception as e:
         info = ExecutionInfo(
             mock_columns=plan._mock_columns(),

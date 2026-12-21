@@ -145,7 +145,8 @@ def assert_query_result(
         If `expected` is neither a sequence of mappings nor a DataFrame
         (it is also a `TypeError`, which this raised before), or holds a
         numpy array. Also if given `schemas`, which was removed: the message
-        says how to write it with `mock_table`.
+        says how to write it with `mock_table`. Also if the query returns two
+        columns of the same name, as for `run_mocked`.
     """
     __tracebackhide__ = True  # pytest: show the caller's line, not this one
     expected_rows = _check_expected(expected)

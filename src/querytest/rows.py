@@ -100,8 +100,9 @@ class Rows(list[dict[str, Any]]):
 
     columns: tuple[str, ...]
     """The column names, in the order the query returns them, also when there
-    are no rows. For a query that returns two columns of the same name, the
-    name is listed once, as each row dict holds it once."""
+    are no rows. They are unique: `run_mocked` raises `InvalidArgumentError`
+    for a query that returns two columns of the same name, which a row dict
+    could not both hold."""
 
     def __init__(
         self,

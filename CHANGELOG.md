@@ -58,6 +58,13 @@ break).
   fails now: write the expected value as a float (`30.0`) to keep the
   tolerance. Float against float, and float against decimal, are unchanged.
   (#110)
+- **A query that returns two columns of the same name raises
+  `InvalidArgumentError`** (`argument="sql"`) from `run_mocked` and
+  `assert_query_result`, on any connection, naming the repeated names. Each
+  row is a dict, which held only the last of the values, so `SELECT * FROM
+  orders o JOIN users u ON o.user_id = u.id` returned one `id` (the user's),
+  and `SELECT a AS x, b AS x` returned `[{"x": b}]`, which an `expected` of
+  that one column passed. Give each column its own name with `AS`. (#110)
 
 ### Changed
 

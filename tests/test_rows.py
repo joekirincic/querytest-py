@@ -91,11 +91,52 @@ def test_a_sqlite_result_carries_its_columns(conn: sqlite3.Connection) -> None:
     assert list(empty.to_pandas().columns) == ["id", "name"]
 
 
-def test_a_name_returned_twice_is_one_column() -> None:
-    # The row dict holds it once, so the columns do too.
-    rows = run_mocked("SELECT 1 AS a, 2 AS b, 3 AS a", {}, "duckdb")
-    assert rows == [{"a": 3, "b": 2}]
-    assert rows.columns == ("a", "b")
+def test_a_name_returned_twice_is_refused() -> None:
+    # A row dict would hold one of the two values, and a test could pass on
+    # it (#110).
+    with pytest.raises(
+        InvalidArgumentError, match="more than one column with the same name: `a`\\."
+    ) as info:
+        run_mocked("SELECT 1 AS a, 2 AS b, 3 AS a", {}, "duckdb")
+    assert info.value.argument == "sql"
+    assert "with `AS`" in str(info.value)
+    assert "columns are `a`, `b`, `a`." in str(info.value)
+
+
+def test_select_star_of_a_join_with_a_shared_name_is_refused() -> None:
+    mocks = {
+        "orders": [{"id": 100, "user_id": 1, "amount": 5}],
+        "users": [{"id": 1, "name": "ann"}],
+    }
+    sql = "SELECT * FROM orders o JOIN users u ON o.user_id = u.id"
+    for check in (
+        lambda: run_mocked(sql, mocks, "postgres"),
+        lambda: assert_query_result(
+            sql,
+            mocks,
+            [{"id": 1, "user_id": 1, "amount": 5, "name": "ann"}],
+            "postgres",
+        ),
+    ):
+        with pytest.raises(InvalidArgumentError, match="the same name: `id`\\."):
+            check()
+
+
+def test_a_name_returned_twice_on_a_dbapi_connection_is_refused(
+    conn: sqlite3.Connection,
+) -> None:
+    with pytest.raises(InvalidArgumentError, match="the same name: `x`\\."):
+        run_mocked(
+            "SELECT a AS x, b AS x FROM t",
+            {"t": [{"a": 1, "b": 2}]},
+            "sqlite",
+            connection=conn,
+        )
+
+
+def test_names_that_differ_in_case_are_two_columns() -> None:
+    rows = run_mocked('SELECT 1 AS "X", 2 AS "x"', {}, "duckdb")
+    assert rows == [{"X": 1, "x": 2}] and rows.columns == ("X", "x")
 
 
 @pytest.mark.parametrize(
