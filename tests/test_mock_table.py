@@ -19,6 +19,7 @@ import querytest
 from querytest import (
     InvalidArgumentError,
     InvalidMocksError,
+    InvalidSchemasError,
     MissingSchemaError,
     MockShapeError,
     MockTable,
@@ -247,6 +248,19 @@ def test_the_row_key_spelling_is_the_column_name() -> None:
         # A name that can't be bare is quoted, so its case is kept.
         ("postgres", "order id", "Order Id", False),
         ("postgres", "order id", "order id", True),
+        # The MySQL family resolves column names case-insensitively, quoted
+        # or not, though sqlglot folds its identifiers as case-sensitive.
+        ("mysql", "amount", "AMOUNT", True),
+        ("mysql", "amount", '"AMOUNT"', True),
+        ("mysql", "Amount", "aMOUNT", True),
+        ("doris", "amount", "Amount", True),
+        ("starrocks", "amount", "AMOUNT", True),
+        ("singlestore", "amount", "AMOUNT", True),
+        # ClickHouse and Fabric resolve column names by exact case.
+        ("clickhouse", "amount", "AMOUNT", False),
+        ("clickhouse", "Amount", "Amount", True),
+        ("fabric", "amount", "AMOUNT", False),
+        ("fabric", "amount", "amount", True),
     ],
 )
 def test_types_names_match_as_the_dialect_resolves_identifiers(
@@ -254,14 +268,79 @@ def test_types_names_match_as_the_dialect_resolves_identifiers(
 ) -> None:
     plan = analyze(
         "SELECT * FROM t",
-        {"t": mock_table([{row_key: 1, "other": 2}], types={type_name: "BIGINT"})},
+        {
+            "t": mock_table(
+                [{row_key: 1, "other": 2}],
+                types={type_name: "DECIMAL(10, 3)", "other": "BIGINT"},
+            )
+        },
         dialect,
     )
+    # Rendered, so the type is seen to apply or not, not only reported.
+    sql = plan.to_sql("duckdb")
+    assert "CAST(2 AS BIGINT)" in sql
     if matches:
-        assert "CAST(1 AS BIGINT)" in plan.to_sql()
+        assert "CAST(1 AS DECIMAL(10, 3))" in sql
         assert dict(plan.ignored_types) == {}
     else:
+        assert "DECIMAL(10, 3)" not in sql
         assert list(plan.ignored_types.values()) == [(type_name,)]
+
+
+# --- The MySQL family's column names (review of #109) -------------------------
+
+
+@pytest.mark.parametrize("dialect", ["mysql", "doris", "starrocks", "singlestore"])
+def test_mysql_family_types_match_columns_in_any_case(dialect: str) -> None:
+    # A `types` name differing only in case was ignored, and an all-upper
+    # registry raised a false "names none of its columns".
+    rows = [{"id": 1, "amount": "1.50"}]
+    for types in (
+        {"id": "INT", "AMOUNT": "DECIMAL(12,2)"},
+        {"ID": "INT", "AMOUNT": "DECIMAL(12,2)"},
+    ):
+        mocks = {"t": mock_table(rows, types=types)}
+        assert run_mocked("SELECT AMOUNT FROM t", mocks, dialect) == [
+            {"amount": Decimal("1.50")}
+        ]
+        assert dict(analyze("SELECT AMOUNT FROM t", mocks, dialect).ignored_types) == {}
+
+
+def test_mysql_types_names_differing_in_case_are_one_column() -> None:
+    with pytest.raises(InvalidSchemasError, match="are the same column in mysql"):
+        analyze(
+            "SELECT * FROM t",
+            {"t": mock_table([{"a": 1}], types={"a": "INT", "A": "BIGINT"})},
+            "mysql",
+        )
+
+
+def test_mysql_table_names_keep_sqlglot_folding() -> None:
+    # Only column names are folded differently: table keys are as before.
+    plan = analyze("SELECT * FROM Orders", {"orders": [{"a": 1}]}, "mysql")
+    assert plan.unused_mocks == frozenset({"orders"})
+    assert plan.passthrough == frozenset({"Orders"})
+
+
+# --- Row keys that resolve to one column ----------------------------------------
+
+
+def test_a_type_goes_to_the_row_key_spelled_like_it() -> None:
+    # Degenerate rows: `id` and `ID` are one column on Postgres. The type
+    # applies to the key written as it is, and the other is inferred, as
+    # before #109's matching.
+    rows = run_mocked(
+        "SELECT * FROM t",
+        {"t": mock_table([{"id": 1, "ID": None}], types={"ID": "TEXT"})},
+        "postgres",
+    )
+    assert rows == [{"id": 1, "ID_1": None}]
+    sql = render_mocked(
+        "SELECT * FROM t",
+        {"t": mock_table([{"id": 1, "ID": None}], types={"ID": "TEXT"})},
+        "postgres",
+    )
+    assert "1 AS id, CAST(NULL AS TEXT) AS ID" in sql
 
 
 def test_folding_matches_what_the_query_reads() -> None:
@@ -387,6 +466,31 @@ def test_mock_table_values_compare_print_pickle_and_copy() -> None:
         assert other == table and isinstance(other, MockTable)
 
 
+def test_equal_mock_tables_have_their_columns_in_the_same_order() -> None:
+    # `SELECT *` renders the columns in order, so order is part of the value.
+    assert mock_table([{"a": 1, "b": 2}]) != mock_table([{"b": 2, "a": 1}])
+    assert mock_table([], types={"a": "INT", "b": "INT"}) != mock_table(
+        [], types={"b": "INT", "a": "INT"}
+    )
+    assert mock_table([{"a": 1}], types={"a": "INT", "z": "INT"}) != mock_table(
+        [{"a": 1}], types={"z": "INT", "a": "INT"}
+    )
+
+
+def test_nested_values_are_copied_too() -> None:
+    rows: list[dict[str, Any]] = [{"a": [1, 2], "b": {"x": 1}, "c": ([1],)}]
+    types = {"a": "INT[]", "b": "STRUCT(x INT)", "c": "INT[][]"}
+    table = mock_table(rows, types=types)
+    before = render_mocked("SELECT * FROM t", {"t": table}, "duckdb")
+
+    rows[0]["a"].append(3)
+    rows[0]["b"]["x"] = 2
+    rows[0]["c"][0].append(2)
+
+    assert dict(table.rows[0]) == {"a": [1, 2], "b": {"x": 1}, "c": ([1],)}
+    assert render_mocked("SELECT * FROM t", {"t": table}, "duckdb") == before
+
+
 @pytest.mark.parametrize("types", [None, {}])
 def test_no_types_is_the_same_as_plain_rows(types: Any) -> None:
     table = mock_table([{"a": 1}], types=types)
@@ -422,12 +526,43 @@ def test_mock_table_checks_its_rows(
     assert "the rows given to mock_table" in str(excinfo.value)
 
 
-def test_a_bad_type_in_an_ignored_entry_still_raises() -> None:
-    # The entry is ignored because the rows lack its column, but a type that
-    # isn't a type is a mistake in the registry, and says so.
-    table = mock_table([{"a": 1}], types={"a": "INT", "b": "NOT A TYPE"})
-    with pytest.raises(SchemaTypeError, match="column 'b'"):
-        analyze("SELECT * FROM t", {"t": table}, "postgres")
+@pytest.mark.parametrize("type_", ["tsvector", "my_enum", "public.mood", "NOT A TYPE"])
+def test_a_type_querytest_cannot_read_in_an_ignored_entry_does_no_harm(
+    type_: str,
+) -> None:
+    # Enums and extension types are real column types sqlglot can't read.
+    # Only the entries that apply are parsed, so one such column doesn't
+    # make the table's whole registry entry unusable.
+    table = mock_table([{"a": 1}], types={"a": "INT", "other": type_})
+    plan = analyze("SELECT a FROM t", {"t": table}, "postgres")
+    assert "CAST(1 AS INT) AS a" in plan.to_sql()
+    assert dict(plan.ignored_types) == {"t": ("other",)}
+    assert run_mocked("SELECT a FROM t", {"t": table}, "postgres") == [{"a": 1}]
+
+
+def test_a_type_querytest_cannot_read_raises_when_it_applies() -> None:
+    table = mock_table([{"a": 1, "mood": "ok"}], types={"a": "INT", "MOOD": "my_enum"})
+    with pytest.raises(SchemaTypeError) as excinfo:
+        analyze("SELECT a FROM t", {"t": table}, "postgres")
+    assert str(excinfo.value) == (
+        "mock table 't', `types` column 'MOOD': 'my_enum' is not a SQL type "
+        "querytest can read in the postgres dialect. Give a QueryTestType member "
+        "or a type string such as 'DECIMAL(18, 2)', or leave 'MOOD' out of the "
+        "rows if the query doesn't read it."
+    )
+    assert (excinfo.value.key, excinfo.value.column) == ("t", "MOOD")
+
+
+def test_an_empty_mock_says_why_every_type_must_be_readable() -> None:
+    # With no rows every `types` entry is a column, so each must be read.
+    table = mock_table([], types={"a": "INT", "mood": "my_enum"})
+    with pytest.raises(SchemaTypeError) as excinfo:
+        analyze("SELECT a FROM t", {"t": table}, "postgres")
+    assert str(excinfo.value).endswith(
+        "The mock has no rows, so every `types` entry is one of its columns and "
+        "needs a type querytest can write: give the mock rows, or leave 'mood' "
+        "out of its `types`."
+    )
 
 
 def test_an_ignored_type_makes_no_translation_gap() -> None:
@@ -509,7 +644,7 @@ def test_the_message_names_the_tables_to_wrap() -> None:
         "mock_table(rows, types={'amount': 'DECIMAL(12, 2)'})}` where you wrote "
         "`mocks={'orders': rows}, schemas={'orders': {'amount': "
         "'DECIMAL(12, 2)'}}`, importing mock_table from querytest. Here, that is "
-        "the mock of 'sales.orders': wrap each in mock_table, with its `schemas` "
+        "the mock of 'sales.orders': wrap it in mock_table, with its `schemas` "
         "entry as `types`. A dict of types for many tables is looked up per "
         "mock: `mock_table(rows, types=registry['orders'])`."
     )

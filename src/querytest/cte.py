@@ -408,9 +408,9 @@ def resolve_mock(
             )
             raise MissingSchemaError(
                 f"mock table {name!r} column {col!r} is all NULL, so querytest "
-                "cannot tell its type. Give it one with mock_table, for "
-                f"example `{{{name!r}: mock_table(rows, types={{{col!r}: "
-                "'<TYPE>'})}`." + hint
+                "cannot tell its type. Give it one in the mock's `types` "
+                "(added to any it already has), for example "
+                f"`{{{name!r}: mock_table(rows, types={{{col!r}: '<TYPE>'}})}}`." + hint
             )
 
     return [

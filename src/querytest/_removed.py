@@ -33,8 +33,9 @@ def schemas_removed(
         shown = ", ".join(tables[:5]) + (
             f" and {len(tables) - 5} more" if len(tables) > 5 else ""
         )
+        it = "it" if len(tables) == 1 else "each"
         here = (
-            f" Here, that is the mock of {shown}: wrap each in mock_table, with "
+            f" Here, that is the mock of {shown}: wrap {it} in mock_table, with "
             "its `schemas` entry as `types`."
         )
     return InvalidArgumentError(

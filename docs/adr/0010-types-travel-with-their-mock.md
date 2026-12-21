@@ -34,14 +34,32 @@ a translation gap for a type on a table the test never mocked.
   the rows lack is ignored, so a whole registry entry for a table can be
   passed for a mock with a few of its columns. With no rows, every entry is a
   column: an empty table has nothing else to take its columns from.
-- **A `types` name matches a column as the source dialect resolves
-  identifiers**, by the rule mock keys follow to match tables: each name is
-  read as a mock column name is emitted (bare when it can be, quoted when it
-  can't or when written in double quotes) and folded by the dialect. An
-  upper-case registry copied from Snowflake types lower-case rows, and on
-  Postgres a quoted `"Amount"` stays distinct from `amount`, as it would in
-  the query. The row key's spelling is the column's name. Two `types` names
-  that resolve to one column raise `InvalidSchemasError`.
+- **A `types` name matches a column when the query would resolve both to
+  the same column.** Each name is read as a mock column name is emitted
+  (bare when it can be, quoted when it can't or when written in double
+  quotes) and folded as the source dialect folds column names. That is
+  sqlglot's identifier folding, the rule mock keys follow to match tables,
+  with one exception: sqlglot folds the MySQL family (MySQL, Doris,
+  StarRocks, SingleStore) as case-sensitive, because their table names can
+  be, while their column names are case-insensitive on every server, quoted
+  or not (MySQL's and StarRocks' and SingleStore's documentation; Doris's
+  catalog looks columns up case-insensitively). querytest folds those column
+  names to lower case. ClickHouse and Fabric stay case-sensitive, as their
+  column names are. An upper-case registry copied from Snowflake types
+  lower-case rows, and on Postgres a quoted `"Amount"` stays distinct from
+  `amount`, as it would in the query. The row key's spelling is the
+  column's name. A name applies to at most one column and a column takes at
+  most one name, the one written the same way first, so of degenerate rows
+  holding both `id` and `ID` on Postgres, a type for `ID` goes to `ID`. Two
+  `types` names that resolve to one column raise `InvalidSchemasError`.
+- **Only the entries that apply are read as types.** Matching comes first,
+  and then only the matched entries are parsed (all of them for a mock with
+  no rows). A registry entry may name a column whose type querytest can't
+  read, such as a Postgres enum or `tsvector`; failing on it would make the
+  table's whole entry unusable for every test of that table. When such an
+  entry applies, `SchemaTypeError` names the column and says to leave it out
+  of the rows, or, for a mock with no rows, to give rows or leave it out of
+  `types`.
 - **Three safeguards, and no more.** `types` that names none of the columns
   of the rows raises `MockShapeError`, since a correct registry entry always
   overlaps the rows. An all-`NULL` column's `MissingSchemaError` suggests an
@@ -72,8 +90,8 @@ a translation gap for a type on a table the test never mocked.
   now in a mock's `types`. `mock_table` raises it for a value that is
   neither a `QueryTestType` member nor a non-blank string, before the mock
   has a key, so `key` is None. `analyze` raises it for a string that is not a
-  type in the source dialect, with `key` set to the mock key as written. A bad
-  type in an ignored entry still raises: it is a mistake in the registry.
+  type in the source dialect, with `key` set to the mock key as written, but
+  only for an entry that applies: an ignored entry is never parsed.
 - `InvalidSchemasError` is no longer raised for a `schemas` container of the
   wrong shape, which is gone. It remains the base class of `SchemaTypeError`,
   as R gives a schema type error both classes, and is raised itself when two

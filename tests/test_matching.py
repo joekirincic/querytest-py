@@ -110,6 +110,17 @@ def test_normalize_key_error_attributes() -> None:
         ("Amount", "duckdb, normalization_strategy = case_sensitive", "Amount"),
         ("order id", "postgres", "order id"),
         ('"a""b"', "postgres", 'a"b'),
+        # Column names in the MySQL family are case-insensitive, quoted or
+        # not, though sqlglot folds its identifiers as case-sensitive.
+        ("Amount", "mysql", "amount"),
+        ('"Amount"', "mysql", "amount"),
+        ("AMOUNT", "doris", "amount"),
+        ("AMOUNT", "starrocks", "amount"),
+        ("AMOUNT", "singlestore", "amount"),
+        ("Amount", "mysql, normalization_strategy = case_sensitive", "amount"),
+        # ClickHouse and Fabric keep the case.
+        ("Amount", "clickhouse", "Amount"),
+        ("Amount", "fabric", "Amount"),
     ],
 )
 def test_normalize_column(name: str, dialect: str, expected: str) -> None:

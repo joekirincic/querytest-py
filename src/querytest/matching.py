@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import functools
+
 import sqlglot
 from sqlglot import exp
+from sqlglot.dialects.dialect import Dialect
+from sqlglot.dialects.mysql import MySQL
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
 from .errors import MockKeyError
@@ -57,18 +61,51 @@ def mock_column_identifier(name: str) -> exp.Identifier:
 
 def normalize_column(name: str, dialect: str) -> str:
     """The name the mock column `name` resolves to in `dialect`: folded as the
-    dialect folds an identifier, honoring quoting, as `normalize_key` folds
-    each part of a table name.
+    dialect folds a column name, honoring quoting where the dialect does.
 
     A column of a mock's `types` matches a column of its rows when the two
     give the same name, which is when the query would resolve both names to
     the same column: on Postgres `Amount` and `amount` match, on Snowflake
-    `AMOUNT` and `amount`, but a quoted `'"Amount"'` matches only `Amount`
-    on either.
+    `AMOUNT` and `amount`; a quoted `'"Amount"'` matches only `Amount` on
+    either, but matches `amount` on DuckDB, which folds quoted names too.
+
+    This is `normalize_key`'s folding, from sqlglot, with one exception: the
+    MySQL family (MySQL, Doris, StarRocks, SingleStore). sqlglot treats its
+    identifiers as case-sensitive because table names can be, depending on
+    the server; column names are case-insensitive on every server, quoted or
+    not, so they are folded to lower case here (see `_case_insensitive_columns`).
     """
     ident = mock_column_identifier(name)
+    if _case_insensitive_columns(dialect):
+        return ident.name.lower()
     normalize_identifiers(ident, dialect=dialect)
     return ident.name
+
+
+@functools.lru_cache(maxsize=64)
+def _case_insensitive_columns(dialect: str) -> bool:
+    """Whether `dialect` resolves column names case-insensitively although
+    sqlglot folds its identifiers as case-sensitive.
+
+    The MySQL family: sqlglot's MySQL dialect and its subclasses Doris,
+    StarRocks and SingleStore. Column names are case-insensitive in each,
+    whatever the setting that governs table names:
+
+    - MySQL: "column, index, stored routine, event, and resource group names
+      are not case-sensitive on any platform" (Reference Manual, Identifier
+      Case Sensitivity).
+    - StarRocks: column names (and aliases) are not case-sensitive (System
+      limits page).
+    - SingleStore: column names are not subject to
+      `table_name_case_sensitivity` (Database Object Case-Sensitivity page).
+    - Doris: the catalog looks columns up case-insensitively (its frontend's
+      `Table.nameToColumn` is a `CASE_INSENSITIVE_ORDER` map).
+
+    ClickHouse and Fabric stay case-sensitive, as sqlglot has them: both
+    resolve column names by exact case (Fabric under its default
+    `Latin1_General_100_BIN2_UTF8` collation).
+    """
+    return isinstance(Dialect.get_or_raise(dialect), MySQL)
 
 
 # The only parts a table-name key may carry: no alias, sample, joins, etc.

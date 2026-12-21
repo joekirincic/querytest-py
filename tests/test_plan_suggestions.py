@@ -177,7 +177,8 @@ def test_a_misspelled_types_column_is_suggested_in_missing_schema_error() -> Non
 
     assert str(excinfo.value) == (
         "mock table 'orders' column 'shipped_at' is all NULL, so querytest "
-        "cannot tell its type. Give it one with mock_table, for example "
+        "cannot tell its type. Give it one in the mock's `types` (added to any "
+        "it already has), for example "
         "`{'orders': mock_table(rows, types={'shipped_at': '<TYPE>'})}`. "
         "`types` has `shiped_at`, which matches no column of the rows; is it "
         "this column, misspelled?"

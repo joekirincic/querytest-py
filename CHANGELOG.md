@@ -69,16 +69,22 @@ break).
     columns are ignored, so the types of a whole table can be passed for a
     mock with a few of its columns; a mock with no rows takes every column
     of `types`.
-  - A `types` name matches a column as the source dialect resolves
-    identifiers, the way mock keys match tables: on Snowflake `AMOUNT` types
-    `amount`, and a name in double quotes keeps its case where the dialect
-    does. Two names that are one column raise `InvalidSchemasError`.
+  - A `types` name matches a column when the query would resolve both to
+    the same column, as the source dialect folds column names: on Snowflake
+    `AMOUNT` types `amount`, on MySQL, Doris, StarRocks and SingleStore any
+    case does, and a name in double quotes keeps its case where the dialect
+    keeps a quoted name's case. Two names that are one column raise
+    `InvalidSchemasError`.
   - `RewritePlan.ignored_types` lists, per mock, the `types` names that
     matched no column, and the printed plan shows them. An all-`NULL`
     column's `MissingSchemaError` suggests an ignored name a few edits away.
-  - A type string that isn't a SQL type raises `SchemaTypeError` from
-    `analyze`, naming the mock key; a value that is neither a string nor a
-    `QueryTestType` member raises it from `mock_table`.
+  - Only the entries that apply are read as types, so an ignored entry may
+    hold a type querytest can't read, such as a Postgres enum. One that
+    applies raises `SchemaTypeError` from `analyze`, naming the mock key; a
+    value that is neither a string nor a `QueryTestType` member raises it
+    from `mock_table`.
+  - A `MockTable` holds a copy of its rows, lists and dicts in cells
+    included, and two are equal only with their columns in the same order.
 - **pandas and polars DataFrames are accepted as mocks and as `expected`**,
   wherever a list of row dicts is. querytest recognises a DataFrame by its
   class's module and converts it with `to_dict("records")` or `to_dicts()`,

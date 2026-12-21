@@ -65,8 +65,9 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
   ignored, so a table's whole entry from one dict of warehouse types can be
   passed: `mock_table(rows, types=WAREHOUSE["sales.orders"])`. A mock with
   no rows takes every column of `types`. Names match columns as the source
-  dialect resolves identifiers (Snowflake `AMOUNT` types `amount`); if none
-  match, `MockShapeError`. `analyze(...).ignored_types` lists what was
+  dialect resolves column names (Snowflake `AMOUNT` types `amount`; MySQL
+  ignores case); if none match, `MockShapeError`. Only matching entries are
+  parsed, so an unreadable type (an enum) elsewhere in the entry is fine. `analyze(...).ignored_types` lists what was
   ignored, so check it for a misspelled name.
 - **Translation gaps.** When a construct may not keep its meaning on the
   engine, `run_mocked` warns with `TranslationGapWarning`;

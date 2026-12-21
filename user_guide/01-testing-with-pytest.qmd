@@ -160,7 +160,9 @@ A mock's rows decide its columns. `typed` passes a table's whole entry, and
 the types of columns the rows leave out are ignored, so each test fills in
 only the columns its query reads. A mock with no rows has nothing else to
 take its columns from, so `typed("shop.refunds", [])` has every column in
-`TABLES`. Two mistakes are caught: names that match none of a mock's columns
+`TABLES`. Only the entries a mock uses are read as types, so an entry for
+another column may hold a type querytest can't read, such as a Postgres enum.
+Two mistakes are caught: names that match none of a mock's columns
 raise `MockShapeError`, since they are most likely another table's types, and
 an all-`None` column with no type raises `MissingSchemaError`, naming any
 `TABLES` entry spelled nearly like it. A misspelled name for a column that has

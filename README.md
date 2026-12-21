@@ -188,15 +188,20 @@ run_mocked(
 
 A mock with no rows takes its columns from `types`, all of them, since there
 is nothing else to take them from: `typed("sales.orders", [])` is the whole
-table, empty. A `types` name matches a column of the rows as the source
-dialect resolves identifiers, the way mock keys match tables, so a registry
-copied from Snowflake in upper case (`AMOUNT`) types lower-case rows
-(`amount`); a name in double quotes (`'"Amount"'`) is quoted, and keeps its
-case where the dialect does. When none of the names match, `mock_table` was
-most likely given another table's types, and `MockShapeError` says so. A
-misspelled name is ignored like any other, and the column's type is inferred
-from its values; `analyze(...).ignored_types` lists the ignored names for each
-mock, and an all-`None` column's `MissingSchemaError` suggests a near miss.
+table, empty. A `types` name matches a column of the rows when the query
+would resolve both to the same column, as the source dialect folds column
+names: a registry copied from Snowflake in upper case (`AMOUNT`) types
+lower-case rows (`amount`), and on MySQL, whose column names are
+case-insensitive, any case matches. A name in double quotes (`'"Amount"'`) is
+a quoted name, which keeps its case where the dialect keeps a quoted name's
+case (Postgres, Snowflake) and is folded where it doesn't (DuckDB, BigQuery).
+Only the entries that apply are read as types, so an entry for another column
+may hold a type querytest can't read, such as a Postgres enum. When none of the
+names match, `mock_table` was most likely given another table's types, and
+`MockShapeError` says so. A misspelled name is ignored like any other, and the
+column's type is inferred from its values; `analyze(...).ignored_types` lists
+the ignored names for each mock, and an all-`None` column's
+`MissingSchemaError` suggests a near miss.
 
 A mock column name is folded like an unquoted name in the query: on Postgres
 `OrderId` is `orderid`. To mean a case-sensitive, quoted name, write the

@@ -10,6 +10,7 @@ columns the rows lack are ignored (and reported by `RewritePlan.ignored_types`).
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -37,8 +38,10 @@ class MockTable:
 
     `mock_table` makes one; you don't construct it. Use it as a value of
     `mocks` wherever a list of row dicts or a DataFrame goes. A `MockTable`
-    can't be changed: it holds a copy of the rows it was given, so changing
-    the list or DataFrame afterwards does not change the mock.
+    can't be changed: it holds a copy of the rows it was given, lists, dicts,
+    sets and tuples in its cells included, so changing the list or DataFrame
+    afterwards does not change the mock. Two compare equal when their rows,
+    columns and types are the same, in the same order.
     """
 
     __slots__ = ("rows", "types", "_library")
@@ -72,9 +75,10 @@ class MockTable:
         # rows came from, or None, so that their values are read by that
         # frame's rules when the mock is used (`_validate.check_mocks`).
         self = cls.__new__(cls)
-        object.__setattr__(
-            self, "rows", tuple(MappingProxyType(dict(row)) for row in rows)
+        rows = tuple(
+            MappingProxyType({k: _copy_cell(v) for k, v in row.items()}) for row in rows
         )
+        object.__setattr__(self, "rows", rows)
         object.__setattr__(self, "types", MappingProxyType(dict(types)))
         object.__setattr__(self, "_library", library)
         return self
@@ -88,9 +92,12 @@ class MockTable:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, MockTable):
             return NotImplemented
+        # In order: the order of the columns, and of `types` for an empty
+        # mock, is the order of the mock's columns.
         return (
-            self.rows == other.rows
-            and dict(self.types) == dict(other.types)
+            [list(row.items()) for row in self.rows]
+            == [list(row.items()) for row in other.rows]
+            and list(self.types.items()) == list(other.types.items())
             and self._library == other._library
         )
 
@@ -138,11 +145,17 @@ def mock_table(
     types
         Column types, keyed by column name: a type string read in the
         query's `source_dialect`, such as ``"NUMERIC(18, 2)"``, or a
-        `QueryTestType` member. A name matches a column of the rows as the
-        source dialect resolves identifiers, so on Snowflake the type of
-        ``"AMOUNT"`` applies to a column ``"amount"``, and on any dialect a
-        name written with double quotes, ``'"Amount"'``, matches only
-        that case. With no rows, every entry is a column.
+        `QueryTestType` member. A name matches a column of the rows when
+        the query would resolve both to the same column, as the source
+        dialect folds column names: on Snowflake the type of ``"AMOUNT"``
+        applies to a column ``"amount"``, and on MySQL to ``"Amount"`` too.
+        A name written with double quotes, ``'"Amount"'``, is a quoted name:
+        it keeps its case where the dialect keeps a quoted name's case
+        (Postgres, Snowflake), and is folded like any other where it
+        doesn't (DuckDB, BigQuery). With no rows, every entry is a column.
+        Only the entries that apply are read as types, so an entry for
+        another column may hold a type querytest can't read, such as a
+        Postgres enum.
 
     Returns
     -------
@@ -158,7 +171,8 @@ def mock_table(
     SchemaTypeError
         If `types` isn't a mapping, or one of its values isn't a type string
         or a `QueryTestType` member. Whether a string is a SQL type is
-        checked against the source dialect, when the mock is used.
+        checked against the source dialect when the mock is used, for the
+        entries that apply.
 
     Examples
     --------
@@ -181,6 +195,15 @@ def mock_table(
     # a value that can't be in a message (`_validate.check_mocks`).
     checked, library = read_rows(rows, "the rows given to mock_table")
     return MockTable._create(checked, _check_types(types), library)
+
+
+# Cell values that can be changed in place, and may hold others that can.
+_CONTAINERS = (list, dict, set, tuple)
+
+
+def _copy_cell(value: Any) -> Any:
+    """`value`, copied when it is a container that could be changed later."""
+    return copy.deepcopy(value) if isinstance(value, _CONTAINERS) else value
 
 
 def _check_types(types: object) -> dict[str, SchemaType]:
@@ -223,30 +246,39 @@ def _check_types(types: object) -> dict[str, SchemaType]:
     return checked
 
 
-def parse_types(
-    label: str, types: Mapping[str, SchemaType], dialect: str
-) -> dict[str, exp.DataType]:
-    """A mock's `types` (checked by `mock_table`) as ``{column: DataType}``,
-    each type string parsed in `dialect`. One that isn't a SQL type there
-    raises `SchemaTypeError` naming the mock key as written (`label`), the
-    column and the value."""
-    parsed: dict[str, exp.DataType] = {}
-    for column, value in types.items():
-        if isinstance(value, QueryTestType):
-            parsed[column] = exp.DataType(this=value.value)
-            continue
-        try:
-            parsed[column] = exp.DataType.build(value, dialect=dialect)
-        except (sqlglot.errors.SqlglotError, ValueError):
-            raise SchemaTypeError(
-                f"mock table {label!r}, `types` column {column!r}: {value!r} is "
-                "not a SQL type. Give a QueryTestType member or a type string "
-                f"in the {dialect} dialect, such as 'DECIMAL(18, 2)'.",
-                key=label,
-                column=column,
-                value=value,
-            ) from None
-    return parsed
+def _parse_type(
+    label: str, column: str, value: SchemaType, dialect: str, *, empty: bool
+) -> exp.DataType:
+    """`value`, the entry for `column` (its `types` name) of a mock's `types`
+    that applies to a column, as a DataType, a type string parsed in
+    `dialect`. One that isn't a SQL type there raises `SchemaTypeError`
+    naming the mock key as written (`label`), the name and the value.
+    `empty` says the mock has no rows, so that the message can say why the
+    entry applies."""
+    if isinstance(value, QueryTestType):
+        return exp.DataType(this=value.value)
+    try:
+        return exp.DataType.build(value, dialect=dialect)
+    except (sqlglot.errors.SqlglotError, ValueError):
+        if empty:
+            fix = (
+                "The mock has no rows, so every `types` entry is one of its "
+                "columns and needs a type querytest can write: give the mock "
+                f"rows, or leave {column!r} out of its `types`."
+            )
+        else:
+            fix = (
+                "Give a QueryTestType member or a type string such as "
+                f"'DECIMAL(18, 2)', or leave {column!r} out of the rows if "
+                "the query doesn't read it."
+            )
+        raise SchemaTypeError(
+            f"mock table {label!r}, `types` column {column!r}: {value!r} is "
+            f"not a SQL type querytest can read in the {dialect} dialect. " + fix,
+            key=label,
+            column=column,
+            value=value,
+        ) from None
 
 
 class MockTypes(NamedTuple):
@@ -263,33 +295,59 @@ class MockTypes(NamedTuple):
 def match_types(
     label: str,
     rows: Sequence[Mapping[str, Any]],
-    types: Mapping[str, exp.DataType],
+    types: Mapping[str, SchemaType],
     dialect: str,
 ) -> MockTypes:
-    """Match a mock's parsed `types` to the columns of its rows.
+    """Match a mock's `types` (checked by `mock_table`) to the columns of its
+    rows, and parse the entries that apply.
 
-    The rows decide the columns: a `types` name applies to the row column it
-    resolves to in `dialect` (`normalize_column`), and is ignored when it
-    resolves to none. With no rows, every `types` name is a column. Two
-    `types` names that resolve to the same column raise
-    `InvalidSchemasError`, since only one of them could apply.
+    The rows decide the columns. A `types` name applies to the row column
+    written the same way, or else to the row column it resolves to in
+    `dialect` (`normalize_column`), each name to at most one column and each
+    column taking at most one name; a name that applies to none is ignored.
+    With no rows, every `types` name is a column. Only the entries that apply
+    are parsed, so a type querytest can't read (a Postgres enum, say) does no
+    harm in an ignored entry. Two `types` names that resolve to the same
+    column raise `InvalidSchemasError`, since only one of them could apply.
     """
     by_name: dict[str, str] = {}
-    for column in types:
-        name = normalize_column(column, dialect)
-        if name in by_name:
+    for name in types:
+        resolved = normalize_column(name, dialect)
+        if resolved in by_name:
             raise InvalidSchemasError(
-                f"mock table {label!r}: `types` names {by_name[name]!r} and "
-                f"{column!r} are the same column in {dialect}, {name!r}; keep "
+                f"mock table {label!r}: `types` names {by_name[resolved]!r} and "
+                f"{name!r} are the same column in {dialect}, {resolved!r}; keep "
                 "only one of them."
             )
-        by_name[name] = column
+        by_name[resolved] = name
     if not rows:
-        return MockTypes(dict(types), ())
-    schema: dict[str, exp.DataType] = {}
-    for column in rows[0]:
-        given = by_name.get(normalize_column(column, dialect))
-        if given is not None:
-            schema[column] = types[given]
-    matched = {by_name[normalize_column(c, dialect)] for c in schema}
-    return MockTypes(schema, tuple(c for c in types if c not in matched))
+        return MockTypes(
+            {
+                name: _parse_type(label, name, value, dialect, empty=True)
+                for name, value in types.items()
+            },
+            (),
+        )
+    columns = list(rows[0])
+    applied: dict[str, str] = {}  # row column -> the `types` name for it
+    # The same spelling first, so that of two row keys that resolve to one
+    # column (`id` and `ID` on Postgres), the type goes to the one it names.
+    for column in columns:
+        if column in types:
+            applied[column] = column
+    for column in columns:
+        name = by_name.get(normalize_column(column, dialect))
+        if column not in applied and name is not None:
+            if name not in applied.values():
+                applied[column] = name
+    used = set(applied.values())
+    return MockTypes(
+        {
+            column: _parse_type(
+                label, applied[column], types[applied[column]], dialect, empty=False
+            )
+            for column in columns
+            if column in applied
+        },
+        tuple(name for name in types if name not in used),
+    )

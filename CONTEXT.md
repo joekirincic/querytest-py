@@ -50,18 +50,28 @@ the columns: a `types` name applies to the row column it resolves to
 (**Column name matching**), and is **ignored** when it resolves to none, so a
 whole registry entry for a table can be passed for a mock with a few of its
 columns. Ignored names are reported per mock by `RewritePlan.ignored_types`.
-With no rows, every `types` name is a column. A string that isn't a SQL type
-raises `SchemaTypeError`, even in an ignored entry; two names that resolve to
-the same column raise `InvalidSchemasError`.
+With no rows, every `types` name is a column. Only the entries that apply are
+parsed: a string that isn't a SQL type querytest can read (a Postgres enum,
+`tsvector`) raises `SchemaTypeError` when it applies, and does nothing in an
+ignored entry; for a mock with no rows every entry applies, and the error says
+to give rows or leave that column out. Two names that resolve to the same
+column raise `InvalidSchemasError`.
 
-**Column name matching** — a `types` name matches a row column when both
-resolve to the same identifier in the source dialect (`matching.normalize_column`):
-each is read as a mock column name is emitted (bare when it can be, quoted when
-it can't, quoted when written with literal double quotes) and folded as the
-dialect folds identifiers, the way mock keys are matched to tables. On
-Snowflake `AMOUNT` matches `amount`; on Postgres `'"Amount"'` matches only a
-row column `'"Amount"'`; on DuckDB, which folds quoted names too, it matches
-`amount`. The row key's spelling is the column's name.
+**Column name matching** — a `types` name matches a row column when the query
+would resolve both to the same column in the source dialect
+(`matching.normalize_column`): each is read as a mock column name is emitted
+(bare when it can be, quoted when it can't, quoted when written with literal
+double quotes) and folded as the dialect folds column names. That is sqlglot's
+identifier folding, as for mock keys, except for the MySQL family (MySQL,
+Doris, StarRocks, SingleStore), which sqlglot folds as case-sensitive because
+its table names can be, while its column names are case-insensitive, quoted or
+not; querytest folds those to lower case. So on Snowflake `AMOUNT` matches
+`amount`, on MySQL `Amount` does too, on Postgres `'"Amount"'` matches only a
+row column `'"Amount"'`, on DuckDB (which folds quoted names too) it matches
+`amount`, and on ClickHouse and Fabric only the same case matches. A name
+applies to at most one column and a column takes at most one name, the one
+written the same way first: of Postgres rows with both `id` and `ID`, a type
+for `ID` goes to `ID`. The row key's spelling is the column's name.
 
 **Mock shape** — the ordered columns and resolved types a Mock resolves to,
 after coherence checks. Columns come from the first row (or from `types`, when

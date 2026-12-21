@@ -50,7 +50,7 @@ from .errors import (
     UnsupportedStatementError,
 )
 from .matching import normalize_key, normalize_table, normalize_table_parts
-from .mocks import MockTable, MockTypes, match_types, parse_types
+from .mocks import MockTable, MockTypes, match_types
 
 if TYPE_CHECKING:  # type hints only; querytest never imports either library
     import pandas as pd
@@ -709,12 +709,7 @@ def analyze(
 
     norm_mocks, mock_labels = _normalize_keys(rows, source_dialect)
     norm_types = {
-        name: match_types(
-            label,
-            norm_mocks[name],
-            parse_types(label, types[label], source_dialect),
-            source_dialect,
-        )
+        name: match_types(label, norm_mocks[name], types[label], source_dialect)
         for name, label in mock_labels.items()
         if label in types
     }
