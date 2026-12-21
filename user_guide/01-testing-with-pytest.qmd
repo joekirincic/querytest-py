@@ -246,10 +246,7 @@ positional ones.
 
 ## When a test fails
 
-`assert_query_result` says what differs, then shows the SQL that ran with
-each mock as one line, `<name> AS (<N mock rows>)`, so that the lines go to
-your query. It is cut to its first 30 lines, and its last line says where to
-see the whole statement, mock rows included:
+`assert_query_result` says what differs, then shows the SQL that ran:
 
 ```text
 >       check_sql(
@@ -277,6 +274,22 @@ E       ORDER BY
 E         created_at DESC NULLS FIRST
 E       For the full SQL, see `analyze(...).to_sql("duckdb", pretty=True)`.
 ```
+
+That SQL is your query as querytest rewrote and ran it:
+
+- Each mock is one line, `<name> AS (<N mock rows>)`: the CTE that stands in
+  for the table (`__qt_mock__shop__orders` for `shop.orders`) and the number
+  of rows you gave it. The rows are left out, so this SQL doesn't run as
+  shown.
+- The rest is your query in the dialect it ran in. Here that is DuckDB, so
+  `%(customer_id)s` is `$customer_id`, and `DESC` gets `NULLS FIRST` to sort
+  as Postgres does. With `select_cte`, it ends with `SELECT * FROM` that CTE.
+- At most 30 lines are shown.
+
+The last line names the call that gives the whole statement, mock rows
+included. Fill in `...` from the test: the query, the mocks, and any other
+arguments that function takes. When the query ran untranslated, as on your
+own Postgres, the call is `render_mocked(..., pretty=True)`.
 
 When the rows match but their order doesn't, it says so, and suggests an
 `ORDER BY` or `ignore_row_order=True`; the same goes for column order. When the

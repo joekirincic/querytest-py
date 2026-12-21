@@ -12,10 +12,11 @@ break).
 - **A failing `assert_query_result` shows the query, not the mock rows.**
   In the rewritten SQL that ends the message, each mock CTE is now one line,
   `__qt_mock__orders AS (<6 mock rows>)`, so the 30 lines go to the query's
-  own CTEs and final `SELECT`, which are shown as they ran. The heading says
-  the mock rows are left out, and when nothing is cut a last line says where
-  to see the full SQL; with `select_cte`, that pointer passes it on. Should
-  the collapsing fail, the full SQL is shown as before. (#75)
+  own CTEs and final `SELECT`. The heading says the mock rows are left out.
+  The last line names the call that gives the full SQL, now even when no
+  lines were cut, and an `analyze(...).to_sql(...)` call there includes
+  `select_cte` when the test passed one. If the SQL can't be shortened this
+  way, the message shows it as before. (#75)
 - **`expected` of the wrong type raises `InvalidArgumentError`** in
   `assert_query_result`, a `QuerytestError` with `argument="expected"`,
   instead of a bare `TypeError`. It is also a `TypeError`, so

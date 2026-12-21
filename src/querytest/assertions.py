@@ -58,9 +58,10 @@ def assert_query_result(
 
     Runs `sql` with `run_mocked` and compares its rows with `expected`. On a
     difference it raises `AssertionError` with the rows that differ and the
-    rewritten SQL that ran, pretty-printed and cut to its first 30 lines. In
-    that SQL each mock CTE is one line, ``<name> AS (<N mock rows>)``, so the
-    lines go to the query; the message says where to see it in full.
+    rewritten SQL that ran, pretty-printed, with each mock CTE as one line,
+    ``<name> AS (<N mock rows>)``, and cut to its first 30 lines. When
+    anything is left out, the message names the call that gives the full
+    SQL.
 
     The comparison is about values:
 
