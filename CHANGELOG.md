@@ -70,23 +70,24 @@ break).
 
   To migrate, convert the result where the exact type matters:
   `rows = list(run_mocked(...))`. (#110)
-- **In `assert_query_result`, two different whole numbers never match.** An
-  integer or decimal compared with a float within the float tolerance (a
-  relative 1.5e-8), so a result of `3000000040`, or a `DECIMAL`
-  `3000000040`, matched an expected `3000000000.0`: the float a pandas
-  integer column holds once it has a missing value, so a pandas `expected`
-  let wrong IDs pass. Now a float against an integer or decimal is compared
-  exactly when both are whole numbers (`2` still equals `2.0`, and
-  `Decimal("5.00")` equals `5.0`) or the float is `NaN` or infinite, and
-  within the tolerance otherwise, so float rounding (`7.000000000000001` for
-  `7`) still matches. Integers and decimals with each other, and floats with
-  floats, compare as before. Tests that passed in 0.3.0 and now fail are
-  those that compared a whole number with a different whole float within
-  the tolerance, which takes magnitudes above about 67 million (2**26): an
-  ID or total off by a little, or an integer beyond 2**53 against the float
-  nearest it (`9007199254740993` against `9007199254740992.0`); and a
-  decimal beyond the range of a float against `inf`. Each was a pass on a
-  different value. (#110)
+- **In `assert_query_result`, an integer or decimal never matches a
+  different whole number.** An integer or decimal compared with a float
+  within the float tolerance (a relative 1.5e-8), so a result of
+  `3000000040`, or a `DECIMAL` `3000000040`, matched an expected
+  `3000000000.0`: the float a pandas integer column holds once it has a
+  missing value, so a pandas `expected` let wrong IDs pass. Now a float
+  against an integer or decimal is compared exactly when both are whole
+  numbers (`2` still equals `2.0`, and `Decimal("5.00")` equals `5.0`) or the
+  float is `NaN` or infinite, and within the tolerance otherwise, so float
+  rounding (`7.000000000000001` for `7`) still matches. Integers and decimals
+  with each other, and floats with floats, compare as before, so two whole
+  floats still match within the tolerance: keep ID columns integers. Tests
+  that passed in 0.3.0 and now fail are those that compared a whole number
+  with a different whole float within the tolerance, which takes magnitudes
+  above about 67 million (2**26): an ID or total off by a little, or an
+  integer beyond 2**53 against the float nearest it (`9007199254740993`
+  against `9007199254740992.0`); and a decimal beyond the range of a float
+  against `inf`. Each was a pass on a different value. (#110)
 - **A query that returns two columns of the same name raises
   `InvalidArgumentError`** (`argument="sql"`) from `run_mocked` and
   `assert_query_result`, on any connection, naming the repeated names. Each
@@ -157,13 +158,17 @@ break).
   `NaN`. A timestamp's nanoseconds are cut to microseconds, as a `datetime`
   holds no more. The index is not part of the rows. A pandas DataFrame whose
   column names repeat raises `MockShapeError`, where `to_dict` would drop
-  columns. An `expected` DataFrame or `Rows` with no rows still has column
-  names, and they must match the query's; `expected=[]` checks only that
-  there are no rows. Supported: pandas 2.1 or later, numpy 1.26 or later,
-  polars 1.22 or later (before 1.22, `to_polars()` drops a time zone; before
-  1.2, polars reads a `NULL` struct as a struct of `NULL`s). A new CI job
-  runs the tests on pandas 2.1, numpy 1.26 and polars 1.22, and the weekly
-  `latest` job now upgrades pandas, numpy and polars too. (#110)
+  columns. Column types come from the values, not the dtypes: an empty
+  DataFrame mock needs `mock_table` types, as an empty list does, and a
+  pandas integer column with a missing value is a `DOUBLE` unless its dtype
+  is the nullable `Int64`. An `expected` DataFrame or `Rows` with no rows
+  still has column names, and they must match the query's; `expected=[]`
+  checks only that there are no rows, and a failing `expected` with no
+  columns, such as `pd.DataFrame()`, says so. Supported: pandas 2.1 or
+  later, numpy 1.26 or later, polars 1.22 or later (before 1.22,
+  `to_polars()` drops a time zone; before 1.2, polars reads a `NULL` struct
+  as a struct of `NULL`s). CI runs the tests on those versions and on the
+  latest. (#110)
 - **`Rows`, the result of `run_mocked` and `assert_query_result`**: a `list`
   of row dicts that compares equal to a plain list and also has:
   - `columns`, the column names, also when there are no rows, on any
@@ -176,19 +181,23 @@ break).
     all-`NULL` column); a name that is not a column raises
     `InvalidArgumentError` suggesting the one probably meant. `DECIMAL`
     values stay exact `Decimal` objects in pandas and are a `Decimal` column
-    in polars. `to_pandas` builds each column from the values with its
-    `dtypes` entry, so `dtypes={"id": "Int64"}` keeps every integer exact;
-    with no entry, an integer column with a `NULL` is pandas' nullable
-    `Int64` (`UInt64` beyond it, Python ints in an `object` column beyond
-    that) rather than `float64`, which would round integers beyond 2**53.
-    Both raise `InvalidArgumentError`, naming the row and the keys that
-    differ, for a row whose keys are not `columns` (a row edited or added by
-    hand), where pandas and polars would drop or blank its values.
-    `to_pandas` raises it too, naming the column, when pandas can't build a
-    column with its `dtypes` entry, and for a `NULL` under a type with no
-    missing value (`"int64"`) says to use the nullable form (`"Int64"`). A
-    time-zone type for a naive `TIMESTAMP` reads its values as wall-clock
-    times in that zone in pandas, and as UTC in polars.
+    in polars.
+  - in `to_pandas`, integers that stay exact: each column is built from the
+    values with its `dtypes` entry, so `dtypes={"id": "Int64"}` keeps every
+    integer, and with no entry an integer column with a `NULL` is pandas'
+    nullable `Int64` (`UInt64` beyond it, Python ints in an `object` column
+    beyond that) rather than `float64`, which would round integers beyond
+    2**53. When pandas can't build a column with its `dtypes` entry,
+    `InvalidArgumentError` names the column; for a `NULL` under a type with
+    no missing value (`"int64"`) it says to use the nullable form
+    (`"Int64"`). `"bool"` does not raise: pandas makes a `NULL` `False`, so
+    use `"boolean"`. A time-zone type for a naive `TIMESTAMP` reads its
+    values as wall-clock times in that zone in pandas, and as UTC in
+    polars.
+  - `InvalidArgumentError` from both conversions, naming the row and the
+    keys that differ, for a row whose keys are not `columns` (a row edited
+    or added by hand), where pandas and polars would drop or blank its
+    values.
 
   Operations that build a new list (`rows + other`, `sorted(rows)`, a list
   comprehension) return a plain `list`, as for any `list` subclass. (#110)
