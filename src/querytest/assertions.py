@@ -57,7 +57,9 @@ def assert_query_result(
 
     Runs `sql` with `run_mocked` and compares its rows with `expected`. On a
     difference it raises `AssertionError` with the rows that differ and the
-    rewritten SQL that ran, pretty-printed and cut to its first 30 lines.
+    rewritten SQL that ran, pretty-printed and cut to its first 30 lines. In
+    that SQL each mock CTE is one line, ``<name> AS (<N mock rows>)``, so the
+    lines go to the query; the message says where to see it in full.
 
     The comparison is about values:
 
@@ -351,23 +353,31 @@ def _rendered_for_failure(
     connection: Any | None,
     params: Sequence[Any] | Mapping[str, Any] | None,
 ) -> str | None:
-    """The SQL that ran, as run_mocked rendered it but pretty-printed and cut
-    to its first lines; None if it can't be rendered again."""
+    """The SQL that ran, as run_mocked rendered it but pretty-printed, each
+    mock CTE collapsed to one line (#75), and cut to its first lines; None
+    if it can't be rendered again."""
     target, where = _run_target(source_dialect, connection)
     escape_percent = params is not None and reads_percent(connection)
     try:
         plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
-        rendered = plan._render(target, select_cte, True, escape_percent)[0]
+        rendered = plan._render_collapsed(target, select_cte, escape_percent)
     except Exception:
         return None
+    see = (
+        f'`analyze(...).to_sql("{target}", pretty=True)`'
+        if where is not None
+        else "`render_mocked(..., pretty=True)`"
+    )
     lines = rendered.splitlines()
-    out = ["The rewritten SQL that ran:", *lines[:_MAX_SQL_LINES]]
+    # Without its mock rows the excerpt no longer runs, so say where the
+    # whole statement is even when nothing is cut.
+    heading = "The rewritten SQL that ran"
+    if plan.mocked:
+        heading += ", with the mock rows left out"
+    out = [heading + ":", *lines[:_MAX_SQL_LINES]]
     more = len(lines) - _MAX_SQL_LINES
     if more > 0:
-        see = (
-            f'`analyze(...).to_sql("{target}", pretty=True)`'
-            if where is not None
-            else "`render_mocked(..., pretty=True)`"
-        )
         out.append(f"... {more} more lines: see {see}.")
+    elif plan.mocked:
+        out.append(f"For the full SQL, see {see}.")
     return "\n".join(out)

@@ -146,16 +146,21 @@ def test_many_differences_are_cut_short() -> None:
 
 def test_the_failure_shows_the_sql_that_ran() -> None:
     message = _failure(TOTALS_SQL, ORDERS, [{"status": "x", "total": 1}], "postgres")
-    sql = message.split("The rewritten SQL that ran:\n", 1)[1]
-    assert sql.startswith("WITH __qt_mock__orders AS (")
+    heading = "The rewritten SQL that ran, with the mock rows left out:\n"
+    sql = message.split(heading, 1)[1]
+    assert sql.startswith("WITH __qt_mock__orders AS (<3 mock rows>)\nSELECT\n")
     assert "GROUP BY" in sql
     assert "more lines" not in sql
+    assert sql.endswith(
+        'For the full SQL, see `analyze(...).to_sql("duckdb", pretty=True)`.'
+    )
 
 
 def test_long_sql_is_cut_and_says_where_to_see_it() -> None:
-    mocks = {"t": [{"a": i} for i in range(40)]}
-    message = _failure("SELECT a FROM t", mocks, [], "postgres")
-    sql = message.split("The rewritten SQL that ran:\n", 1)[1].splitlines()
+    columns = ", ".join(f"a AS c{i}" for i in range(40))
+    message = _failure(f"SELECT {columns} FROM t", {"t": [{"a": 1}]}, [], "postgres")
+    heading = "The rewritten SQL that ran, with the mock rows left out:\n"
+    sql = message.split(heading, 1)[1].splitlines()
     assert len(sql) == 31
     assert re.fullmatch(
         r'\.\.\. \d+ more lines: see `analyze\(\.\.\.\)\.to_sql\("duckdb", '
