@@ -16,7 +16,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
 
 from ._engines import reads_percent
-from ._frames import frame_rows
+from ._frames import frame_rows, python_rows
 from ._options import resolve_source_dialect
 from ._validate import columns_hint
 from .api import _run_target, run_mocked
@@ -179,7 +179,8 @@ def assert_query_result(
 
 def _check_expected(expected: object) -> Sequence[Mapping[str, object]]:
     """`expected` as a list of rows: a pandas or polars DataFrame converted
-    as a mock is, so that a pandas missing value is None."""
+    as a mock is, so that a pandas missing value is None, and numpy and
+    pandas values in a list of rows made Python values as in a mock."""
     frame = frame_rows(
         expected, "`expected`", lambda m: InvalidArgumentError(m, argument="expected")
     )
@@ -198,7 +199,14 @@ def _check_expected(expected: object) -> Sequence[Mapping[str, object]]:
     elif isinstance(expected, Sequence) and all(
         isinstance(row, Mapping) for row in expected
     ):
-        return list(cast(Sequence[Mapping[str, object]], expected))
+        rows = python_rows(
+            cast(Sequence[Mapping[str, object]], expected),
+            "`expected`",
+            lambda message, column, value: InvalidArgumentError(
+                message, argument="expected"
+            ),
+        )
+        return list(cast(Sequence[Mapping[str, object]], rows))
     raise InvalidArgumentError(
         "`expected` must be a sequence of rows, each a mapping of column names "
         f"to values, or a pandas or polars DataFrame, not "

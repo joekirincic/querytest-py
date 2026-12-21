@@ -16,13 +16,14 @@ from typing import Any, cast
 import sqlglot.dialects
 from sqlglot.dialects.dialect import Dialect
 
-from ._frames import frame_rows
+from ._frames import frame_rows, python_rows
 from ._suggest import edit_distance
 from .errors import (
     InvalidArgumentError,
     InvalidMocksError,
     InvalidSchemasError,
     MockShapeError,
+    UnsupportedColumnError,
 )
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -88,7 +89,8 @@ def check_mocks(mocks: object) -> dict[Any, Sequence[Mapping[str, Any]]]:
     Keys are checked later, as table names (`MockKeyError`).
 
     Returns `mocks` as a dict, each DataFrame replaced by its rows, with
-    pandas' missing values as None and numpy scalars as Python values."""
+    pandas' missing values as None, and numpy and pandas values, in a
+    DataFrame or a list of rows, as Python values (#91)."""
     if not isinstance(mocks, Mapping):
         hint = ""
         if isinstance(mocks, (list, tuple)) and mocks and isinstance(mocks[0], Mapping):
@@ -101,7 +103,9 @@ def check_mocks(mocks: object) -> dict[Any, Sequence[Mapping[str, Any]]]:
         )
     out: dict[Any, Sequence[Mapping[str, Any]]] = {}
     for key, rows in mocks.items():
-        frame = frame_rows(rows, f"mock table {key!r}", MockShapeError)
+        frame = frame_rows(
+            rows, f"mock table {key!r}", MockShapeError, _unsupported_value
+        )
         if frame is not None:
             rows = frame
         elif isinstance(rows, (str, bytes)) or not isinstance(rows, Sequence):
@@ -125,7 +129,14 @@ def check_mocks(mocks: object) -> dict[Any, Sequence[Mapping[str, Any]]]:
                         f"mock table {key!r} row {i} has the column name "
                         f"{column!r}; column names must be non-empty strings."
                     )
+        out[key] = python_rows(out[key], f"mock table {key!r}", _unsupported_value)
     return out
+
+
+def _unsupported_value(message: str, column: Any, value: Any) -> Exception:
+    return UnsupportedColumnError(
+        message, column=column, column_class=type(value).__name__
+    )
 
 
 def check_schemas(schemas: object) -> None:
