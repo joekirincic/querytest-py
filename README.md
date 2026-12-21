@@ -246,7 +246,9 @@ Python equivalent, `NaT` and `pd.NA` are `NULL`, and a `Timestamp` is a
 `datetime`. A float `NaN` there is a value, not `NULL`, so rows from
 `df.to_dict("records")` keep the `NaN` pandas uses for a missing value, and
 `x IS NULL` is false for it. Pass the DataFrame itself to have it be `NULL`,
-or write `None`.
+or write `None`. A value no Python value equals, such as a timestamp in
+nanoseconds, is kept as it is, and a `schemas` entry writes it as its own text,
+so a `TIMESTAMP_NS` column keeps the nanoseconds.
 
 `run_mocked` and `assert_query_result` return `Rows`, a list of row dicts: it
 compares equal to a plain list, and indexing it gives a `dict`, so code

@@ -180,7 +180,8 @@ In a list of dicts, numpy and pandas values are their Python equivalents too,
 and `NaT` and `pd.NA` are `NULL`, but a float `NaN` is a value. Rows from
 `df.to_dict("records")` keep the `NaN` pandas uses for a missing value, so
 a test of `NULL` handling would run on no `NULL`s: pass the DataFrame itself,
-or write `None`.
+or write `None`. A value no Python value equals, such as a timestamp in
+nanoseconds, is kept, and `SCHEMAS` writes it as its own text.
 
 `run_mocked` and `assert_query_result` return `Rows`, a list of row dicts that
 compares equal to a plain list. It also holds the column names as `columns`,

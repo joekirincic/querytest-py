@@ -172,7 +172,9 @@ def render_mocked(
         In a list of rows, too, a numpy or pandas value is its Python
         equivalent and ``NaT`` and ``pd.NA`` are ``NULL``, but a float
         ``NaN`` stays ``NaN``: rows from ``df.to_dict("records")`` keep
-        pandas' ``NaN``, which the DataFrame itself would make ``NULL``.
+        pandas' ``NaN``, which the DataFrame itself would make ``NULL``. A
+        value no Python value equals, such as a timestamp in nanoseconds,
+        is kept, and a schema writes it as its own text.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
@@ -261,7 +263,9 @@ def run_mocked(
         In a list of rows, too, a numpy or pandas value is its Python
         equivalent and ``NaT`` and ``pd.NA`` are ``NULL``, but a float
         ``NaN`` stays ``NaN``: rows from ``df.to_dict("records")`` keep
-        pandas' ``NaN``, which the DataFrame itself would make ``NULL``.
+        pandas' ``NaN``, which the DataFrame itself would make ``NULL``. A
+        value no Python value equals, such as a timestamp in nanoseconds,
+        is kept, and a schema writes it as its own text.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed

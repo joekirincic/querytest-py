@@ -23,7 +23,11 @@ querytest never imports pandas, polars or numpy. A pandas missing value
 polars frame's values are already Python's, and a float `NaN` there stays
 `NaN`. In a list of row dicts, numpy and pandas values are made Python values
 the same way (`_frames.python_rows`), but a float `NaN` stays `NaN`, as in
-polars: only a pandas DataFrame's `NaN` is a missing value.
+polars: only a pandas DataFrame's `NaN` is a missing value. A value is made
+a Python value only when one means exactly the same; otherwise it is kept and
+written as its own text under a schema, so a timestamp in nanoseconds keeps
+them in a list of rows (a DataFrame cuts them to microseconds, as Python's
+`datetime` holds no more).
 
 **Mock shape** — the ordered columns and resolved types a Mock resolves to,
 after coherence checks. Columns come from the first row (or the schema, when

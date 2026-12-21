@@ -289,8 +289,7 @@ class UnsupportedColumnError(QuerytestError, TypeError):
     text. Bytes, sets and objects with no text form of their own (a plain
     ``object()``, a class without ``__str__``) have no text that means their
     value, so they can't be written either way. Convert them first. A numpy
-    array, and a numpy ``datetime64`` or ``timedelta64`` that Python's
-    ``datetime`` and ``timedelta`` cannot hold, raise it too.
+    array raises it too: as text it is ``[1 2]``.
 
     Attributes:
         column: the mock column holding the value.

@@ -61,10 +61,14 @@ break).
   `ValueError`, and `np.int64(3)` needed a `schemas` entry. A float `NaN`
   stays `NaN`, as in a polars DataFrame, so rows from `df.to_dict("records")`
   keep the `NaN` pandas uses for a missing value, as a value: pass the
-  DataFrame itself to have it be `NULL`. A numpy array, in a list of rows or
-  a DataFrame, raises `UnsupportedColumnError` naming the table and column
-  (in `expected`, `InvalidArgumentError`), where a DataFrame raised a bare
-  `ValueError`. (#91)
+  DataFrame itself to have it be `NULL`. A value no Python value equals (a
+  timestamp in nanoseconds, a `datetime64` in months, a structured numpy
+  scalar) is kept, and a `schemas` entry writes it as its own text, as
+  before. A numpy array, in a list of rows or a DataFrame, raises
+  `UnsupportedColumnError` naming the table and column (in `expected`,
+  `InvalidArgumentError`), where a DataFrame raised a bare `ValueError`. A
+  DataFrame cuts a timestamp's nanoseconds to microseconds without pandas'
+  `UserWarning`. (#91)
 
 ## [0.3.0] - 2026-12-19
 
