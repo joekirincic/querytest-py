@@ -285,9 +285,10 @@ assert_query_result(
 )
 ```
 
-Numbers compare by value (a `COUNT(*)` equals `2`; an integer exactly, even
-against a float, and floats within a small tolerance), column names and their order must match, and so must row order
-unless you pass `ignore_row_order=True` (or `ignore_col_order=True` for
+Numbers compare by value (a `COUNT(*)` equals `2`; floats within a small
+tolerance, but two different whole numbers never match, even as a float),
+column names and their order must match, and so must row order unless you
+pass `ignore_row_order=True` (or `ignore_col_order=True` for
 columns). Like `run_mocked`, it takes `source_dialect` and `strict` from
 `querytest.options()` when you leave them out, and is strict unless set
 otherwise, so a mock that matches no table fails the test. It is the

@@ -323,6 +323,21 @@ def test_pandas_timestamps_in_expected_match_datetimes() -> None:
     )
 
 
+def test_a_decimal_id_against_an_integer_column_with_a_missing_value() -> None:
+    # A DECIMAL result is exact too: no tolerance against a whole float.
+    expected = pd.DataFrame({"id": [3000000000, None]})
+    with pytest.raises(
+        AssertionError,
+        match=r"Row 1, 'id': actual Decimal\('3000000040'\), expected 3000000000.0",
+    ):
+        assert_query_result(
+            "SELECT CAST(3000000040 AS DECIMAL(18, 0)) AS id UNION ALL SELECT NULL",
+            {},
+            expected,
+            "duckdb",
+        )
+
+
 def test_an_integer_column_with_a_missing_value_compares_exactly() -> None:
     # pandas makes such a column float64; the float must not match a nearby
     # integer within the float tolerance (#110).

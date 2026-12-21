@@ -70,12 +70,15 @@ def assert_query_result(
     The comparison is about values:
 
     - Integers, floats and decimals compare by value, so a ``COUNT(*)`` equals
-      ``2`` and ``2.0``. When either value is an integer the comparison is
-      exact: ``3000000040`` does not equal ``3000000000.0``, the float that a
-      pandas integer column holds once it has a missing value. A float
-      compares with a float or a decimal within a relative tolerance of about
-      1.5e-8, so to allow for float rounding in a result, write the expected
-      value as a float. ``NaN`` equals ``NaN``.
+      ``2`` and ``2.0``. Integers and decimals compare exactly with each
+      other, and floats within a relative tolerance of about 1.5e-8, so
+      ``0.1 + 0.2`` equals ``0.3``. A float against an integer or decimal is
+      compared exactly when both are whole numbers (or the float is ``NaN``
+      or infinite), and else within the tolerance: two different whole
+      numbers never match, so ``3000000040`` does not equal
+      ``3000000000.0``, the float a pandas integer column holds once it has
+      a missing value; float rounding still does, so ``7.000000000000001``
+      equals ``7``. ``NaN`` equals ``NaN``.
     - Datetimes compare as Python compares them: two aware datetimes as
       instants, whatever their time zones; a naive one never equals an aware
       one.
@@ -255,22 +258,51 @@ def _same(a: object, b: object) -> bool:
         return isinstance(a, bool) and isinstance(b, bool) and a == b
     numbers = (int, float, Decimal)
     if isinstance(a, numbers) and isinstance(b, numbers):
-        if isinstance(a, int) or isinstance(b, int):
-            # Exact, with no tolerance: an integer is an exact value, such as
-            # an ID, and a pandas integer column with a missing value holds
-            # floats. Python compares an int with a float or a Decimal exactly.
-            return a == b
-        if isinstance(a, float) or isinstance(b, float):
-            x, y = float(a), float(b)
-            if math.isnan(x) or math.isnan(y):
-                return math.isnan(x) and math.isnan(y)
-            return math.isclose(x, y, rel_tol=_TOLERANCE)
-        return a == b
+        return _same_number(a, b)
     if isinstance(a, datetime.date) != isinstance(b, datetime.date):
         return False
     if isinstance(a, datetime.datetime) != isinstance(b, datetime.datetime):
         return False  # a date never equals a datetime
     return type(a) is type(b) and a == b or _same_containers(a, b)
+
+
+def _same_number(a: int | float | Decimal, b: int | float | Decimal) -> bool:
+    """Whether two numbers (not bools) are equal. Exact values, an int or a
+    Decimal, compare exactly with each other, and floats within the
+    tolerance. A float against an exact value is compared exactly when both
+    are whole numbers, or the float is NaN or infinite, so that two different
+    integers never match (a pandas integer column with a missing value holds
+    floats, and 3000000040 must not equal 3000000000.0); otherwise within
+    the tolerance, so float rounding (7.000000000000001 for 7) still does."""
+    if not isinstance(a, float) and not isinstance(b, float):
+        return a == b  # int and Decimal: Python compares them exactly
+    if isinstance(a, float) and isinstance(b, float):
+        return _close(a, b)
+    f, exact = (a, b) if isinstance(a, float) else (b, a)
+    f, exact = cast(float, f), cast(int | Decimal, exact)  # one float, one not
+    if _integral(exact) and (not math.isfinite(f) or f.is_integer()):
+        return exact == f  # Python compares an int or a Decimal with a float exactly
+    return _close(exact, f)
+
+
+def _integral(x: int | Decimal) -> bool:
+    """Whether `x` is a whole number: any int, or a finite Decimal with no
+    fraction, whatever its scale (``Decimal("5.00")``)."""
+    if isinstance(x, int):
+        return True
+    return x.is_finite() and x == x.to_integral_value()
+
+
+def _close(a: int | float | Decimal, b: int | float | Decimal) -> bool:
+    """Whether two numbers are equal as floats, within the tolerance; NaN
+    equals NaN."""
+    try:
+        x, y = float(a), float(b)
+    except OverflowError:  # an int beyond any float: no float is near it
+        return False
+    if math.isnan(x) or math.isnan(y):
+        return math.isnan(x) and math.isnan(y)
+    return math.isclose(x, y, rel_tol=_TOLERANCE)
 
 
 def _same_containers(a: Any, b: Any) -> bool:

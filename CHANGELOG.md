@@ -70,16 +70,23 @@ break).
 
   To migrate, convert the result where the exact type matters:
   `rows = list(run_mocked(...))`. (#110)
-- **`assert_query_result` compares an integer exactly, also against a
-  float.** It compared an integer with a float within the float tolerance, so
-  a result of `3000000040` matched an expected `3000000000.0`: the float a
-  pandas integer column holds once it has a missing value, so a pandas
-  `expected` let wrong IDs pass. Now, when either value is an integer, they
-  must be equal exactly (`2` still equals `2.0`). A test that compared a
-  float result such as `SUM(price)` with an integer within the tolerance
-  fails now: write the expected value as a float (`30.0`) to keep the
-  tolerance. Float against float, and float against decimal, are unchanged.
-  (#110)
+- **In `assert_query_result`, two different whole numbers never match.** An
+  integer or decimal compared with a float within the float tolerance (a
+  relative 1.5e-8), so a result of `3000000040`, or a `DECIMAL`
+  `3000000040`, matched an expected `3000000000.0`: the float a pandas
+  integer column holds once it has a missing value, so a pandas `expected`
+  let wrong IDs pass. Now a float against an integer or decimal is compared
+  exactly when both are whole numbers (`2` still equals `2.0`, and
+  `Decimal("5.00")` equals `5.0`) or the float is `NaN` or infinite, and
+  within the tolerance otherwise, so float rounding (`7.000000000000001` for
+  `7`) still matches. Integers and decimals with each other, and floats with
+  floats, compare as before. Tests that passed in 0.3.0 and now fail are
+  those that compared a whole number with a different whole float within
+  the tolerance, which takes magnitudes above about 67 million (2**26): an
+  ID or total off by a little, or an integer beyond 2**53 against the float
+  nearest it (`9007199254740993` against `9007199254740992.0`); and a
+  decimal beyond the range of a float against `inf`. Each was a pass on a
+  different value. (#110)
 - **A query that returns two columns of the same name raises
   `InvalidArgumentError`** (`argument="sql"`) from `run_mocked` and
   `assert_query_result`, on any connection, naming the repeated names. Each
