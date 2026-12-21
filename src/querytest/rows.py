@@ -54,6 +54,33 @@ def _pandas_default(values: list[Any]) -> str | None:
     return "object"
 
 
+def _dtype_error(
+    pandas: Any, column: str, dtype: Any, values: list[Any], error: Exception
+) -> InvalidArgumentError:
+    """The error for a `dtypes` entry pandas can't build `column` with,
+    naming the column and keeping pandas' own message. When the column holds
+    a None and the type takes the other values, the None is the cause: say
+    to use pandas' nullable form of the type."""
+    message = (
+        f"`dtypes` gives column {column!r} the type {dtype!r}, which pandas "
+        f"could not build it with: {type(error).__name__}: {error}"
+    )
+    if None in values:
+        try:
+            pandas.Series([v for v in values if v is not None], dtype=dtype)
+        except Exception:
+            pass
+        else:
+            row = values.index(None)
+            message = (
+                f"`dtypes` gives column {column!r} the type {dtype!r}, which "
+                f"has no missing value, but the column holds a NULL (row "
+                f"{row}). Use pandas' nullable form of the type, such as "
+                f'"Int64" for "int64".'
+            )
+    return InvalidArgumentError(message, argument="dtypes")
+
+
 class Rows(list[dict[str, Any]]):
     """Query result: a list of row dicts that also knows its column names.
 
@@ -182,7 +209,10 @@ class Rows(list[dict[str, Any]]):
             If `dtypes` names a column the result does not have; the message
             suggests the column probably meant. Also if a row's keys are not
             `columns`, as after a row was changed or added by hand: the
-            message names the row and the keys that differ.
+            message names the row and the keys that differ. Also if pandas
+            can't build a column with its `dtypes` entry: the message names
+            the column and gives pandas' reason, or for a ``NULL`` in a type
+            with no missing value, says to use pandas' nullable form.
         ModuleNotFoundError
             If pandas is not installed.
 
@@ -199,8 +229,14 @@ class Rows(list[dict[str, Any]]):
         columns = []
         for column in self.columns:
             values = [row[column] for row in self]
-            dtype = types[column] if column in types else _pandas_default(values)
-            columns.append(pandas.Series(values, dtype=dtype))
+            if column not in types:
+                columns.append(pandas.Series(values, dtype=_pandas_default(values)))
+                continue
+            dtype = types[column]
+            try:
+                columns.append(pandas.Series(values, dtype=dtype))
+            except (TypeError, ValueError, OverflowError) as e:
+                raise _dtype_error(pandas, column, dtype, values, e) from e
         # Keyed by position, so that the frame has every column even if two
         # share a name; named after.
         frame = pandas.DataFrame(

@@ -307,11 +307,39 @@ def test_to_pandas_infers_other_columns_as_pandas_does(
 
 def test_a_null_integer_column_needs_the_nullable_int64() -> None:
     # The docs advise the nullable "Int64" for an all-NULL integer column:
-    # numpy's "int64" has no missing value.
+    # numpy's "int64" has no missing value, and the error says so.
     rows = run_mocked("SELECT CAST(NULL AS BIGINT) AS n", {}, "duckdb")
     assert rows.to_pandas(dtypes={"n": "Int64"})["n"].dtype == "Int64"
-    with pytest.raises(TypeError):
+    with pytest.raises(InvalidArgumentError) as info:
         rows.to_pandas(dtypes={"n": "int64"})
+    assert isinstance(info.value, TypeError)  # what pandas raised before
+    assert info.value.argument == "dtypes"
+    message = str(info.value)
+    assert "column 'n' the type 'int64', which has no missing value" in message
+    assert "holds a NULL (row 0)" in message
+    assert '"Int64"' in message
+
+
+@pytest.mark.parametrize(
+    "values, dtype, pandas_says",
+    [
+        (["a", "b"], "int64", "invalid literal for int()"),
+        ([1.5], "int64", "Trying to coerce float values to integers"),
+        ([1], "not-a-dtype", "not understood"),
+        (["a", None], "int64", "invalid literal for int()"),
+    ],
+    ids=["str", "fraction", "unknown", "str-and-null"],
+)
+def test_a_dtypes_entry_pandas_cannot_build_names_the_column(
+    values: list[Any], dtype: str, pandas_says: str
+) -> None:
+    rows = Rows([{"id": 1, "x": v} for v in values])
+    with pytest.raises(InvalidArgumentError) as info:
+        rows.to_pandas(dtypes={"x": dtype})
+    message = str(info.value)
+    assert f"column 'x' the type {dtype!r}, which pandas could not build" in message
+    assert pandas_says in message  # pandas' own message is kept
+    assert info.value.__cause__ is not None
 
 
 def test_to_pandas_keeps_decimals_exact() -> None:

@@ -183,6 +183,9 @@ break).
     Both raise `InvalidArgumentError`, naming the row and the keys that
     differ, for a row whose keys are not `columns` (a row edited or added by
     hand), where pandas and polars would drop or blank its values.
+    `to_pandas` raises it too, naming the column, when pandas can't build a
+    column with its `dtypes` entry, and for a `NULL` under a type with no
+    missing value (`"int64"`) says to use the nullable form (`"Int64"`).
 
   Operations that build a new list (`rows + other`, `sorted(rows)`, a list
   comprehension) return a plain `list`, as for any `list` subclass. (#110)
