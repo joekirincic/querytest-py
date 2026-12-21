@@ -326,6 +326,29 @@ def run_mocked(
         `sql` and the driver's exception as ``__cause__``.
     ModuleNotFoundError
         With no `connection`, if DuckDB isn't installed.
+
+    Examples
+    --------
+    A pandas DataFrame as a mock, whose missing value is ``NULL``, and the
+    result as a DataFrame:
+
+    >>> import pandas as pd
+    >>> from querytest import run_mocked
+    >>> events = pd.DataFrame({"user_id": [1, 1, 2], "amount": [10.0, None, 5.0]})
+    >>> rows = run_mocked(
+    ...     "SELECT user_id, COUNT(amount) AS n FROM events "
+    ...     "GROUP BY user_id ORDER BY user_id",
+    ...     {"events": events},
+    ...     "postgres",
+    ... )
+    >>> rows
+    [{'user_id': 1, 'n': 1}, {'user_id': 2, 'n': 1}]
+    >>> rows.columns
+    ('user_id', 'n')
+    >>> rows.to_pandas()
+       user_id  n
+    0        1  1
+    1        2  1
     """
     # analyze first: it checks every argument, source_dialect included, and
     # takes the option when source_dialect is None.

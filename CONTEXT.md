@@ -15,7 +15,13 @@ second statement raises `MultipleStatementsError`. And a query: a `SELECT`
 raise `UnsupportedStatementError` (`docs/adr/0009-only-select-statements-are-tested.md`).
 
 **Mock** — Python-supplied rows (and optional schema) standing in for a table.
-Keyed by a table name; the key is normalized before matching.
+Keyed by a table name; the key is normalized before matching. The rows are a
+list of row dicts or a pandas or polars DataFrame; a DataFrame becomes row
+dicts first (`_frames.frame_rows`), recognised by its class's module so that
+querytest never imports pandas, polars or numpy. A pandas missing value
+(`NaN`, `NaT`, `pd.NA`) becomes None and a numpy scalar its Python value; a
+polars frame's values are already Python's, and a float `NaN` there stays
+`NaN`.
 
 **Mock shape** — the ordered columns and resolved types a Mock resolves to,
 after coherence checks. Columns come from the first row (or the schema, when
@@ -42,6 +48,14 @@ on Postgres a mock column `OrderId` is `orderid`, so the query's unquoted
 `OrderId` matches it but a quoted `"OrderId"` does not. A key written with
 literal double quotes (`'"OrderId"'`) is a quoted identifier, case-sensitive
 where the engine is, as a quoted mock key names a quoted table.
+
+**Rows** — what `run_mocked` and `assert_query_result` return: a `list` of
+row dicts, equal to a plain list of the same dicts, that also carries the
+result's `columns` from the cursor's description (so an empty result still
+has them; a name returned twice is listed once, as each row dict holds it
+once). A slice is a `Rows` with the same columns; `to_pandas` and
+`to_polars` convert it, importing their library only then, with `dtypes` for
+columns that have no values to infer a type from.
 
 **Real table** — a table reference in the query. Each is either *mocked* or
 left as *passthrough*. A table-valued function in `FROM`

@@ -74,16 +74,25 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
   renders it for another dialect.
 - **One CTE.** `select_cte="name"` returns the rows of that top-level CTE
   instead of the final `SELECT`.
+- **DataFrames.** A mock, or `expected`, can be a pandas or polars DataFrame
+  instead of a list of row dicts. In pandas, `NaN`, `NaT` and `pd.NA` are
+  `NULL`; in polars, `null` is `NULL` and `NaN` stays `NaN`. The result
+  converts back with `rows.to_pandas()` or `rows.to_polars()`; pass
+  `dtypes={"col": type}` for columns with no rows or only `NULL`s. querytest
+  does not depend on either library.
 
 ## API
 
 - `run_mocked(sql, mocks, source_dialect, *, schemas, strict,
   strict_translation, select_cte, connection, params, pretty)`: run the
-  rewritten query and return a `list[dict]` of rows. `params` holds the
-  values for the query's placeholders, passed to the driver as given.
+  rewritten query and return its rows as `Rows`, a `list` of dicts that
+  compares equal to a plain list and also has `columns`, `to_pandas(dtypes)`
+  and `to_polars(dtypes)`. `params` holds the values for the query's
+  placeholders, passed to the driver as given.
 - `assert_query_result(sql, mocks, expected, source_dialect, *, ...,
   ignore_row_order, ignore_col_order)`: run it and assert the rows equal
   `expected`; a failure shows the rows that differ and the SQL that ran.
+  Returns the rows as `run_mocked` does.
 - `render_mocked(sql, mocks, source_dialect, *, schemas, strict, select_cte,
   pretty)`: the rewritten SQL, in `source_dialect`.
 - `analyze(sql, mocks, source_dialect, schemas)`: a `RewritePlan` with

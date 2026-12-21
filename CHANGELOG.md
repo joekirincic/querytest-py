@@ -7,6 +7,51 @@ break).
 
 ## [Unreleased]
 
+### Changed
+
+- **`expected` of the wrong type raises `InvalidArgumentError`** in
+  `assert_query_result`, a `QuerytestError` with `argument="expected"`,
+  instead of a bare `TypeError`. It is also a `TypeError`, so
+  `except TypeError` still catches it. (#110)
+- **A dict of column lists gets a hint that fits.** Given as a mock or as
+  `expected`, `{"user_id": [1, 1, 2]}` was told to wrap it in a list, which
+  only led to `AmbiguousTypeError`; the message now says it needs one dict
+  per row and shows the first. (#110)
+- **The return type of `run_mocked` and `assert_query_result` is `Rows`**
+  (below), a subclass of `list[dict[str, Any]]`. Code and annotations
+  written for a list keep working; a type checker's `assert_type(rows,
+  list[dict[str, Any]])` now sees `Rows`. (#110)
+
+### Added
+
+- **pandas and polars DataFrames are accepted as mocks and as `expected`**,
+  wherever a list of row dicts is. querytest recognises a DataFrame by its
+  class's module and converts it with `to_dict("records")` or `to_dicts()`,
+  so it never imports pandas, polars or numpy and depends on neither. In a
+  pandas DataFrame, `NaN`, `NaT` and `pd.NA` are `NULL` (so `NaN` in a pandas
+  `expected` matches a `NULL` in the result), numpy values are their Python
+  equivalents, and `Timestamp` and `Timedelta` are `datetime` and
+  `timedelta`. In a polars DataFrame `null` is `NULL` and a float `NaN` stays
+  `NaN`. The index is not part of the rows. A pandas DataFrame whose column
+  names repeat raises `MockShapeError`, where `to_dict` would drop columns.
+  Lists of row dicts are unchanged. (#110)
+- **`Rows`, the result of `run_mocked` and `assert_query_result`**: a `list`
+  of row dicts that compares equal to a plain list and also has:
+  - `columns`, the column names, also when there are no rows, on any
+    DB-API connection;
+  - slices that keep the columns (an index still gives a `dict`), and
+    `copy()`, `copy.copy` and pickling that keep them too;
+  - `to_pandas(dtypes=None)` and `to_polars(dtypes=None)`, which import their
+    library only when called. `dtypes` maps columns to the library's own
+    types, for columns with no values to infer one from (an empty result, an
+    all-`NULL` column); a name that is not a column raises
+    `InvalidArgumentError` suggesting the one probably meant. `DECIMAL`
+    values stay exact `Decimal` objects in pandas and are a `Decimal` column
+    in polars.
+
+  Operations that build a new list (`rows + other`, `sorted(rows)`, a list
+  comprehension) return a plain `list`, as for any `list` subclass. (#110)
+
 ## [0.3.0] - 2026-12-19
 
 ### Breaking

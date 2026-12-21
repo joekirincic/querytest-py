@@ -26,7 +26,8 @@ uv add "querytest[duckdb]"
 The `duckdb` extra brings in DuckDB, which `run_mocked` uses when you don't
 pass a connection. If you only render SQL (`render_mocked`, `analyze`), or
 always pass your own `connection=`, plain `querytest` is enough: its one
-dependency is sqlglot.
+dependency is sqlglot. pandas and polars DataFrames work without an extra
+(see [DataFrames](#dataframes)).
 
 ## Quick start
 
@@ -204,6 +205,66 @@ columns). Like `run_mocked`, it takes `source_dialect` and `strict` from
 `querytest.options()` when you leave them out, and is strict unless set
 otherwise, so a mock that matches no table fails the test. It is the
 counterpart of `expect_query_result()` in the R package.
+
+## DataFrames
+
+A mock, or `expected` in `assert_query_result`, can be a pandas or polars
+DataFrame instead of a list of row dicts, and the rows that come back convert
+to either:
+
+```python
+import pandas as pd
+
+from querytest import run_mocked
+
+events = pd.DataFrame({"user_id": [1, 1, 2], "amount": [10.0, None, 5.0]})
+
+rows = run_mocked(
+    "SELECT user_id, COUNT(amount) AS n FROM events "
+    "GROUP BY user_id ORDER BY user_id",
+    mocks={"events": events},
+    source_dialect="postgres",
+)
+rows          # [{'user_id': 1, 'n': 1}, {'user_id': 2, 'n': 1}]
+rows.columns  # ('user_id', 'n')
+rows.to_pandas()
+#    user_id  n
+# 0        1  1
+# 1        2  1
+```
+
+A missing value in a pandas DataFrame (`NaN`, `NaT`, `pd.NA`) is `NULL`, as
+`None` is in a list of dicts, in a mock and in `expected` alike, and a numpy
+value is its Python equivalent. In a polars DataFrame `null` is `NULL`, and a
+float `NaN` stays `NaN`. The index is not part of the rows: call
+`reset_index()` first to keep it. Column types come from the values, as for a
+list of dicts, so an empty DataFrame needs a `schemas` entry as an empty list
+does.
+
+`run_mocked` and `assert_query_result` return `Rows`, a list of row dicts: it
+compares equal to a plain list, and indexing it gives a `dict`, so code
+written for a list keeps working. It also holds the column names as
+`columns`, even when there are no rows, and a slice keeps them. A column with
+no values to infer a type from, because there are no rows or every value is
+`NULL`, comes out as `object` in pandas and `Null` in polars; name the types
+you need with `dtypes`:
+
+```python
+import polars as pl
+
+none = run_mocked(
+    "SELECT user_id, COUNT(amount) AS n FROM events "
+    "WHERE user_id > 10 GROUP BY user_id",
+    mocks={"events": events},
+    source_dialect="postgres",
+)
+none.to_polars(dtypes={"user_id": pl.Int64, "n": pl.Int64})  # 0 rows, both Int64
+none.to_pandas(dtypes={"user_id": "int64", "n": "int64"})
+```
+
+querytest depends on neither library. It recognises a DataFrame without
+importing pandas or polars, and `to_pandas()` and `to_polars()` import theirs
+only when you call them.
 
 ## Just the rewritten SQL
 
