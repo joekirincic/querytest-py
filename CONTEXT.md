@@ -68,10 +68,22 @@ its table names can be, while its column names are case-insensitive, quoted or
 not; querytest folds those to lower case. So on Snowflake `AMOUNT` matches
 `amount`, on MySQL `Amount` does too, on Postgres `'"Amount"'` matches only a
 row column `'"Amount"'`, on DuckDB (which folds quoted names too) it matches
-`amount`, and on ClickHouse and Fabric only the same case matches. A name
-applies to at most one column and a column takes at most one name, the one
-written the same way first: of Postgres rows with both `id` and `ID`, a type
-for `ID` goes to `ID`. The row key's spelling is the column's name.
+`amount`, and on ClickHouse and Fabric only the same case matches. A name that
+matches no column that way also matches a column whose exact name it is: read
+as a quoted identifier (`matching.normalize_quoted_column`), as
+`information_schema` lists names, so on Postgres a registry name `createdAt`
+types the row key `'"createdAt"'`. In full, a name types, in this order of
+preference, the row key written the same way, the column it resolves to read
+bare, and the column it is the exact name of; each name types at most one
+column and each column takes at most one name, so the bare reading wins where
+both are possible, and every link is one the query could make. Of Postgres
+rows with both `id` and `ID`, a type for `ID` goes to `ID`; a Postgres
+registry with distinct columns `"Bb"` and `bb`, written `{"Bb": ..., "bb":
+...}`, types each row column it names. Two names raise `InvalidSchemasError`
+only when one of them can't apply: with rows, when they read the same bare and
+quoted (`x` and `X` on DuckDB); with no rows, when they read the same bare,
+since both would be emitted as that column. The row key's spelling is the
+column's name.
 
 **Mock shape** — the ordered columns and resolved types a Mock resolves to,
 after coherence checks. Columns come from the first row (or from `types`, when

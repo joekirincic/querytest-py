@@ -235,7 +235,8 @@ def test_the_row_key_spelling_is_the_column_name() -> None:
         ("postgres", "amount", '"amount"', True),
         ("postgres", "amount", '"Amount"', False),
         ("postgres", '"Amount"', '"Amount"', True),
-        ("postgres", '"Amount"', "Amount", False),
+        # A name as information_schema lists it types the quoted column.
+        ("postgres", '"Amount"', "Amount", True),
         # Snowflake folds to upper case.
         ("snowflake", "amount", "AMOUNT", True),
         ("snowflake", "amount", '"AMOUNT"', True),
@@ -285,6 +286,160 @@ def test_types_names_match_as_the_dialect_resolves_identifiers(
     else:
         assert "DECIMAL(10, 3)" not in sql
         assert list(plan.ignored_types.values()) == [(type_name,)]
+
+
+# --- Names as information_schema lists them (review of #109) -----------------
+
+
+def test_a_registry_name_types_a_quoted_mixed_case_column() -> None:
+    # information_schema lists the column `"createdAt"` as createdAt; read
+    # bare that folds to createdat on Postgres, but the exact name matches.
+    rows = [{'"createdAt"': "2024-01-01 10:00:00", "id": 1}]
+    types = {"id": "INT", "createdAt": "TIMESTAMP(3)", "email": "TEXT"}
+    mocks = {"users": mock_table(rows, types=types)}
+    sql = 'SELECT id, "createdAt" FROM users'
+
+    assert run_mocked(sql, mocks, "postgres") == [
+        {"id": 1, "createdAt": datetime.datetime(2024, 1, 1, 10, 0)}
+    ]
+    assert dict(analyze(sql, mocks, "postgres").ignored_types) == {"users": ("email",)}
+
+
+BB = {"Bb": "DECIMAL(10, 3)", "bb": "BIGINT", "id": "INT"}
+
+
+@pytest.mark.parametrize(
+    ("row_keys", "expected", "ignored"),
+    [
+        # Neither column: both names ignored, and no error.
+        (["id"], [], ("Bb", "bb")),
+        # The quoted column only: `Bb` names it exactly.
+        (['"Bb"'], ['CAST(1 AS DECIMAL(10, 3)) AS "Bb"'], ("bb",)),
+        # The bare column only: `bb` is written the same way; `Bb` would
+        # resolve to it bare, but means the other column quoted.
+        (["bb"], ["CAST(1 AS BIGINT) AS bb"], ("Bb",)),
+        # Both: each name types its own column.
+        (
+            ['"Bb"', "bb"],
+            ['CAST(1 AS DECIMAL(10, 3)) AS "Bb"', "CAST(1 AS BIGINT) AS bb"],
+            (),
+        ),
+    ],
+)
+def test_a_postgres_registry_with_columns_differing_in_case(
+    row_keys: list[str], expected: list[str], ignored: tuple[str, ...]
+) -> None:
+    row: dict[str, Any] = dict.fromkeys(row_keys, 1) | {"id": 1}
+    plan = analyze("SELECT * FROM t", {"t": mock_table([row], types=BB)}, "postgres")
+    sql = plan.to_sql()
+    for expected_cast in expected:
+        assert expected_cast in sql
+    assert sql.count("DECIMAL") == sum("DECIMAL" in c for c in expected)
+    assert dict(plan.ignored_types) == ({"t": ignored} if ignored else {})
+
+
+def test_the_folded_match_wins_over_the_exact_name() -> None:
+    # `Bb` read bare is `bb`, which the rows have: that is how the query
+    # would read it unquoted, so it goes there, not to `"Bb"`.
+    plan = analyze(
+        "SELECT * FROM t",
+        {"t": mock_table([{'"Bb"': 1, "bb": 2}], types={"Bb": "BIGINT"})},
+        "postgres",
+    )
+    assert "CAST(2 AS BIGINT) AS bb" in plan.to_sql()
+    assert '1 AS "Bb"' in plan.to_sql()
+
+
+def test_an_empty_mock_with_names_folding_together_still_raises() -> None:
+    # With no rows both would be emitted as columns, and bare they are one.
+    with pytest.raises(InvalidSchemasError) as excinfo:
+        analyze("SELECT * FROM t", {"t": mock_table([], types=BB)}, "postgres")
+    assert str(excinfo.value) == (
+        "mock table 't': `types` names 'Bb' and 'bb' are the same column in "
+        "postgres, 'bb'; keep only one of them, or write the one that names a "
+        "quoted column in double quotes."
+    )
+    # Written in double quotes, it is another column.
+    quoted = {'"Bb"': "BIGINT", "bb": "INT"}
+    sql = render_mocked(
+        "SELECT * FROM t", {"t": mock_table([], types=quoted)}, "postgres"
+    )
+    assert 'CAST(NULL AS BIGINT) AS "Bb", CAST(NULL AS INT) AS bb' in sql
+
+
+@pytest.mark.parametrize(
+    ("row_key", "type_name", "applies"),
+    [
+        # An upper-case registry types bare rows, which fold to upper case.
+        ("amount", "AMOUNT", True),
+        # ... but not the quoted lower-case column, a different column.
+        ('"amount"', "AMOUNT", False),
+        # A lower-case name is the exact name of the quoted column ...
+        ('"amount"', "amount", True),
+        # ... and bare it folds to AMOUNT, so it types bare rows too.
+        ("amount", "amount", True),
+        # A name written in quotes is read as it is.
+        ('"amount"', '"amount"', True),
+        ("amount", '"amount"', False),
+        ('"AMOUNT"', "AMOUNT", True),
+    ],
+)
+def test_snowflake_registry_names_against_bare_and_quoted_rows(
+    row_key: str, type_name: str, applies: bool
+) -> None:
+    plan = analyze(
+        "SELECT * FROM t",
+        {
+            "t": mock_table(
+                [{row_key: 1, "x": 2}], types={type_name: "BIGINT", "x": "INT"}
+            )
+        },
+        "snowflake",
+    )
+    assert ("CAST(1 AS BIGINT)" in plan.to_sql()) == applies
+
+
+@pytest.mark.parametrize(
+    "dialect",
+    ["postgres", "snowflake", "duckdb", "bigquery", "clickhouse", "tsql", "oracle"],
+)
+def test_a_type_only_applies_to_a_column_its_name_can_mean(dialect: str) -> None:
+    # Whatever the spelling, a `types` name only types a row column that the
+    # name, read bare or quoted, resolves to in the dialect, by sqlglot's own
+    # identifier folding.
+    from sqlglot import exp
+    from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
+
+    def resolve(name: str, quoted: bool) -> str:
+        ident = exp.to_identifier(name, quoted=quoted)
+        normalize_identifiers(ident, dialect=dialect)
+        return ident.name
+
+    def readings(key: str) -> set[str]:
+        if len(key) > 2 and key[0] == key[-1] == '"':
+            return {resolve(key[1:-1], True)}
+        return {resolve(key, False), resolve(key, True)}
+
+    def row_reading(key: str) -> str:
+        if len(key) > 2 and key[0] == key[-1] == '"':
+            return resolve(key[1:-1], True)
+        return resolve(key, not exp.SAFE_IDENTIFIER_RE.match(key))
+
+    spellings = ["amount", "AMOUNT", "Amount", '"amount"', '"AMOUNT"', '"Amount"']
+    for row_key in spellings:
+        for type_name in spellings:
+            plan = analyze(
+                "SELECT * FROM t",
+                {
+                    "t": mock_table(
+                        [{row_key: 1, "x": 2}],
+                        types={type_name: "BIGINT", "x": "INT"},
+                    )
+                },
+                dialect,
+            )
+            if "CAST(1 AS BIGINT)" in plan.to_sql("duckdb"):
+                assert row_reading(row_key) in readings(type_name), (row_key, type_name)
 
 
 # --- The MySQL family's column names (review of #109) -------------------------

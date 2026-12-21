@@ -153,7 +153,9 @@ in the real database, and `typed("shop.orders", rows)` is the mock
 with `|`. The types cast strings like these and give each column its real
 precision: `NUMERIC(10, 2)`, where `Decimal("19.99")` alone would make it
 `DECIMAL(4, 2)`. They are read in the source dialect, so you can copy them
-from `information_schema` as they are. `TABLES` is an ordinary dict, which
+from `information_schema` as they are: a mixed-case name there, such as
+`createdAt` for a column the query reads as `"createdAt"`, types the row key
+`'"createdAt"'`. `TABLES` is an ordinary dict, which
 querytest never sees whole: keep it however suits your project.
 
 A mock's rows decide its columns. `typed` passes a table's whole entry, and

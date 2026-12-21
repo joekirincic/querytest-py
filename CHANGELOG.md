@@ -73,8 +73,11 @@ break).
     the same column, as the source dialect folds column names: on Snowflake
     `AMOUNT` types `amount`, on MySQL, Doris, StarRocks and SingleStore any
     case does, and a name in double quotes keeps its case where the dialect
-    keeps a quoted name's case. Two names that are one column raise
-    `InvalidSchemasError`.
+    keeps a quoted name's case. A name that matches no column that way
+    also matches a column whose exact name it is, as `information_schema`
+    lists names, so on Postgres `createdAt` types the row key
+    `'"createdAt"'`. Two names raise `InvalidSchemasError` only when just
+    one of them could apply.
   - `RewritePlan.ignored_types` lists, per mock, the `types` names that
     matched no column, and the printed plan shows them. An all-`NULL`
     column's `MissingSchemaError` suggests an ignored name a few edits away.

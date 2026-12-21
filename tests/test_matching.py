@@ -5,7 +5,12 @@ import sqlglot
 from sqlglot import exp
 
 from querytest import MockKeyError, QuerytestError
-from querytest.matching import normalize_column, normalize_key, normalize_table
+from querytest.matching import (
+    normalize_column,
+    normalize_key,
+    normalize_quoted_column,
+    normalize_table,
+)
 
 
 def _table_of(sql: str, dialect: str) -> exp.Table:
@@ -125,3 +130,20 @@ def test_normalize_key_error_attributes() -> None:
 )
 def test_normalize_column(name: str, dialect: str, expected: str) -> None:
     assert normalize_column(name, dialect) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "dialect", "expected"),
+    [
+        # The exact name, as information_schema lists it.
+        ("createdAt", "postgres", "createdAt"),
+        ("amount", "snowflake", "amount"),
+        ('"createdAt"', "postgres", "createdAt"),
+        ('a"b', "postgres", 'a"b'),
+        # Where quoted names fold too, it folds.
+        ("createdAt", "duckdb", "createdat"),
+        ("createdAt", "mysql", "createdat"),
+    ],
+)
+def test_normalize_quoted_column(name: str, dialect: str, expected: str) -> None:
+    assert normalize_quoted_column(name, dialect) == expected

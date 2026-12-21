@@ -82,6 +82,18 @@ def normalize_column(name: str, dialect: str) -> str:
     return ident.name
 
 
+def normalize_quoted_column(name: str, dialect: str) -> str:
+    """The name the mock column `name` resolves to in `dialect` when read as
+    a quoted identifier: the exact name a database lists in
+    ``information_schema``. On Postgres `createdAt` gives `createdAt`, where
+    `normalize_column` gives `createdat`; on DuckDB, which folds quoted names
+    too, both give `createdat`. A name already written in double quotes is
+    read as it is."""
+    if mock_column_identifier(name).args.get("quoted"):
+        return normalize_column(name, dialect)
+    return normalize_column('"' + name.replace('"', '""') + '"', dialect)
+
+
 @functools.lru_cache(maxsize=64)
 def _case_insensitive_columns(dialect: str) -> bool:
     """Whether `dialect` resolves column names case-insensitively although

@@ -25,7 +25,7 @@ from .errors import (
     MockShapeError,
     SchemaTypeError,
 )
-from .matching import normalize_column
+from .matching import normalize_column, normalize_quoted_column
 from .types import QueryTestType, SchemaType
 
 if TYPE_CHECKING:  # type hints only; querytest never imports either library
@@ -152,7 +152,11 @@ def mock_table(
         A name written with double quotes, ``'"Amount"'``, is a quoted name:
         it keeps its case where the dialect keeps a quoted name's case
         (Postgres, Snowflake), and is folded like any other where it
-        doesn't (DuckDB, BigQuery). With no rows, every entry is a column.
+        doesn't (DuckDB, BigQuery). A name that matches no column that
+        way also matches a column whose exact name it is, as
+        ``information_schema`` lists names: on Postgres ``"createdAt"``
+        types the row key ``'"createdAt"'``. With no rows, every entry is a
+        column.
         Only the entries that apply are read as types, so an entry for
         another column may hold a type querytest can't read, such as a
         Postgres enum.
@@ -301,26 +305,42 @@ def match_types(
     """Match a mock's `types` (checked by `mock_table`) to the columns of its
     rows, and parse the entries that apply.
 
-    The rows decide the columns. A `types` name applies to the row column
-    written the same way, or else to the row column it resolves to in
-    `dialect` (`normalize_column`), each name to at most one column and each
-    column taking at most one name; a name that applies to none is ignored.
+    The rows decide the columns. A `types` name applies to a row column, in
+    this order of preference:
+
+    1. the row column written the same way;
+    2. the row column the name resolves to in `dialect`, read as the query
+       would read it bare (`normalize_column`);
+    3. the row column whose resolved name is the name read as a quoted
+       identifier (`normalize_quoted_column`): the exact column name, as
+       ``information_schema`` lists it, so a registry entry ``createdAt``
+       types the row key ``'"createdAt"'`` on Postgres.
+
+    Each name applies to at most one column and each column takes at most one
+    name, taken in that order, the earlier `types` names and row columns
+    first; a name that applies to none is ignored. Every link is one the
+    query could make: the name, read bare or quoted, resolves to that column.
+
     With no rows, every `types` name is a column. Only the entries that apply
     are parsed, so a type querytest can't read (a Postgres enum, say) does no
-    harm in an ignored entry. Two `types` names that resolve to the same
-    column raise `InvalidSchemasError`, since only one of them could apply.
+    harm in an ignored entry.
+
+    Two names raise `InvalidSchemasError` when only one of them could apply:
+    with rows, a name that lost its column to another name that reads the
+    same bare and quoted (``x`` and ``X`` on DuckDB); with no rows, two names
+    that read the same bare, since both would be emitted as that column.
     """
-    by_name: dict[str, str] = {}
-    for name in types:
-        resolved = normalize_column(name, dialect)
-        if resolved in by_name:
-            raise InvalidSchemasError(
-                f"mock table {label!r}: `types` names {by_name[resolved]!r} and "
-                f"{name!r} are the same column in {dialect}, {resolved!r}; keep "
-                "only one of them."
-            )
-        by_name[resolved] = name
+    bare = {name: normalize_column(name, dialect) for name in types}
+    quoted = {name: normalize_quoted_column(name, dialect) for name in types}
     if not rows:
+        seen: dict[str, str] = {}
+        for name, resolved in bare.items():
+            if resolved in seen:
+                first = seen[resolved]
+                raise _same_column(
+                    label, first, name, resolved, dialect, quoted[first] != quoted[name]
+                )
+            seen[resolved] = name
         return MockTypes(
             {
                 name: _parse_type(label, name, value, dialect, empty=True)
@@ -329,18 +349,30 @@ def match_types(
             (),
         )
     columns = list(rows[0])
+    resolved_column = {column: normalize_column(column, dialect) for column in columns}
+    links = (
+        lambda name, column: name == column,
+        lambda name, column: bare[name] == resolved_column[column],
+        lambda name, column: quoted[name] == resolved_column[column],
+    )
     applied: dict[str, str] = {}  # row column -> the `types` name for it
-    # The same spelling first, so that of two row keys that resolve to one
-    # column (`id` and `ID` on Postgres), the type goes to the one it names.
-    for column in columns:
-        if column in types:
-            applied[column] = column
-    for column in columns:
-        name = by_name.get(normalize_column(column, dialect))
-        if column not in applied and name is not None:
-            if name not in applied.values():
-                applied[column] = name
+    for link in links:
+        for name in types:
+            if name in applied.values():
+                continue
+            for column in columns:
+                if column not in applied and link(name, column):
+                    applied[column] = name
+                    break
     used = set(applied.values())
+    for name in types:
+        if name in used:
+            continue
+        for column, winner in applied.items():
+            if any(link(name, column) for link in links) and (
+                bare[name] == bare[winner] and quoted[name] == quoted[winner]
+            ):
+                raise _same_column(label, winner, name, bare[name], dialect, False)
     return MockTypes(
         {
             column: _parse_type(
@@ -350,4 +382,26 @@ def match_types(
             if column in applied
         },
         tuple(name for name in types if name not in used),
+    )
+
+
+def _same_column(
+    label: str,
+    first: str,
+    second: str,
+    resolved: str,
+    dialect: str,
+    quoting_helps: bool,
+) -> InvalidSchemasError:
+    """Two `types` names of which only one could apply. `quoting_helps` when
+    their quoted readings differ, so that writing the one meant as a quoted
+    column in double quotes would tell them apart."""
+    return InvalidSchemasError(
+        f"mock table {label!r}: `types` names {first!r} and {second!r} are the "
+        f"same column in {dialect}, {resolved!r}; keep only one of them"
+        + (
+            ", or write the one that names a quoted column in double quotes."
+            if quoting_helps
+            else "."
+        )
     )

@@ -50,8 +50,21 @@ a translation gap for a type on a table the test never mocked.
   `amount`, as it would in the query. The row key's spelling is the
   column's name. A name applies to at most one column and a column takes at
   most one name, the one written the same way first, so of degenerate rows
-  holding both `id` and `ID` on Postgres, a type for `ID` goes to `ID`. Two
-  `types` names that resolve to one column raise `InvalidSchemasError`.
+  holding both `id` and `ID` on Postgres, a type for `ID` goes to `ID`.
+- **A name also matches a column whose exact name it is.** A registry copied
+  from `information_schema` lists resolved names: a Postgres column the
+  query reads as `"createdAt"` is listed as `createdAt`, which read bare
+  folds to `createdat` and would match nothing, silently dropping its type.
+  So a name that matches no column by the rule above also matches a row
+  column whose resolved name equals the name read as a quoted identifier.
+  The bare reading wins where both are possible. Every link is still one the
+  query could make: the name, read bare or quoted, resolves to that column.
+  This goes a step beyond "the same folding as mock keys", in service of
+  passing a registry entry from `information_schema` whole. Two names raise
+  `InvalidSchemasError` only when one of them can't apply: with rows, when
+  they read the same bare and quoted (`x` and `X` on DuckDB), not when they
+  name different columns quoted (`"Bb"` and `bb` on Postgres); with no rows,
+  when they read the same bare, since both would be emitted as that column.
 - **Only the entries that apply are read as types.** Matching comes first,
   and then only the matched entries are parsed (all of them for a mock with
   no rows). A registry entry may name a column whose type querytest can't

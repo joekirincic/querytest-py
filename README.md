@@ -195,8 +195,12 @@ lower-case rows (`amount`), and on MySQL, whose column names are
 case-insensitive, any case matches. A name in double quotes (`'"Amount"'`) is
 a quoted name, which keeps its case where the dialect keeps a quoted name's
 case (Postgres, Snowflake) and is folded where it doesn't (DuckDB, BigQuery).
-Only the entries that apply are read as types, so an entry for another column
-may hold a type querytest can't read, such as a Postgres enum. When none of the
+A name that matches no column that way also matches a column whose exact name
+it is, as `information_schema` lists names, so on Postgres a registry name
+`createdAt` types the row key `'"createdAt"'`, the column a query reads as
+`"createdAt"`; the bare reading wins where both are possible. Only the entries
+that apply are read as types, so an entry for another column may hold a type
+querytest can't read, such as a Postgres enum. When none of the
 names match, `mock_table` was most likely given another table's types, and
 `MockShapeError` says so. A misspelled name is ignored like any other, and the
 column's type is inferred from its values; `analyze(...).ignored_types` lists
