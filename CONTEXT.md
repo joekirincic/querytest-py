@@ -121,10 +121,11 @@ row dicts, equal to a plain list of the same dicts, that also carries the
 result's `columns` from the cursor's description (so an empty result still
 has them). A query that returns a name twice, such as `SELECT *` of a join
 whose tables both have `id`, raises `InvalidArgumentError` naming it, as a row
-dict could hold only one of the values. A slice is a `Rows` with the same columns; `to_pandas` and
-`to_polars` convert it, importing their library only then, with `dtypes` for
-columns that have no values to infer a type from; a row whose keys are not
-`columns` (edited by hand) makes them raise rather than drop or blank values.
+dict could hold only one of the values. A slice is a `Rows` with the same
+columns; `to_pandas` and `to_polars` convert it, importing their library only
+then, with `dtypes` for columns that have no values to infer a type from; a
+row whose keys are not `columns` (edited by hand) makes them raise rather
+than drop or blank values.
 (`docs/adr/0011-rows-is-a-list-that-knows-its-columns.md`)
 
 **Real table** — a table reference in the query. Each is either *mocked* or
