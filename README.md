@@ -241,6 +241,21 @@ float `NaN` stays `NaN`. The index is not part of the rows: call
 list of dicts, so an empty DataFrame needs a `schemas` entry as an empty list
 does.
 
+A list of row dicts may hold numpy and pandas values too, such as rows from
+`df.to_dict("records")`. querytest reads each as the Python value it stands
+for: `np.int64(3)` is `3`, a `Timestamp` is a `datetime`, and `NaT` and
+`pd.NA` are `NULL`. Two things differ from passing the DataFrame itself:
+
+- **A float `NaN` is `NULL` only in a pandas DataFrame.** In a list of rows it
+  is a value, so `x IS NULL` is false for it in a mock, and in `expected` it
+  does not match a `NULL`. pandas marks a missing value with `NaN`, so pass
+  the DataFrame itself, or write `None`.
+- **Only a DataFrame cuts nanoseconds**, to microseconds, as a Python
+  `datetime` holds no more. In a list of rows, a value with no exact Python
+  equivalent, such as a timestamp with nanoseconds, is kept as it is, and a
+  `schemas` entry writes it as its own text: a DuckDB `TIMESTAMP_NS` column
+  keeps the nanoseconds.
+
 `run_mocked` and `assert_query_result` return `Rows`, a list of row dicts: it
 compares equal to a plain list, and indexing it gives a `dict`, so code
 written for a list keeps working. It also holds the column names as

@@ -18,10 +18,15 @@ raise `UnsupportedStatementError` (`docs/adr/0009-only-select-statements-are-tes
 Keyed by a table name; the key is normalized before matching. The rows are a
 list of row dicts or a pandas or polars DataFrame; a DataFrame becomes row
 dicts first (`_frames.frame_rows`), recognised by its class's module so that
-querytest never imports pandas, polars or numpy. A pandas missing value
-(`NaN`, `NaT`, `pd.NA`) becomes None and a numpy scalar its Python value; a
-polars frame's values are already Python's, and a float `NaN` there stays
-`NaN`.
+querytest never imports pandas, polars or numpy. A polars frame's values are
+already Python's. A numpy or pandas value, in a pandas DataFrame or a list of
+row dicts, is made the Python value it stands for when one means exactly the
+same (`_frames.python_rows`); otherwise it is kept, and written as its own
+text under a schema. `NaT` and `pd.NA` become None. A float `NaN` becomes None
+only in a pandas DataFrame, where it marks a missing value; in a list of row
+dicts and in a polars frame it stays `NaN`. A DataFrame cuts nanoseconds to
+microseconds, as Python's `datetime` holds no more; a list of row dicts keeps
+them.
 
 **Mock shape** — the ordered columns and resolved types a Mock resolves to,
 after coherence checks. Columns come from the first row (or the schema, when

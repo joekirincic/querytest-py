@@ -32,9 +32,10 @@ break).
   `expected` matches a `NULL` in the result), numpy values are their Python
   equivalents, and `Timestamp` and `Timedelta` are `datetime` and
   `timedelta`. In a polars DataFrame `null` is `NULL` and a float `NaN` stays
-  `NaN`. The index is not part of the rows. A pandas DataFrame whose column
-  names repeat raises `MockShapeError`, where `to_dict` would drop columns.
-  Lists of row dicts are unchanged. (#110)
+  `NaN`. A timestamp's nanoseconds are cut to microseconds, as a `datetime`
+  holds no more. The index is not part of the rows. A pandas DataFrame whose
+  column names repeat raises `MockShapeError`, where `to_dict` would drop
+  columns. (#110)
 - **`Rows`, the result of `run_mocked` and `assert_query_result`**: a `list`
   of row dicts that compares equal to a plain list and also has:
   - `columns`, the column names, also when there are no rows, on any
@@ -51,6 +52,25 @@ break).
 
   Operations that build a new list (`rows + other`, `sorted(rows)`, a list
   comprehension) return a plain `list`, as for any `list` subclass. (#110)
+
+### Fixed
+
+- **numpy and pandas values in a list of row dicts are read as Python
+  values**, in a mock and in `expected`: a numpy scalar is its Python
+  equivalent, `NaT` and `pd.NA` are `NULL`, and a `Timestamp` or `Timedelta`
+  is a `datetime` or `timedelta`. Before, `pd.NaT` in a mock raised a bare
+  `ValueError` and `np.int64(3)` needed a `schemas` entry. In `expected`,
+  `np.int64(3)`, a `Timestamp` and `NaT` never matched the query's `3`,
+  `datetime` and `NULL`. A value with no exact Python equivalent (a
+  timestamp with nanoseconds, a `datetime64` in months, a structured numpy
+  scalar) is kept, and a `schemas` entry writes it as its own text, as
+  before. A float `NaN` stays `NaN`, not `NULL`, as in a polars DataFrame:
+  rows from `df.to_dict("records")` keep the `NaN` pandas uses for a missing
+  value, so pass the DataFrame itself, or write `None`. (#91)
+- **A numpy array in a cell raises `UnsupportedColumnError`**, naming the
+  table, row and column, in a list of rows or a DataFrame (in `expected`,
+  `InvalidArgumentError`). Under a `schemas` entry it was written as its
+  text, `'[1 2]'`. (#91)
 
 ## [0.3.0] - 2026-12-19
 

@@ -108,9 +108,10 @@ class ExecutionError(QuerytestError):
 class AmbiguousTypeError(QuerytestError):
     """Raised when a mock value can't render as a SQL literal without a schema.
 
-    For example a UUID, a dict, or a column mixing naive and aware datetimes;
-    add a schema entry to pin the column's type so the value can be cast. One
-    error names every such column, with a `schemas` argument to start from.
+    For example a UUID, a dict, a numpy ``datetime64`` with nanoseconds, or a
+    column mixing naive and aware datetimes. Add a schema entry to pin the
+    column's type so the value can be cast. One error names every such
+    column, with a `schemas` argument to start from.
     """
 
 
@@ -288,7 +289,9 @@ class UnsupportedColumnError(QuerytestError, TypeError):
     querytest writes a value as a SQL literal, or under a schema's CAST as its
     text. Bytes, sets and objects with no text form of their own (a plain
     ``object()``, a class without ``__str__``) have no text that means their
-    value, so they can't be written either way. Convert them first.
+    value, so they can't be written either way. Convert them first. A numpy
+    array raises it too, as its text is ``[1 2]``: ``.tolist()`` makes it a
+    list. In `expected`, such an array raises `InvalidArgumentError`.
 
     Attributes:
         column: the mock column holding the value.

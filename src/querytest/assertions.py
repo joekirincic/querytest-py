@@ -16,7 +16,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
 
 from ._engines import reads_percent
-from ._frames import frame_rows
+from ._frames import frame_rows, python_rows
 from ._options import resolve_source_dialect
 from ._validate import columns_hint
 from .api import _run_target, run_mocked
@@ -85,10 +85,13 @@ def assert_query_result(
         dicts or a pandas or polars DataFrame.
     expected
         The rows you expect: a list of rows, each a mapping of column names
-        to values, or a pandas or polars DataFrame. In a pandas DataFrame, a
-        missing value (``NaN``, ``NaT``, ``pd.NA``) is ``NULL``, so it
-        matches ``None`` in the query's rows, and a numpy value is its Python
-        equivalent.
+        to values, or a pandas or polars DataFrame. Its values are read as a
+        mock's are (see `run_mocked`): ``NaT`` and ``pd.NA`` match ``None`` in
+        the query's rows, and so does ``NaN`` in a pandas DataFrame. In a
+        list of rows, such as one from ``df.to_dict("records")``, a float
+        ``NaN`` stays ``NaN`` and does not match ``None``: pass the DataFrame
+        itself, or write ``None``. A timestamp with nanoseconds in a list of
+        rows keeps them, so it does not match a ``datetime``.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
@@ -127,8 +130,9 @@ def assert_query_result(
     AssertionError
         If the rows differ from `expected`.
     InvalidArgumentError
-        If `expected` is neither a sequence of mappings nor a DataFrame. It is
-        also a `TypeError`, which this raised before.
+        If `expected` is neither a sequence of mappings nor a DataFrame
+        (it is also a `TypeError`, which this raised before), or holds a
+        numpy array.
     """
     __tracebackhide__ = True  # pytest: show the caller's line, not this one
     expected_rows = _check_expected(expected)
@@ -179,9 +183,14 @@ def assert_query_result(
 
 def _check_expected(expected: object) -> Sequence[Mapping[str, object]]:
     """`expected` as a list of rows: a pandas or polars DataFrame converted
-    as a mock is, so that a pandas missing value is None."""
+    as a mock is, so that a pandas missing value is None, and numpy and
+    pandas values in a list of rows made Python values as in a mock."""
+    # Rows are numbered from 1 in a message, as in the failure's diff.
     frame = frame_rows(
-        expected, "`expected`", lambda m: InvalidArgumentError(m, argument="expected")
+        expected,
+        "`expected`",
+        lambda m: InvalidArgumentError(m, argument="expected"),
+        first_row=1,
     )
     if frame is not None:
         return frame
@@ -198,7 +207,15 @@ def _check_expected(expected: object) -> Sequence[Mapping[str, object]]:
     elif isinstance(expected, Sequence) and all(
         isinstance(row, Mapping) for row in expected
     ):
-        return list(cast(Sequence[Mapping[str, object]], expected))
+        rows = python_rows(
+            cast(Sequence[Mapping[str, object]], expected),
+            "`expected`",
+            lambda message, column, value: InvalidArgumentError(
+                message, argument="expected"
+            ),
+            first_row=1,
+        )
+        return list(cast(Sequence[Mapping[str, object]], rows))
     raise InvalidArgumentError(
         "`expected` must be a sequence of rows, each a mapping of column names "
         f"to values, or a pandas or polars DataFrame, not "
