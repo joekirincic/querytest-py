@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime
 import functools
+import json
 import math
 import sys
 from collections.abc import Mapping, Sequence
@@ -355,16 +356,31 @@ def _rendered_for_failure(
 ) -> str | None:
     """The SQL that ran, as run_mocked rendered it but pretty-printed, each
     mock CTE collapsed to one line (#75), and cut to its first lines; None
-    if it can't be rendered again."""
+    if it can't be rendered again.
+
+    The collapsing leans on sqlglot's internals. Should it fail, the SQL is
+    shown in full, as it was before #75, rather than not at all."""
     target, where = _run_target(source_dialect, connection)
     escape_percent = params is not None and reads_percent(connection)
     try:
         plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
-        rendered = plan._render_collapsed(target, select_cte, escape_percent)
     except Exception:
         return None
+    try:
+        rendered = plan._render_collapsed(target, select_cte, escape_percent)
+        collapsed = bool(plan.mocked)
+    except Exception:
+        # run_mocked has warned about large mocks already.
+        plan._warned_large.update(plan.mocked)
+        try:
+            rendered = plan._render(target, select_cte, True, escape_percent)[0]
+        except Exception:
+            return None
+        collapsed = False
+    # A select_cte changes the statement, so the call that shows it names it.
+    cte = "" if select_cte is None else f"select_cte={json.dumps(select_cte)}, "
     see = (
-        f'`analyze(...).to_sql("{target}", pretty=True)`'
+        f'`analyze(...).to_sql("{target}", {cte}pretty=True)`'
         if where is not None
         else "`render_mocked(..., pretty=True)`"
     )
@@ -372,12 +388,12 @@ def _rendered_for_failure(
     # Without its mock rows the excerpt no longer runs, so say where the
     # whole statement is even when nothing is cut.
     heading = "The rewritten SQL that ran"
-    if plan.mocked:
+    if collapsed:
         heading += ", with the mock rows left out"
     out = [heading + ":", *lines[:_MAX_SQL_LINES]]
     more = len(lines) - _MAX_SQL_LINES
     if more > 0:
         out.append(f"... {more} more lines: see {see}.")
-    elif plan.mocked:
+    elif collapsed:
         out.append(f"For the full SQL, see {see}.")
     return "\n".join(out)
