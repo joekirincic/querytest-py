@@ -14,36 +14,71 @@ second statement raises `MultipleStatementsError`. And a query: a `SELECT`
 `CREATE TABLE ... AS`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` and the rest
 raise `UnsupportedStatementError` (`docs/adr/0009-only-select-statements-are-tested.md`).
 
-**Mock** — Python-supplied rows (and optional schema) standing in for a table.
-Keyed by a table name; the key is normalized before matching. The rows are a
-list of row dicts or a pandas or polars DataFrame; a DataFrame becomes row
-dicts first (`_frames.frame_rows`), recognised by its class's module so that
-querytest never imports pandas, polars or numpy. A polars frame's values are
-already Python's. A numpy or pandas value, in a pandas DataFrame or a list of
-row dicts, is made the Python value it stands for when one means exactly the
-same (`_frames.python_rows`); otherwise it is kept, and written as its own
-text under a schema. `NaT` and `pd.NA` become None. A float `NaN` becomes None
-only in a pandas DataFrame, where it marks a missing value; in a list of row
-dicts and in a polars frame it stays `NaN`. A DataFrame cuts nanoseconds to
-microseconds, as Python's `datetime` holds no more; a list of row dicts keeps
-them.
+**Mock** — Python-supplied rows standing in for a table, with optional column
+types. Keyed by a table name; the key is normalized before matching. The rows
+are a list of row dicts or a pandas or polars DataFrame; a DataFrame becomes
+row dicts first (`_frames.frame_rows`), recognised by its class's module so
+that querytest never imports pandas, polars or numpy. A polars frame's values
+are already Python's. A numpy or pandas value, in a pandas DataFrame or a list
+of row dicts, is made the Python value it stands for when one means exactly
+the same (`_frames.python_rows`); otherwise it is kept, and written as its own
+text under a type given for its column. `NaT` and `pd.NA` become None. A float
+`NaN` becomes None only in a pandas DataFrame, where it marks a missing value;
+in a list of row dicts and in a polars frame it stays `NaN`. A DataFrame cuts
+nanoseconds to microseconds, as Python's `datetime` holds no more; a list of
+row dicts keeps them. A mock that needs types is a **Mock table**; any other is
+its rows as they are.
+
+**Mock table** (`MockTable`) — a mock's rows together with its column
+**types**, made by `mock_table(rows, types=...)`: an immutable value holding a
+copy of the rows (a DataFrame's records) and a read-only `types` mapping. Types
+travel with the mock they describe, so no second argument keyed by the same
+table names can fall out of step with `mocks` (the removed `schemas` argument
+did, #109; `docs/adr/0010-types-travel-with-their-mock.md`). `mock_table`
+checks what it can without the source dialect or the mock's key (rows of the
+right shape; `types` a mapping of non-empty names to a `QueryTestType` member
+or a non-blank string). Its rows' values are made Python values when the mock
+is used (`_validate.check_mocks`), by the rules above, a DataFrame's by a
+DataFrame's, so that a message about one names the mock's key; `analyze`
+parses each type string in the source dialect. `types=None` and `types={}`
+both mean none, and a `MockTable` can't wrap another.
+
+**Types** (of a Mock table) — `types` maps a column name to a `QueryTestType`
+member or a type string read in the source dialect; a string may carry
+parameters (`DECIMAL(18, 2)`), emitted in the CAST as given. The rows decide
+the columns: a `types` name applies to the row column it resolves to
+(**Column name matching**), and is **ignored** when it resolves to none, so a
+whole registry entry for a table can be passed for a mock with a few of its
+columns. Ignored names are reported per mock by `RewritePlan.ignored_types`.
+With no rows, every `types` name is a column. A string that isn't a SQL type
+raises `SchemaTypeError`, even in an ignored entry; two names that resolve to
+the same column raise `InvalidSchemasError`.
+
+**Column name matching** — a `types` name matches a row column when both
+resolve to the same identifier in the source dialect (`matching.normalize_column`):
+each is read as a mock column name is emitted (bare when it can be, quoted when
+it can't, quoted when written with literal double quotes) and folded as the
+dialect folds identifiers, the way mock keys are matched to tables. On
+Snowflake `AMOUNT` matches `amount`; on Postgres `'"Amount"'` matches only a
+row column `'"Amount"'`; on DuckDB, which folds quoted names too, it matches
+`amount`. The row key's spelling is the column's name.
 
 **Mock shape** — the ordered columns and resolved types a Mock resolves to,
-after coherence checks. Columns come from the first row (or the schema, when
-there are no rows); a column's type is its schema entry, or *inferred* from its
-values when unschema'd (`cte.infer_type`): a bare literal, no CAST, for
-integers, strings and booleans; a CAST to `DOUBLE` for floats, `DATE` for
-dates, `TIMESTAMP` or `TIMESTAMPTZ` for naive or aware datetimes, and the
-narrowest `DECIMAL` for Decimals. A schema entry is a `QueryTestType` member
-or a type string read in the source dialect; a string may carry parameters
-(`DECIMAL(18, 2)`), emitted in the CAST as given. A
-schema entry that isn't a SQL type raises `SchemaTypeError` from `analyze`. Produced by `cte.resolve_mock` and consumed
-by `cte.build_cte`. Its failure modes are `MockShapeError` (rows and schema are
-incoherent — a row's keys don't match, or the schema names a column the rows
-lack) and `MissingSchemaError` (a type can't be inferred — zero rows without a
-schema, or an all-NULL unschema'd column). Distinct from whether the mock's
-*values* can render, which surfaces as one `AmbiguousTypeError` naming every
-column that needs a schema entry, at emission time.
+after coherence checks. Columns come from the first row (or from `types`, when
+there are no rows); a column's type is its matched `types` entry, or
+*inferred* from its values when it has none (`cte.infer_type`): a bare
+literal, no CAST, for integers, strings and booleans; a CAST to `DOUBLE` for
+floats, `DATE` for dates, `TIMESTAMP` or `TIMESTAMPTZ` for naive or aware
+datetimes, and the narrowest `DECIMAL` for Decimals. Produced by
+`cte.resolve_mock` (from the types `mocks.match_types` matched) and consumed by
+`cte.build_cte`. Its failure modes are `MockShapeError` (rows and types are
+incoherent — a row's keys don't match, or `types` names none of the rows'
+columns) and `MissingSchemaError` (a type can't be inferred — zero rows
+without types, or an all-NULL column with no type; the message suggests an
+ignored `types` name a few edits away, the only place such a near miss is
+mentioned). Distinct from whether the mock's *values* can render, which
+surfaces as one `AmbiguousTypeError` naming every column that needs a type,
+at emission time.
 
 **Mock column name** — a key of a mock row, emitted as the mock CTE's column
 alias. Names are data, so one that can't be a bare identifier (a space, a
@@ -102,11 +137,6 @@ the query, usually a typo. Silent by default; it produces confidently-wrong
 results because the intended substitution never happened. Reported by
 `RewritePlan.unused_mocks`. This is a failure `strict` guards against.
 
-**Unused schema** — a `schemas` key with no mock of that name, usually a typo,
-so the type pin it carries never applies. Silent by default. Reported by
-`RewritePlan.unused_schemas`; `strict` raises `UnusedSchemaError` on it. (A
-schema whose mock exists but matched no table is not unused: the mock is.)
-
 **Normalized name** — the canonical qualified-name string used to match tables
 against mock keys, produced by `matching.normalize_table` /
 `normalize_key` (public as `querytest.normalize_key`, for wrappers that need
@@ -114,18 +144,18 @@ to match keys as querytest does). Folds case per dialect (e.g. Postgres lowercas
 identifiers) and joins catalog/db/table with dots. All four `RewritePlan`
 name sets report names in this form.
 
-**Mock key** — a key of `mocks` (or of `schemas`): exactly one table name,
+**Mock key** — a key of `mocks`: exactly one table name,
 `[catalog.][schema.]table`, quoting any part that isn't a plain identifier.
 Anything else — an alias, a second table, a clause, a fourth part — raises
-`MockKeyError` from `analyze`, as do two keys of one argument that normalize
-to the same name.
+`MockKeyError` from `analyze`, as do two keys that normalize to the same
+name.
 
 **Unsupported value** — a mock value with no text that means its value
 (bytes, a set, an object whose type defines neither `__str__` nor `__repr__`).
-querytest writes a value as a literal, or under a schema's CAST as its text, so
-it can write such a value neither way: `UnsupportedColumnError`, raised when
-the mock is rendered. Distinct from an ambiguous value (a date, a list), which
-a schema entry makes writable.
+querytest writes a value as a literal, or under a CAST to its column's type as
+its text, so it can write such a value neither way: `UnsupportedColumnError`,
+raised when the mock is rendered. Distinct from an ambiguous value (a date, a
+list), which a type in `types` makes writable.
 
 **Large mock** — a mock of 100,000 rows or more. Mocks are meant to be small,
 so rendering one draws a `LargeMockWarning`; the render still happens. Separate
@@ -134,7 +164,7 @@ and raises `MockTooLargeError` beyond that.
 
 **Rewrite Plan** (`RewritePlan`) — the result of analysing a query against a
 set of mocks: the facts above (`mocked` / `passthrough` / `unused_mocks` /
-`unused_schemas`), the query's `cte_names`, plus `to_sql(target_dialect,
+`ignored_types`), the query's `cte_names`, plus `to_sql(target_dialect,
 select_cte)`, which renders the rewritten, self-contained statement. Analysis
 is lazy — the plan matches tables up front but builds the mock CTEs only when
 `to_sql` is called, so inspecting which tables matched never depends on
@@ -160,10 +190,10 @@ accepts. Computed from the parsed query before mock CTEs are spliced, so it
 lists only the CTEs the user wrote.
 
 **analyze** — the function that produces a `RewritePlan`. Pure: it never raises
-on policy (passthrough, unused mocks, unused schemas), only on genuine errors:
+on policy (passthrough, unused mocks, ignored types), only on genuine errors:
 unparseable SQL, more than one statement (`MultipleStatementsError`), a bad
-mock key (`MockKeyError`) or a bad schema type (`SchemaTypeError`). Policy is
-the caller's to decide.
+mock key (`MockKeyError`) or a bad type in a mock's `types`
+(`SchemaTypeError`). Policy is the caller's to decide.
 
 **Dialect** — a SQL dialect understood by sqlglot. `source_dialect` parses the
 query. What it is rendered in depends on the entry point: `render_mocked`
@@ -212,9 +242,11 @@ the session's time zone on both engines, so it is never a gap, and sqlglot's
 message about `EXTRACT` from a `TIMESTAMPTZ` is dropped; a source type that keeps
 each value's own offset (Snowflake `TIMESTAMP_TZ`, T-SQL `DATETIMEOFFSET`,
 Trino, Presto, Athena and Oracle `TIMESTAMP WITH TIME ZONE`) loses it in the
-translation, which is one gap for the type wherever the query or a schema uses
-it.
-sqlglot sees mock columns' types (from the schema's CAST or the literal values)
+translation, which is one gap for the type wherever the query or a mocked
+column's type uses it (an ignored `types` entry reaches no SQL, so it is no
+gap).
+sqlglot sees mock columns' types (from the CAST to a given type or the literal
+values)
 for this, so a construct on a mocked column is flagged as it would be on a
 typed literal. When
 source and target are the same dialect nothing is translated, so there are no
@@ -241,12 +273,12 @@ same settings. `source_dialect` has no built-in default: unset, it is an error.
 ## Policy: `strict`
 
 `strict=True`, the default on `render_mocked` / `run_mocked` (as in the R
-package), means nothing you passed may go unused: it raises
+package), means no mock you passed may go unused: it raises
 `UnmockedTableError` when `unused_mocks` is non-empty (a mock you supplied
-matched nothing), and `UnusedSchemaError` when `unused_schemas` is non-empty
-(a schema you supplied has no mock), each with its `unused` keys and a
-**suggestion**. `strict=False` allows them. Strict does **not** raise on
-passthrough tables; leaving real tables unmocked is intentional. Callers
+matched nothing), with its `unused` keys and a **suggestion**. `strict=False`
+allows them. `strict` governs mocks only: ignored `types` entries never raise
+(#109). Strict does **not** raise on passthrough tables; leaving real tables
+unmocked is intentional. Callers
 wanting finer policy inspect the `RewritePlan` directly (e.g.
 `assert plan.mocked == {...}`, `assert not plan.passthrough`).
 
@@ -254,8 +286,9 @@ wanting finer policy inspect the `RewritePlan` directly (e.g.
 meant for (`RewritePlan.suggestions`), as mock keys you could write: the first
 rule that finds any wins — the same table name, the same name ignoring case, a
 name a few edits away (none for names of three characters or fewer, one for
-up to five, else two). For an unused schema key, the mock keys a few edits
-away. The rules are the R package's.
+up to five, else two). For an all-NULL mock column with no type, the ignored
+`types` names a few edits away, inside `MissingSchemaError` only. The rules
+are the R package's.
 
 **Execution error** — the database rejecting the rewritten query in
 `run_mocked`: `ExecutionError`, carrying the SQL as `sql`, the driver's

@@ -3,7 +3,7 @@ name: querytest
 description: >
   Unit-test SQL queries from Python by replacing the tables they read with
   mock rows. Use when writing or reviewing tests of SQL with the querytest
-  package (run_mocked, render_mocked, analyze).
+  package (run_mocked, render_mocked, analyze, mock_table).
 license: MIT
 compatibility: Requires Python >=3.12.
 ---
@@ -52,13 +52,22 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
 
 ## Rules that save time
 
-- **Column types.** Without a schema entry a column takes the type of its
-  Python values (`float` DOUBLE, `date` DATE, `datetime` TIMESTAMP or
-  TIMESTAMPTZ, `Decimal` the narrowest DECIMAL); a string is text. Pin the
-  real types with `schemas={"orders": {"amount": "NUMERIC(10, 2)",
-  "created_at": "TIMESTAMPTZ"}}`, read in `source_dialect`. Required for a
-  mock with no rows, an all-`None` column, and values querytest can't type
-  (a UUID, a dict): `AmbiguousTypeError` names every such column.
+- **Column types.** Without types a column takes the type of its Python
+  values (`float` DOUBLE, `date` DATE, `datetime` TIMESTAMP or TIMESTAMPTZ,
+  `Decimal` the narrowest DECIMAL); a string is text. Give the real types by
+  wrapping that mock's rows: `{"orders": mock_table(rows, types={"amount":
+  "NUMERIC(10, 2)", "created_at": "TIMESTAMPTZ"})}`, read in
+  `source_dialect`. Required for a mock with no rows, an all-`None` column,
+  and values querytest can't type (a UUID, a dict): `AmbiguousTypeError`
+  names every such column. There is no `schemas` argument; passing one
+  raises `InvalidArgumentError`.
+- **A registry of types.** `types` entries for columns the rows lack are
+  ignored, so a table's whole entry from one dict of warehouse types can be
+  passed: `mock_table(rows, types=WAREHOUSE["sales.orders"])`. A mock with
+  no rows takes every column of `types`. Names match columns as the source
+  dialect resolves identifiers (Snowflake `AMOUNT` types `amount`); if none
+  match, `MockShapeError`. `analyze(...).ignored_types` lists what was
+  ignored, so check it for a misspelled name.
 - **Translation gaps.** When a construct may not keep its meaning on the
   engine, `run_mocked` warns with `TranslationGapWarning`;
   `strict_translation=True` raises `UnfaithfulTranslationError` instead.
@@ -80,16 +89,17 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
   row dicts, numpy and pandas values work and `pd.NaT`/`pd.NA` are `NULL`,
   but a float `NaN` stays `NaN`: when it means `NULL`, pass the pandas
   DataFrame itself, not `df.to_dict("records")`, or write `None`. A DataFrame
-  cuts nanoseconds; a list of row dicts keeps them under a schema entry such
-  as DuckDB's `TIMESTAMP_NS`. The result
+  cuts nanoseconds; a list of row dicts keeps them under a type such as
+  DuckDB's `TIMESTAMP_NS`, given with `mock_table`. The same holds for the
+  rows in a `mock_table`. The result
   converts back with `rows.to_pandas()` or `rows.to_polars()`; pass
   `dtypes={"col": type}` for columns with no rows or only `NULL`s. querytest
   does not depend on either library.
 
 ## API
 
-- `run_mocked(sql, mocks, source_dialect, *, schemas, strict,
-  strict_translation, select_cte, connection, params, pretty)`: run the
+- `run_mocked(sql, mocks, source_dialect, *, strict, strict_translation,
+  select_cte, connection, params, pretty)`: run the
   rewritten query and return its rows as `Rows`, a `list` of dicts that
   compares equal to a plain list and also has `columns`, `to_pandas(dtypes)`
   and `to_polars(dtypes)`. `params` holds the values for the query's
@@ -99,12 +109,14 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
   `expected`; a failure shows the rows that differ and the SQL that ran,
   each mock CTE as one line, `<name> AS (<N mock rows>)`, and names the call
   that gives the full SQL. Returns the rows as `run_mocked` does.
-- `render_mocked(sql, mocks, source_dialect, *, schemas, strict, select_cte,
+- `render_mocked(sql, mocks, source_dialect, *, strict, select_cte,
   pretty)`: the rewritten SQL, in `source_dialect`.
-- `analyze(sql, mocks, source_dialect, schemas)`: a `RewritePlan` with
-  `mocked`, `passthrough`, `unused_mocks`, `unused_schemas`, `cte_names`,
+- `analyze(sql, mocks, source_dialect)`: a `RewritePlan` with `mocked`,
+  `passthrough`, `unused_mocks`, `ignored_types`, `cte_names`,
   `to_sql(dialect)` and `translation_gaps(dialect)`.
-- `QueryTestType`, `SchemaType`: the types a schema accepts.
+- `mock_table(rows, *, types)`: a `MockTable`, rows (a list of dicts or a
+  DataFrame) with column types, as a value of `mocks`.
+- `QueryTestType`, `SchemaType`: the types `types` accepts.
 - Errors subclass `QuerytestError`; warnings are `TranslationGapWarning` and
   `LargeMockWarning`.
 

@@ -77,10 +77,13 @@ Some answers depend on the session, not on the SQL:
 
 A mock's columns are the columns of its table, as far as the test knows. A
 column renamed or dropped in production doesn't fail a test whose mock still
-has it, and a column whose type you didn't pin in `schemas` takes the type of
-its Python values: a `Decimal("19.99")` column is `DECIMAL(4, 2)`, whatever the
-real table's precision. Keep the schemas next to the tests close to
-the real tables.
+has it, and a column whose type you didn't give in its mock's `types` takes
+the type of its Python values: a `Decimal("19.99")` column is `DECIMAL(4, 2)`,
+whatever the real table's precision. Keep the column types the tests use close
+to the real tables: one dict of them, copied from the database and looked up
+per mock as in [Testing with pytest](testing-with-pytest.qmd#column-types),
+is one place to update. Its entries for columns a mock's rows leave out are
+ignored, so it doesn't make the mocks describe the whole table.
 
 ## A test only exposes the bug its rows contain
 

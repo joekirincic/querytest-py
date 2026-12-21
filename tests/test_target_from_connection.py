@@ -356,7 +356,7 @@ def test_target_dialect_is_gone(fn: Any) -> None:
 @pytest.mark.parametrize("fn", [render_mocked, run_mocked])
 def test_a_positional_target_fails_loudly(fn: Any) -> None:
     # Every argument after source_dialect is keyword-only, so a 0.2.0 call
-    # that passed the target positionally can't land in `schemas`.
+    # that passed the target positionally lands in no other parameter.
     with pytest.raises(TypeError, match="positional"):
         fn(DIV_SQL, DIV_MOCKS, "postgres", "duckdb")
 
