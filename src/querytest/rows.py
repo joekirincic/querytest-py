@@ -1,0 +1,244 @@
+"""`Rows`: the result of `run_mocked` and `assert_query_result` (#110).
+
+A list of row dicts, so code written for ``list[dict]`` keeps working, that
+also carries the column names and converts to a pandas or polars DataFrame.
+Neither library is imported until a conversion is asked for.
+"""
+
+from __future__ import annotations
+
+import importlib
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Any, SupportsIndex, overload
+
+from ._suggest import describe_with_suggestions, near_names
+from .errors import InvalidArgumentError
+
+if TYPE_CHECKING:  # type hints only; nothing is imported at run time
+    import pandas as pd
+    import polars as pl
+
+
+def _need(library: str, method: str) -> Any:
+    """Import `library` for `method`, or say how to install it."""
+    try:
+        return importlib.import_module(library)
+    except ModuleNotFoundError as e:
+        if e.name != library:
+            raise
+        raise ModuleNotFoundError(
+            f"Rows.{method}() needs {library}, which is not installed. Install "
+            f"it with `pip install {library}` (or `uv add {library}`).",
+            name=library,
+        ) from e
+
+
+class Rows(list[dict[str, Any]]):
+    """Query result: a list of row dicts that also knows its column names.
+
+    `columns` is fixed when the result is created. The list itself can still
+    be changed, and `columns` is not updated if you add, remove or edit rows.
+
+    `run_mocked` and `assert_query_result` return one. It is a ``list``, and
+    compares equal to a plain list of the same dicts, so
+    ``rows == [{"id": 1}]`` and code written for ``list[dict]`` keep working.
+    Indexing gives a row, a plain ``dict``; slicing gives a `Rows` with the
+    same columns, as do `copy`, ``copy.copy`` and pickling. Operations that
+    build a new list return a plain ``list`` without the columns, as they do
+    for any ``list`` subclass: ``rows + other``, ``sorted(rows)`` and list
+    comprehensions.
+
+    `to_pandas` and `to_polars` convert it to a DataFrame, importing pandas
+    or polars only when called; querytest depends on neither.
+
+    Parameters
+    ----------
+    rows
+        The rows, each a dict mapping column names to values.
+    columns
+        The column names, in order. Left out, the keys of the first row, or
+        no columns when there are no rows.
+
+    Examples
+    --------
+    >>> from querytest import run_mocked
+    >>> rows = run_mocked(
+    ...     "SELECT id, amount FROM orders WHERE amount > 100",
+    ...     {"orders": [{"id": 1, "amount": 25}]},
+    ...     "postgres",
+    ... )
+    >>> rows
+    []
+    >>> rows.columns
+    ('id', 'amount')
+    """
+
+    __slots__ = ("columns",)
+
+    columns: tuple[str, ...]
+    """The column names, in the order the query returns them, also when there
+    are no rows. For a query that returns two columns of the same name, the
+    name is listed once, as each row dict holds it once."""
+
+    def __init__(
+        self,
+        rows: Iterable[dict[str, Any]] = (),
+        columns: Iterable[str] | None = None,
+    ) -> None:
+        super().__init__(rows)
+        if columns is None:
+            columns = self[0].keys() if self else ()
+        self.columns = tuple(columns)
+
+    @overload
+    def __getitem__(self, index: SupportsIndex) -> dict[str, Any]: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> Rows: ...
+
+    def __getitem__(self, index: SupportsIndex | slice) -> dict[str, Any] | Rows:
+        # A slice is still a result: keep the column names. One row is a dict.
+        if isinstance(index, slice):
+            return Rows(super().__getitem__(index), self.columns)
+        return super().__getitem__(index)
+
+    def __reduce__(self) -> tuple[type[Rows], tuple[list[dict[str, Any]], tuple]]:
+        # For pickle and copy.copy: rebuild with the columns, which a list
+        # subclass's default reduction would leave out of the protocol-0 and
+        # protocol-1 pickles.
+        return (Rows, (list(self), self.columns))
+
+    def copy(self) -> Rows:
+        """A shallow copy that keeps the columns.
+
+        Returns
+        -------
+        Rows
+            The same row dicts, in a new list, with the same `columns`.
+        """
+        return Rows(self, self.columns)
+
+    def to_pandas(self, dtypes: Mapping[str, Any] | None = None) -> pd.DataFrame:
+        """The rows as a pandas DataFrame, with one column for each of `columns`.
+
+        Imports pandas, which querytest does not depend on. A column's type is
+        inferred from its values, so with no rows, or only ``None`` in a
+        column, it is ``object``; name the types you need in `dtypes`.
+
+        ``DECIMAL`` and ``NUMERIC`` values arrive as Python ``Decimal``
+        objects, which pandas keeps exact in an ``object`` column. That is
+        slower than a numeric column, which does not matter for the few rows
+        of a mocked query. For floats, pass ``dtypes={"amount": "float64"}``.
+
+        Parameters
+        ----------
+        dtypes
+            Types for some or all of the columns, each a column name mapped to
+            a type pandas' ``DataFrame.astype`` accepts, such as ``"int64"``,
+            ``"float64"`` or ``"datetime64[ns]"``. Columns left out are
+            inferred from their values.
+
+        Returns
+        -------
+        pandas.DataFrame
+            One row for each row of the result.
+
+        Raises
+        ------
+        InvalidArgumentError
+            If `dtypes` names a column the result does not have; the message
+            suggests the column probably meant.
+        ModuleNotFoundError
+            If pandas is not installed.
+
+        Examples
+        --------
+        >>> rows = Rows([], columns=["id", "amount"])
+        >>> rows.to_pandas(dtypes={"id": "int64"}).dtypes.to_dict()
+        {'id': dtype('int64'), 'amount': dtype('O')}
+        """
+        checked = self._checked(dtypes)
+        pandas = _need("pandas", "to_pandas")
+        frame = pandas.DataFrame.from_records(list(self), columns=list(self.columns))
+        return frame.astype(dict(checked)) if checked else frame
+
+    def to_polars(self, dtypes: Mapping[str, Any] | None = None) -> pl.DataFrame:
+        """The rows as a polars DataFrame, with one column for each of `columns`.
+
+        Imports polars, which querytest does not depend on. A column's type is
+        inferred from all of its values, so with no rows, or only ``None`` in
+        a column, it is ``Null``; name the types you need in `dtypes`.
+        ``DECIMAL`` and ``NUMERIC`` values become a polars ``Decimal`` column.
+
+        Parameters
+        ----------
+        dtypes
+            Types for some or all of the columns, each a column name mapped to
+            a polars type, such as ``pl.Int64``, ``pl.Float64`` or
+            ``pl.Datetime``, given to the DataFrame as ``schema_overrides``.
+            Columns left out are inferred from their values.
+
+        Returns
+        -------
+        polars.DataFrame
+            One row for each row of the result.
+
+        Raises
+        ------
+        InvalidArgumentError
+            If `dtypes` names a column the result does not have; the message
+            suggests the column probably meant.
+        ModuleNotFoundError
+            If polars is not installed.
+
+        Examples
+        --------
+        >>> import polars as pl
+        >>> rows = Rows([], columns=["id", "amount"])
+        >>> rows.to_polars(dtypes={"id": pl.Int64}).schema
+        Schema({'id': Int64, 'amount': Null})
+        """
+        checked = self._checked(dtypes)
+        polars = _need("polars", "to_polars")
+        return polars.DataFrame(
+            list(self),
+            schema=list(self.columns),
+            schema_overrides=dict(checked) if checked else None,
+            # Every row, not polars' default of the first 100, so a column
+            # that starts with NULLs still gets its values' type.
+            infer_schema_length=None,
+        )
+
+    def _checked(self, dtypes: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+        """`dtypes`, once every key is one of `columns`. pandas would raise a
+        KeyError for an unknown column, and polars would ignore it."""
+        if dtypes is None:
+            return None
+        if not isinstance(dtypes, Mapping):
+            raise InvalidArgumentError(
+                "`dtypes` must be a dict mapping column names to types, not "
+                f"a {type(dtypes).__name__}.",
+                argument="dtypes",
+            )
+        unknown = [c for c in dtypes if c not in self.columns]
+        if not unknown:
+            return dtypes
+        near = {}
+        for name in unknown:
+            if not isinstance(name, str):
+                continue
+            # A slip of case first, then a name a few edits away.
+            same = [c for c in self.columns if c.lower() == name.lower()]
+            found = same or near_names(name, self.columns)
+            if found:
+                near[name] = tuple(found)
+        raise InvalidArgumentError(
+            "`dtypes` names "
+            + ("a column" if len(unknown) == 1 else "columns")
+            + " the result does not have: "
+            + ", ".join(describe_with_suggestions(unknown, near))
+            + ". Its columns are "
+            + (", ".join(f"`{c}`" for c in self.columns) or "none")
+            + ".",
+            argument="dtypes",
+        )

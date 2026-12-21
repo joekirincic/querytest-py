@@ -27,6 +27,7 @@ from .errors import (
 from .execute import connect as _connect
 from .execute import run as _run
 from .plan import RewritePlan, analyze
+from .rows import Rows
 from .types import SchemaType
 
 if TYPE_CHECKING:  # type hints only; querytest never imports either library
@@ -221,7 +222,7 @@ def run_mocked(
     connection: Any | None = None,
     params: Sequence[Any] | Mapping[str, Any] | None = None,
     pretty: bool = False,
-) -> list[dict[str, Any]]:
+) -> Rows:
     """Rewrite `sql` against `mocks`, execute it, and return the result rows.
 
     Each mocked table becomes a CTE built from its rows, and the
@@ -304,8 +305,11 @@ def run_mocked(
 
     Returns
     -------
-    list[dict[str, Any]]
-        One dict per result row, mapping column names to values.
+    Rows
+        One dict per result row, mapping column names to values. `Rows` is a
+        ``list``, so it compares equal to a list of dicts; it also holds the
+        column names as ``columns``, even when there are no rows, and
+        converts to a DataFrame with ``to_pandas()`` or ``to_polars()``.
 
     Raises
     ------

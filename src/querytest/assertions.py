@@ -22,6 +22,7 @@ from ._validate import columns_hint
 from .api import _run_target, run_mocked
 from .errors import InvalidArgumentError
 from .plan import analyze
+from .rows import Rows
 from .types import SchemaType
 
 if TYPE_CHECKING:  # type hints only; querytest never imports either library
@@ -51,7 +52,7 @@ def assert_query_result(
     pretty: bool = False,
     ignore_row_order: bool = False,
     ignore_col_order: bool = False,
-) -> list[dict[str, Any]]:
+) -> Rows:
     """Assert that a query, run against mocks, returns the expected rows.
 
     Runs `sql` with `run_mocked` and compares its rows with `expected`. On a
@@ -118,7 +119,7 @@ def assert_query_result(
 
     Returns
     -------
-    list[dict[str, Any]]
+    Rows
         The query's rows, as `run_mocked` returns them.
 
     Raises

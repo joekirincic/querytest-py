@@ -13,6 +13,7 @@ import polars as pl
 from querytest import (
     QueryTestType,
     RewritePlan,
+    Rows,
     SchemaType,
     analyze,
     assert_query_result,
@@ -35,7 +36,12 @@ READ_ONLY: Mapping[str, Sequence[Mapping[str, object]]] = {"orders": ORDERS}
 
 def check() -> None:
     rows = run_mocked("SELECT id FROM orders", {"orders": ORDERS}, "postgres")
-    assert_type(rows, list[dict[str, Any]])
+    assert_type(rows, Rows)
+    # A Rows is a list of row dicts: code annotated for one still accepts it.
+    as_list: list[dict[str, Any]] = rows
+    assert_type(as_list[0], dict[str, Any])
+    assert_type(rows[:1], Rows)
+    assert_type(rows.columns, tuple[str, ...])
 
     sql = render_mocked("SELECT id FROM orders", READ_ONLY, "postgres", schemas=SCHEMAS)
     assert_type(sql, str)
@@ -46,10 +52,13 @@ def check() -> None:
 
 
 def check_data_frames() -> None:
-    # DataFrames go in as mocks and as `expected`.
-    run_mocked("SELECT id FROM orders", {"orders": pd.DataFrame()}, "postgres")
+    # DataFrames go in as mocks and as `expected`, and come out of a result.
+    rows = run_mocked("SELECT id FROM orders", {"orders": pd.DataFrame()}, "postgres")
     plan = analyze("SELECT id FROM orders", {"orders": pl.DataFrame()}, "postgres")
     assert_type(plan, RewritePlan)
-    assert_query_result(
+    checked = assert_query_result(
         "SELECT id FROM orders", {"orders": ORDERS}, pl.DataFrame(), "postgres"
     )
+    assert_type(checked, Rows)
+    assert_type(rows.to_pandas(), pd.DataFrame)
+    assert_type(rows.to_polars(dtypes={"id": pl.Int64}), pl.DataFrame)

@@ -1,0 +1,282 @@
+"""`Rows`, the result of `run_mocked` and `assert_query_result` (#110): a list
+of row dicts that knows its columns and converts to pandas and polars."""
+
+from __future__ import annotations
+
+import contextlib
+import copy
+import pickle
+import sqlite3
+import sys
+from collections.abc import Iterator
+from decimal import Decimal
+
+import pandas as pd
+import polars as pl
+import pytest
+
+import querytest
+from querytest import InvalidArgumentError, Rows, assert_query_result, run_mocked
+
+SQL = "SELECT id, name FROM t ORDER BY id"
+MOCKS = {"t": [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}, {"id": 3, "name": "c"}]}
+EMPTY = "SELECT id, name FROM t WHERE id > 10"
+
+
+@pytest.fixture
+def rows() -> Rows:
+    return run_mocked(SQL, MOCKS, "duckdb")
+
+
+@pytest.fixture
+def empty() -> Rows:
+    return run_mocked(EMPTY, MOCKS, "duckdb")
+
+
+@pytest.fixture
+def conn() -> Iterator[sqlite3.Connection]:
+    with contextlib.closing(sqlite3.connect(":memory:")) as conn:
+        yield conn
+
+
+# --- A list of dicts ---------------------------------------------------------
+
+
+def test_is_exported() -> None:
+    assert "Rows" in querytest.__all__
+    assert querytest.Rows is Rows
+
+
+def test_is_a_list_equal_to_a_plain_list(rows: Rows) -> None:
+    plain = [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}, {"id": 3, "name": "c"}]
+    assert isinstance(rows, Rows) and isinstance(rows, list)
+    assert rows == plain
+    assert plain == rows
+    assert repr(rows) == repr(plain)
+    assert type(rows[0]) is dict
+
+
+def test_carries_its_columns(rows: Rows) -> None:
+    assert rows.columns == ("id", "name")
+
+
+def test_an_empty_result_keeps_its_columns(empty: Rows) -> None:
+    assert empty == []
+    assert empty.columns == ("id", "name")
+
+
+def test_assert_query_result_returns_rows() -> None:
+    got = assert_query_result(EMPTY, MOCKS, [], "duckdb")
+    assert isinstance(got, Rows)
+    assert got.columns == ("id", "name")
+
+
+def test_select_cte_gives_the_cte_columns() -> None:
+    rows = run_mocked(
+        "WITH a AS (SELECT id AS x FROM t) SELECT * FROM t",
+        MOCKS,
+        "duckdb",
+        select_cte="a",
+    )
+    assert rows.columns == ("x",)
+
+
+def test_a_sqlite_result_carries_its_columns(conn: sqlite3.Connection) -> None:
+    rows = run_mocked(SQL, MOCKS, "sqlite", connection=conn)
+    assert isinstance(rows, Rows)
+    assert rows.columns == ("id", "name")
+    empty = run_mocked(EMPTY, MOCKS, "sqlite", connection=conn)
+    assert empty == [] and empty.columns == ("id", "name")
+    assert list(empty.to_pandas().columns) == ["id", "name"]
+
+
+def test_a_name_returned_twice_is_one_column() -> None:
+    # The row dict holds it once, so the columns do too.
+    rows = run_mocked("SELECT 1 AS a, 2 AS b, 3 AS a", {}, "duckdb")
+    assert rows == [{"a": 3, "b": 2}]
+    assert rows.columns == ("a", "b")
+
+
+@pytest.mark.parametrize(
+    "index",
+    [slice(None, 1), slice(None, None, 2), slice(0, 0), slice(-2, None)],
+    ids=["[:1]", "[::2]", "[:0]", "[-2:]"],
+)
+def test_a_slice_keeps_the_columns(rows: Rows, index: slice) -> None:
+    part = rows[index]
+    assert isinstance(part, Rows)
+    assert part.columns == ("id", "name")
+    assert part == list(rows)[index]
+
+
+def test_an_index_gives_a_dict(rows: Rows) -> None:
+    assert rows[0] == {"id": 1, "name": "a"}
+    assert type(rows[-1]) is dict
+
+
+def test_new_lists_are_plain_lists(rows: Rows) -> None:
+    # As for any list subclass; the docstring says so.
+    assert type(rows + []) is list
+    assert type(sorted(rows, key=lambda r: r["id"])) is list
+    assert type([r for r in rows]) is list
+
+
+def test_changing_the_list_keeps_the_columns(rows: Rows) -> None:
+    rows.append({"other": 1})
+    assert rows.columns == ("id", "name")
+
+
+def test_copy_keeps_the_columns(rows: Rows) -> None:
+    for copied in (rows.copy(), copy.copy(rows), copy.deepcopy(rows)):
+        assert isinstance(copied, Rows)
+        assert copied == rows and copied is not rows
+        assert copied.columns == ("id", "name")
+
+
+@pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
+def test_pickling_keeps_the_columns(rows: Rows, empty: Rows, protocol: int) -> None:
+    for result in (rows, empty):
+        back = pickle.loads(pickle.dumps(result, protocol=protocol))
+        assert isinstance(back, Rows)
+        assert back == result
+        assert back.columns == ("id", "name")
+
+
+def test_columns_default_to_the_first_rows_keys() -> None:
+    assert Rows([{"a": 1, "b": 2}]).columns == ("a", "b")
+    assert Rows().columns == ()
+    assert Rows([{"a": 1}], columns=["b"]).columns == ("b",)
+
+
+# --- to_pandas ---------------------------------------------------------------
+
+
+def test_to_pandas(rows: Rows) -> None:
+    frame = rows.to_pandas()
+    assert isinstance(frame, pd.DataFrame)
+    assert list(frame.columns) == ["id", "name"]
+    assert frame.to_dict("records") == rows
+    assert frame["id"].dtype == "int64"
+
+
+def test_to_pandas_with_dtypes(rows: Rows) -> None:
+    frame = rows.to_pandas(dtypes={"id": "float64"})
+    assert frame["id"].dtype == "float64"
+    assert frame["id"].tolist() == [1.0, 2.0, 3.0]
+
+
+def test_to_pandas_of_an_empty_result(empty: Rows) -> None:
+    frame = empty.to_pandas()
+    assert list(frame.columns) == ["id", "name"] and len(frame) == 0
+    typed = empty.to_pandas(dtypes={"id": "int64", "name": "string"})
+    assert typed["id"].dtype == "int64"
+    assert typed["name"].dtype == "string"
+
+
+def test_to_pandas_of_an_all_null_column() -> None:
+    rows = run_mocked(
+        "SELECT CAST(NULL AS DOUBLE) AS amt, CAST(NULL AS TIMESTAMP) AS ts, "
+        "CAST(NULL AS BIGINT) AS n",
+        {},
+        "duckdb",
+    )
+    assert rows.to_pandas()["amt"].dtype == object
+    frame = rows.to_pandas(
+        dtypes={"amt": "float64", "ts": "datetime64[ns]", "n": "Int64"}
+    )
+    assert frame.dtypes.astype(str).to_dict() == {
+        "amt": "float64",
+        "ts": "datetime64[ns]",
+        "n": "Int64",
+    }
+
+
+def test_to_pandas_keeps_decimals_exact() -> None:
+    rows = run_mocked("SELECT CAST('19.99' AS DECIMAL(5, 2)) AS amt", {}, "duckdb")
+    frame = rows.to_pandas()
+    assert frame["amt"].dtype == object
+    assert frame["amt"].tolist() == [Decimal("19.99")]
+    assert rows.to_pandas(dtypes={"amt": "float64"})["amt"].tolist() == [19.99]
+
+
+# --- to_polars ---------------------------------------------------------------
+
+
+def test_to_polars(rows: Rows) -> None:
+    frame = rows.to_polars()
+    assert isinstance(frame, pl.DataFrame)
+    assert frame.columns == ["id", "name"]
+    assert frame.to_dicts() == rows
+    assert frame.schema["id"] == pl.Int64
+
+
+def test_to_polars_with_dtypes(rows: Rows) -> None:
+    frame = rows.to_polars(dtypes={"id": pl.Int64})
+    assert frame.schema == pl.Schema({"id": pl.Int64, "name": pl.String})
+
+
+def test_to_polars_of_an_empty_result(empty: Rows) -> None:
+    frame = empty.to_polars()
+    assert frame.columns == ["id", "name"] and frame.height == 0
+    typed = empty.to_polars(dtypes={"id": pl.Int64, "name": pl.String})
+    assert typed.schema == pl.Schema({"id": pl.Int64, "name": pl.String})
+
+
+def test_to_polars_of_an_all_null_column() -> None:
+    rows = run_mocked(
+        "SELECT CAST(NULL AS DOUBLE) AS amt, CAST(NULL AS TIMESTAMP) AS ts",
+        {},
+        "duckdb",
+    )
+    assert rows.to_polars().schema["amt"] == pl.Null
+    frame = rows.to_polars(dtypes={"amt": pl.Float64, "ts": pl.Datetime})
+    assert frame.schema["amt"] == pl.Float64
+    assert frame.schema["ts"] == pl.Datetime("us")
+
+
+def test_to_polars_reads_every_row_for_a_type() -> None:
+    # polars infers from the first 100 rows unless told otherwise.
+    rows = Rows([{"a": None}] * 150 + [{"a": 2}])
+    assert rows.to_polars().schema["a"] == pl.Int64
+
+
+def test_to_polars_makes_decimals_a_decimal_column() -> None:
+    rows = run_mocked("SELECT CAST('19.99' AS DECIMAL(5, 2)) AS amt", {}, "duckdb")
+    frame = rows.to_polars()
+    assert isinstance(frame.schema["amt"], pl.Decimal)
+    assert frame["amt"].to_list() == [Decimal("19.99")]
+
+
+# --- Checks ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("method", ["to_pandas", "to_polars"])
+def test_an_unknown_dtypes_column_is_refused(rows: Rows, method: str) -> None:
+    with pytest.raises(InvalidArgumentError) as info:
+        getattr(rows, method)(dtypes={"namee": "x", "ID": "x", "zzz": "x"})
+    message = str(info.value)
+    assert "`namee` (did you mean `name`?)" in message
+    assert "`ID` (did you mean `id`?)" in message
+    assert "`zzz`," not in message and "`zzz`." in message
+    assert "Its columns are `id`, `name`." in message
+    assert info.value.argument == "dtypes"
+
+
+@pytest.mark.parametrize("method", ["to_pandas", "to_polars"])
+def test_dtypes_must_be_a_mapping(rows: Rows, method: str) -> None:
+    with pytest.raises(InvalidArgumentError, match="`dtypes` must be a dict"):
+        getattr(rows, method)(dtypes=["id"])
+
+
+@pytest.mark.parametrize(
+    ("method", "library"), [("to_pandas", "pandas"), ("to_polars", "polars")]
+)
+def test_a_missing_library_says_how_to_install_it(
+    rows: Rows, method: str, library: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # None in sys.modules makes `import <library>` fail, as if not installed.
+    monkeypatch.setitem(sys.modules, library, None)
+    with pytest.raises(ModuleNotFoundError, match=f"needs {library}") as info:
+        getattr(rows, method)()
+    assert f"pip install {library}" in str(info.value)
+    assert info.value.name == library

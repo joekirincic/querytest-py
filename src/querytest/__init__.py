@@ -30,6 +30,7 @@ from .errors import (
 )
 from .matching import normalize_key
 from .plan import RewritePlan, analyze
+from .rows import Rows
 from .types import QueryTestType, SchemaType
 
 try:
@@ -54,6 +55,7 @@ __all__ = [
     "PassthroughError",
     "QuerytestError",
     "RewritePlan",
+    "Rows",
     "SchemaType",
     "SchemaTypeError",
     "QueryTestType",

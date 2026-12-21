@@ -5,6 +5,7 @@ from typing import Any
 from ._engines import engine
 from ._options import connection_factory
 from .errors import InvalidArgumentError
+from .rows import Rows
 
 _NO_DUCKDB = (
     "run_mocked() with no `connection` runs the query on an in-memory DuckDB "
@@ -62,11 +63,10 @@ def connect(connection: Any | None) -> Any:
     return made
 
 
-def run(
-    rewritten_sql: str, connection: Any, params: Any | None = None
-) -> list[dict[str, Any]]:
+def run(rewritten_sql: str, connection: Any, params: Any | None = None) -> Rows:
     """Execute `rewritten_sql` on `connection`, with `params` when given, and
-    return its rows as dicts. Whatever the driver raises propagates."""
+    return its rows as dicts, with the column names the driver reports.
+    Whatever the driver raises propagates."""
     # Without parameters, call execute(sql) alone: some drivers read `%` in
     # the SQL as a placeholder only when they are given parameters.
     args = (rewritten_sql,) if params is None else (rewritten_sql, params)
@@ -82,10 +82,13 @@ def run(
         cursor = connection.cursor()
         cursor.execute(*args)
     columns = [d[0] for d in cursor.description]
-    return [dict(zip(columns, row)) for row in cursor.fetchall()]
+    rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
+    # A name the query returns twice is one key of each row dict (the later
+    # value), so it is one column of the result.
+    return Rows(rows, dict.fromkeys(columns))
 
 
 def execute(
     rewritten_sql: str, connection: Any | None = None, params: Any | None = None
-) -> list[dict[str, Any]]:
+) -> Rows:
     return run(rewritten_sql, connect(connection), params)

@@ -10,6 +10,7 @@ import pytest
 import querytest
 from querytest import (
     RewritePlan,
+    Rows,
     analyze,
     assert_query_result,
     render_mocked,
@@ -23,6 +24,9 @@ DOCUMENTED = [
     analyze,
     RewritePlan.to_sql,
     RewritePlan.translation_gaps,
+    Rows.copy,
+    Rows.to_pandas,
+    Rows.to_polars,
 ]
 
 
