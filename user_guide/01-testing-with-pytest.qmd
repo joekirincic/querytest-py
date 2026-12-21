@@ -284,6 +284,13 @@ rows.to_pandas(dtypes={"customer_id": "Int64", "total": "float64"})
 querytest depends on neither pandas nor polars, and imports them only when a
 conversion asks for one.
 
+DataFrames work with pandas 2.1 or later, numpy 1.26 or later and polars 1.22
+or later; CI runs the tests on pandas 2.2, numpy 1.26 and polars 1.22, and on
+the latest versions. Older versions are not supported: before polars 1.22,
+`to_polars()` drops a timestamp's time zone, and before 1.2 polars reads a
+`NULL` struct as a struct of `NULL`s; pandas before 2.1 has no wheels for
+Python 3.12, the oldest querytest supports.
+
 ## Bind parameters
 
 Application SQL usually has placeholders:

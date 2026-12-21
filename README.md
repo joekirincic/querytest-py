@@ -371,6 +371,13 @@ querytest depends on neither library. It recognises a DataFrame without
 importing pandas or polars, and `to_pandas()` and `to_polars()` import theirs
 only when you call them.
 
+DataFrames work with pandas 2.1 or later, numpy 1.26 or later and polars 1.22
+or later; CI runs the tests on pandas 2.2, numpy 1.26 and polars 1.22, and on
+the latest versions. Older versions are not supported: before polars 1.22,
+`to_polars()` drops a timestamp's time zone, and before 1.2 polars reads a
+`NULL` struct as a struct of `NULL`s; pandas before 2.1 has no wheels for
+Python 3.12, the oldest querytest supports.
+
 ## Just the rewritten SQL
 
 If you want the rewritten query as a string — for example, to run it from

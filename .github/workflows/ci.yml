@@ -44,19 +44,24 @@ jobs:
         # lowest: every direct dependency at its declared floor, on the oldest
         # Python, so a floor that admits a version giving wrong results fails
         # here (#29).
+        # oldest-frames: the locked versions, but the oldest pandas, numpy and
+        # polars the docs say DataFrames work with. querytest depends on none
+        # of them, so no floor of its own pins them (#110).
         deps: [locked]
         include:
           - python: "3.14"
             deps: latest
           - python: "3.12"
             deps: lowest
+          - python: "3.12"
+            deps: oldest-frames
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: ${{ matrix.python }}
       - name: Install locked dependencies
-        if: matrix.deps == 'locked'
+        if: matrix.deps == 'locked' || matrix.deps == 'oldest-frames'
         run: uv sync --locked
       - name: Install latest sqlglot and duckdb
         if: matrix.deps == 'latest'
@@ -65,7 +70,22 @@ jobs:
         if: matrix.deps == 'lowest'
         run: uv sync --resolution lowest-direct
       # Includes the Postgres tests: the runner has Docker, for testcontainers.
-      - run: uv run --no-sync pytest -rs
+      - if: matrix.deps != 'oldest-frames'
+        run: uv run --no-sync pytest -rs
+      # `--with` layers these over the locked environment, ahead of its own
+      # pandas, numpy and polars; the first command shows which are imported.
+      - name: Test with pandas 2.2, numpy 1.26 and polars 1.22
+        if: matrix.deps == 'oldest-frames'
+        run: |
+          uv run --no-sync --with 'pandas==2.2.*' --with 'numpy==1.26.*' \
+            --with 'polars==1.22.*' python -c 'import numpy, pandas, polars
+          for m in (pandas, numpy, polars):
+              print(m.__name__, m.__version__)
+          assert pandas.__version__.startswith("2.2.")
+          assert numpy.__version__.startswith("1.26.")
+          assert polars.__version__.startswith("1.22.")'
+          uv run --no-sync --with 'pandas==2.2.*' --with 'numpy==1.26.*' \
+            --with 'polars==1.22.*' pytest -rs
 
   example:
     # The user guide is built from examples/pytest-suite; this keeps its code
