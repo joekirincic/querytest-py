@@ -190,11 +190,11 @@ def python_value(value: Any, *, to_microseconds: bool = False) -> Any:
     there is one that means the same: a numpy number, bool or string as
     Python's, ``NaT`` and ``pd.NA`` as None, and a numpy or pandas datetime
     or duration as a ``date``, ``datetime`` or ``timedelta``, in a list,
-    tuple or dict too. Any other value is returned as it is, so under a
-    schema it is written as its own text, as before #91: a float ``NaN``, a
-    datetime in nanoseconds (unless `to_microseconds`, which cuts it to
-    microseconds), a ``datetime64`` in months or beyond the year 9999, a
-    structured numpy scalar.
+    tuple or dict too. Any other value is returned as it is, so under a type
+    given for its column it is written as its own text, as before #91: a
+    float ``NaN``, a datetime in nanoseconds (unless `to_microseconds`, which
+    cuts it to microseconds), a ``datetime64`` in months or beyond the year
+    9999, a structured numpy scalar.
 
     Raises `NoPythonValueError` for a numpy array of one or more
     dimensions, which never worked: as text it is ``[1 2]``."""

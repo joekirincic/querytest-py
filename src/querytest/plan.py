@@ -88,12 +88,14 @@ class RewritePlan:
     raises `UnmockedTableError` for them."""
 
     ignored_types: Mapping[str, tuple[str, ...]]
-    """For each mock given `types` with names that match no column of its
-    rows, those names as written: ``{"sales.orders": ("id", "status")}``.
-    They are ignored, so that a table's full set of types can be passed for
-    a mock with only some of its columns; a misspelled name is ignored too,
-    and shows up here. Mocks with nothing ignored are left out. Keyed by
-    normalized name, like `unused_mocks`. Read-only."""
+    """The `types` names of each mock that match no column of its rows.
+
+    ``{"sales.orders": ("id", "status")}``: for each mock with such names,
+    the names as written. They are ignored, so that a table's full set of
+    types can be passed for a mock with only some of its columns; a
+    misspelled name is ignored too, and shows up here. Mocks with nothing
+    ignored are left out. Keyed by normalized name, like `unused_mocks`.
+    Read-only."""
 
     cte_names: tuple[str, ...]
     """The query's top-level CTEs, in declaration order: the names `select_cte`
@@ -686,10 +688,12 @@ def analyze(
         DataFrame's column names repeat.
     SchemaTypeError
         If a mock's `types` gives a string that isn't a SQL type in
-        `source_dialect`.
+        `source_dialect`, for a name that applies to a column (every name,
+        for a mock with no rows).
     InvalidSchemasError
         If two names in a mock's `types` are the same column in
-        `source_dialect`.
+        `source_dialect` and only one of them could apply (see the Notes of
+        `mock_table`).
     MockKeyError
         If a key of `mocks` isn't exactly one table name, or two keys name
         the same table.

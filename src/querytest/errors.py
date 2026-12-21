@@ -101,10 +101,13 @@ class AmbiguousTypeError(QuerytestError):
 class MockShapeError(QuerytestError):
     """Raised when a mock's rows and types are incoherent.
 
-    Rows with mismatched keys, a column name that isn't a non-empty string,
-    or `types` that names none of the columns of the rows, which usually
-    means the types of another table. For the last, the message lists the
-    mock's columns.
+    Rows with mismatched keys, a column name that isn't a non-empty string
+    (in the rows or in `types`), or a pandas DataFrame whose column names
+    repeat. Also raised when the mock is rendered if its `types` names none
+    of the columns of its rows, which usually means the types of another
+    table; the message then lists the mock's columns. `types` naming only
+    some of them is not an error: the rest are ignored (see
+    `RewritePlan.ignored_types`).
 
     Attributes:
         table: when `types` matched no column, the mock key as written; else
@@ -262,9 +265,12 @@ class InvalidSchemasError(QuerytestError, ValueError):
     """Raised when a mock's `types` can't be used.
 
     `types`, given to `mock_table`, maps column names to types. This class is
-    raised when two of its names are the same column in the source dialect
-    (``"amount"`` and ``"AMOUNT"`` on Postgres), so only one could apply.
-    `SchemaTypeError`, for a type that isn't a SQL type, is a subclass.
+    raised by `analyze` when two of its names are the same column in the
+    source dialect and only one of them could apply, such as ``amount`` and
+    ``AMOUNT`` on DuckDB, which ignores case; the Notes of `mock_table` give
+    the rule. `SchemaTypeError`, for a type that isn't a SQL type, is a
+    subclass. It is no longer raised for the shape of `schemas`, which was
+    removed.
     """
 
 
@@ -323,8 +329,10 @@ class SchemaTypeError(InvalidSchemasError):
     `types` maps each column to a `QueryTestType` member or a type string
     such as ``"DECIMAL(18, 2)"``, read in the source dialect. `mock_table`
     raises it for a value that is neither, and `analyze` for a string that
-    isn't a type in the source dialect. A subclass of `InvalidSchemasError`,
-    and so also a `ValueError`.
+    isn't a type in the source dialect, but only for an entry that applies
+    to a column of the mock (every entry, for a mock with no rows): an
+    ignored entry is never read. A subclass of `InvalidSchemasError`, and so
+    also a `ValueError`.
 
     Attributes:
         key: the mock key (the table) as the user wrote it, when `analyze`

@@ -41,21 +41,25 @@ class MockTable:
     can't be changed: it holds a copy of the rows it was given, lists, dicts,
     sets and tuples in its cells included, so changing the list or DataFrame
     afterwards does not change the mock. Two compare equal when their rows,
-    columns and types are the same, in the same order.
+    columns and types are the same, in the same order, and their rows came
+    from the same kind of input: a list of rows, or a DataFrame of the same
+    library.
     """
 
     __slots__ = ("rows", "types", "_library")
 
     rows: tuple[Mapping[str, Any], ...]
-    """The rows, one read-only mapping of column name to value per row, with
-    their values as given. numpy and pandas values in them are read as
+    """The rows, one read-only mapping of column name to value per row.
+
+    The values are kept as given. numpy and pandas values in them are read as
     Python values when the mock is used, as for rows given directly in
     `mocks`, and a DataFrame's by a DataFrame's rules (a pandas ``NaN`` is
     ``NULL``)."""
 
     types: Mapping[str, SchemaType]
-    """The column types, as given to `mock_table`: read-only, and empty when
-    none were given."""
+    """The column types as given to `mock_table`, read-only.
+
+    Empty when none were given."""
 
     _library: str | None
 
@@ -145,21 +149,10 @@ def mock_table(
     types
         Column types, keyed by column name: a type string read in the
         query's `source_dialect`, such as ``"NUMERIC(18, 2)"``, or a
-        `QueryTestType` member. A name matches a column of the rows when
-        the query would resolve both to the same column, as the source
-        dialect folds column names: on Snowflake the type of ``"AMOUNT"``
-        applies to a column ``"amount"``, and on MySQL to ``"Amount"`` too.
-        A name written with double quotes, ``'"Amount"'``, is a quoted name:
-        it keeps its case where the dialect keeps a quoted name's case
-        (Postgres, Snowflake), and is folded like any other where it
-        doesn't (DuckDB, BigQuery). A name that matches no column that
-        way also matches a column whose exact name it is, as
-        ``information_schema`` lists names: on Postgres ``"createdAt"``
-        types the row key ``'"createdAt"'``. With no rows, every entry is a
-        column.
-        Only the entries that apply are read as types, so an entry for
-        another column may hold a type querytest can't read, such as a
-        Postgres enum.
+        `QueryTestType` member. A name types the column of the rows that the
+        query would resolve it to, so on Snowflake ``AMOUNT`` types the
+        column ``amount``. Names that match no column are ignored. The Notes
+        below give the full rule, and what happens with no rows.
 
     Returns
     -------
@@ -178,6 +171,50 @@ def mock_table(
         checked against the source dialect when the mock is used, for the
         entries that apply.
 
+    Notes
+    -----
+    **Which column a name types.** A `types` name types the column of the
+    rows that the query would resolve it to in the source dialect. In order
+    of preference, a name matches:
+
+    1. the row key written the same way;
+    2. the column the name resolves to when read bare, folded as the dialect
+       folds column names: on Postgres ``Amount`` is ``amount``, on Snowflake
+       ``AMOUNT`` is ``amount``, and on MySQL, Doris, StarRocks and
+       SingleStore, whose column names ignore case, any spelling matches. On
+       ClickHouse and Fabric only the same case does. A name written in
+       double quotes, ``'"Amount"'``, is a quoted name: it keeps its case
+       where the dialect keeps a quoted name's case (Postgres, Snowflake),
+       and is folded where it doesn't (DuckDB, BigQuery, the MySQL family);
+    3. the column whose exact name it is, as ``information_schema`` lists
+       names: on Postgres ``createdAt`` types the row key ``'"createdAt"'``,
+       the column a query writes as ``"createdAt"``.
+
+    Each name types at most one column, and each column takes at most one
+    name.
+
+    **Names that match no column** are ignored, so a misspelled name is
+    ignored too, and its column's type is inferred from its values. They are
+    listed by `RewritePlan.ignored_types` and in the printed plan, and an
+    all-``None`` column's `MissingSchemaError` names one spelled nearly like
+    it. If no name matches any column, rendering the mock raises
+    `MockShapeError`: `types` most likely holds another table's types.
+
+    **A mock with no rows** has every `types` name as a column, in order. A
+    name is used as written, read bare unless it is in double quotes, so an
+    ``information_schema`` name ``createdAt`` is the column ``createdat`` on
+    Postgres. Where column names keep their case, as on your own Postgres,
+    write it ``'"createdAt"'`` for an empty mock; DuckDB, which `run_mocked`
+    uses by default, ignores the case.
+
+    **Only the entries that apply are read as types**, when the mock is
+    used: those that match a column, or every entry of a mock with no rows.
+    An entry for another column may hold a type querytest can't read, such as
+    a Postgres enum; one that applies raises `SchemaTypeError`. Two names of
+    which only one could apply raise `InvalidSchemasError`: with rows, names
+    that are the same column read bare and quoted (``x`` and ``X`` on
+    DuckDB); with no rows, names that are the same column read bare.
+
     Examples
     --------
     >>> from querytest import mock_table, run_mocked
@@ -188,6 +225,19 @@ def mock_table(
     ...     "postgres",
     ... )
     [{'customer': 1, 'total': Decimal('15.50')}]
+
+    A type for a column the rows don't have is ignored, and listed by the
+    plan:
+
+    >>> from querytest import analyze
+    >>> types = {"amount": "DECIMAL(12, 2)", "status": "TEXT"}
+    >>> plan = analyze(
+    ...     "SELECT customer, amount FROM orders",
+    ...     {"orders": mock_table(orders, types=types)},
+    ...     "postgres",
+    ... )
+    >>> dict(plan.ignored_types)
+    {'orders': ('status',)}
     """
     if isinstance(rows, MockTable):
         raise InvalidMocksError(
