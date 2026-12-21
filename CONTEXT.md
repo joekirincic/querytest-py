@@ -122,7 +122,8 @@ result's `columns` from the cursor's description (so an empty result still
 has them; a name returned twice is listed once, as each row dict holds it
 once). A slice is a `Rows` with the same columns; `to_pandas` and
 `to_polars` convert it, importing their library only then, with `dtypes` for
-columns that have no values to infer a type from.
+columns that have no values to infer a type from; a row whose keys are not
+`columns` (edited by hand) makes them raise rather than drop or blank values.
 
 **Real table** — a table reference in the query. Each is either *mocked* or
 left as *passthrough*. A table-valued function in `FROM`

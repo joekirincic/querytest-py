@@ -58,7 +58,9 @@ class Rows(list[dict[str, Any]]):
     """Query result: a list of row dicts that also knows its column names.
 
     `columns` is fixed when the result is created. The list itself can still
-    be changed, and `columns` is not updated if you add, remove or edit rows.
+    be changed, and `columns` is not updated if you add, remove or edit rows;
+    `to_pandas` and `to_polars` raise `InvalidArgumentError` for a row whose
+    keys are not `columns`, rather than drop or blank its values.
 
     `run_mocked` and `assert_query_result` return one. It is a ``list``, and
     compares equal to a plain list of the same dicts, so
@@ -177,7 +179,9 @@ class Rows(list[dict[str, Any]]):
         ------
         InvalidArgumentError
             If `dtypes` names a column the result does not have; the message
-            suggests the column probably meant.
+            suggests the column probably meant. Also if a row's keys are not
+            `columns`, as after a row was changed or added by hand: the
+            message names the row and the keys that differ.
         ModuleNotFoundError
             If pandas is not installed.
 
@@ -188,11 +192,12 @@ class Rows(list[dict[str, Any]]):
         {'id': dtype('int64'), 'amount': Int64Dtype()}
         """
         checked = self._checked(dtypes)
+        self._check_keys("to_pandas")
         pandas = _need("pandas", "to_pandas")
         types = dict(checked) if checked else {}
         columns = []
         for column in self.columns:
-            values = [row.get(column) for row in self]
+            values = [row[column] for row in self]
             dtype = types[column] if column in types else _pandas_default(values)
             columns.append(pandas.Series(values, dtype=dtype))
         # Keyed by position, so that the frame has every column even if two
@@ -228,7 +233,9 @@ class Rows(list[dict[str, Any]]):
         ------
         InvalidArgumentError
             If `dtypes` names a column the result does not have; the message
-            suggests the column probably meant.
+            suggests the column probably meant. Also if a row's keys are not
+            `columns`, as after a row was changed or added by hand: the
+            message names the row and the keys that differ.
         ModuleNotFoundError
             If polars is not installed.
 
@@ -240,6 +247,7 @@ class Rows(list[dict[str, Any]]):
         Schema({'id': Int64, 'amount': Null})
         """
         checked = self._checked(dtypes)
+        self._check_keys("to_polars")
         polars = _need("polars", "to_polars")
         return polars.DataFrame(
             list(self),
@@ -249,6 +257,39 @@ class Rows(list[dict[str, Any]]):
             # that starts with NULLs still gets its values' type.
             infer_schema_length=None,
         )
+
+    def _check_keys(self, method: str) -> None:
+        """Raise unless every row's keys are `columns`. A DataFrame is built
+        from `columns`: pandas and polars would leave out a key that is not
+        one, and make a column missing from a row a missing value."""
+        expected = set(self.columns)
+        for i, row in enumerate(self):
+            if not isinstance(row, Mapping):
+                raise InvalidArgumentError(
+                    f"Rows.{method}() needs every row to be a dict, but row {i} "
+                    f"is a {type(row).__name__}."
+                )
+            keys = set(row.keys())
+            if keys == expected:
+                continue
+            extra = [k for k in row if k not in expected]
+            missing = [c for c in self.columns if c not in keys]
+            differences = []
+            if extra:
+                differences.append(
+                    ("has the extra key " if len(extra) == 1 else "has extra keys ")
+                    + ", ".join(map(repr, extra))
+                )
+            if missing:
+                differences.append("lacks " + ", ".join(map(repr, missing)))
+            raise InvalidArgumentError(
+                f"Rows.{method}() needs every row to have exactly the columns "
+                f"{list(self.columns)}, but row {i} "
+                + " and ".join(differences)
+                + ". Was a row changed or added by hand? Make its keys the "
+                "columns, or build a new result with "
+                "`Rows(rows, columns=[...])`."
+            )
 
     def _checked(self, dtypes: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
         """`dtypes`, once every key is one of `columns`. pandas would raise a

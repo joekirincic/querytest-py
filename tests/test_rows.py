@@ -127,6 +127,39 @@ def test_changing_the_list_keeps_the_columns(rows: Rows) -> None:
     assert rows.columns == ("id", "name")
 
 
+@pytest.mark.parametrize("method", ["to_pandas", "to_polars"])
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (lambda r: r[0].update(extra=5), r"row 0 has the extra key 'extra'\."),
+        (
+            lambda r: r.__setitem__(1, {"ID": 2, "NAME": "b"}),
+            r"row 1 has extra keys 'ID', 'NAME' and lacks 'id', 'name'\.",
+        ),
+        (lambda r: r[2].pop("name"), r"row 2 lacks 'name'\."),
+        (lambda r: r.append({"other": 1}), r"row 3 has the extra key 'other' and"),
+    ],
+    ids=["extra", "renamed", "missing", "appended"],
+)
+def test_a_row_whose_keys_are_not_the_columns_is_refused(
+    rows: Rows, method: str, change: Any, message: str
+) -> None:
+    # pandas and polars would drop the extra key or blank the row (#110).
+    changed = copy.deepcopy(rows)
+    change(changed)
+    with pytest.raises(InvalidArgumentError, match=message) as info:
+        getattr(changed, method)()
+    assert f"Rows.{method}() needs every row" in str(info.value)
+
+
+@pytest.mark.parametrize("method", ["to_pandas", "to_polars"])
+def test_a_row_with_its_keys_in_another_order_converts(method: str) -> None:
+    rows = Rows([{"a": 1, "b": 2}, {"b": 4, "a": 3}])
+    frame = getattr(rows, method)()
+    assert list(frame.columns) == ["a", "b"]
+    assert list(frame["a"]) == [1, 3]
+
+
 def test_copy_keeps_the_columns(rows: Rows) -> None:
     for copied in (rows.copy(), copy.copy(rows), copy.deepcopy(rows)):
         assert isinstance(copied, Rows)

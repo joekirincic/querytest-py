@@ -145,6 +145,9 @@ break).
     with no entry, an integer column with a `NULL` is pandas' nullable
     `Int64` (`UInt64` beyond it, Python ints in an `object` column beyond
     that) rather than `float64`, which would round integers beyond 2**53.
+    Both raise `InvalidArgumentError`, naming the row and the keys that
+    differ, for a row whose keys are not `columns` (a row edited or added by
+    hand), where pandas and polars would drop or blank its values.
 
   Operations that build a new list (`rows + other`, `sorted(rows)`, a list
   comprehension) return a plain `list`, as for any `list` subclass. (#110)
