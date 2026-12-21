@@ -125,8 +125,19 @@ dict could hold only one of the values. A slice is a `Rows` with the same
 columns; `to_pandas` and `to_polars` convert it, importing their library only
 then, with `dtypes` for columns that have no values to infer a type from; a
 row whose keys are not `columns` (edited by hand) makes them raise rather
-than drop or blank values.
+than drop or blank values. In `to_pandas`, an integer column with a `NULL` is
+nullable `Int64` rather than `float64`.
 (`docs/adr/0011-rows-is-a-list-that-knows-its-columns.md`)
+
+**Expected** — the rows `assert_query_result` compares a result with: a list
+of row dicts, a DataFrame or a `Rows`, read as a mock's rows are. A DataFrame
+or `Rows` carries column names, compared with the result's even when there are
+no rows; a plain `[]` has none and checks only that there are no rows. Numbers
+compare by value (`assertions._same_number`): ints and `Decimal`s exactly with
+each other, floats within `sqrt(machine epsilon)` relative, and a float with
+an int or `Decimal` exactly when both are whole (or the float is NaN or
+infinite), else within the tolerance; a `bool` is not a number
+(`docs/adr/0007-assert-query-result.md`).
 
 **Real table** — a table reference in the query. Each is either *mocked* or
 left as *passthrough*. A table-valued function in `FROM`
