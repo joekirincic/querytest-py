@@ -85,14 +85,13 @@ def assert_query_result(
         dicts or a pandas or polars DataFrame.
     expected
         The rows you expect: a list of rows, each a mapping of column names
-        to values, or a pandas or polars DataFrame. In a pandas DataFrame, a
-        missing value (``NaN``, ``NaT``, ``pd.NA``) is ``NULL``, so it
-        matches ``None`` in the query's rows, and a numpy value is its Python
-        equivalent. In a list of rows, numpy and pandas values are their
-        Python equivalents too and ``NaT`` and ``pd.NA`` are ``None``, but a
-        float ``NaN`` stays ``NaN`` and does not match ``NULL``, and a
-        timestamp in nanoseconds keeps them, so it does not match a
-        ``datetime``.
+        to values, or a pandas or polars DataFrame. Its values are read as a
+        mock's are (see `run_mocked`): ``NaT`` and ``pd.NA`` match ``None`` in
+        the query's rows, and so does ``NaN`` in a pandas DataFrame. In a
+        list of rows, such as one from ``df.to_dict("records")``, a float
+        ``NaN`` stays ``NaN`` and does not match ``None``: pass the DataFrame
+        itself, or write ``None``. A timestamp with nanoseconds in a list of
+        rows keeps them, so it does not match a ``datetime``.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
@@ -131,8 +130,9 @@ def assert_query_result(
     AssertionError
         If the rows differ from `expected`.
     InvalidArgumentError
-        If `expected` is neither a sequence of mappings nor a DataFrame. It is
-        also a `TypeError`, which this raised before.
+        If `expected` is neither a sequence of mappings nor a DataFrame
+        (it is also a `TypeError`, which this raised before), or holds a
+        numpy array.
     """
     __tracebackhide__ = True  # pytest: show the caller's line, not this one
     expected_rows = _check_expected(expected)

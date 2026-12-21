@@ -166,15 +166,19 @@ def render_mocked(
         Rows for each table to replace, keyed by the table's name as the query
         writes it, such as ``"analytics.events"``: a list of rows, each a dict
         mapping column names to Python values, with the same keys in every
-        row of one mock; or a pandas or polars DataFrame. In a pandas
-        DataFrame, a missing value (``NaN``, ``NaT``, ``pd.NA``) is ``NULL``
-        and a numpy value is its Python equivalent; the index is left out.
-        In a list of rows, too, a numpy or pandas value is its Python
-        equivalent and ``NaT`` and ``pd.NA`` are ``NULL``, but a float
-        ``NaN`` stays ``NaN``: rows from ``df.to_dict("records")`` keep
-        pandas' ``NaN``, which the DataFrame itself would make ``NULL``. A
-        value no Python value equals, such as a timestamp in nanoseconds,
-        is kept, and a schema writes it as its own text.
+        row of one mock; or a pandas or polars DataFrame, whose index is
+        left out.
+
+        A numpy or pandas value is read as the Python value it stands for,
+        and ``NaT`` and ``pd.NA`` are ``NULL``. In a list of rows, a value
+        with no exact Python equivalent, such as a timestamp with
+        nanoseconds, is kept, and a schema writes it as its own text; a
+        DataFrame cuts nanoseconds to microseconds. A numpy array in a cell
+        raises `UnsupportedColumnError`.
+
+        A float ``NaN`` is ``NULL`` only in a pandas DataFrame. In a list of
+        rows, such as one from ``df.to_dict("records")``, it stays ``NaN``:
+        pass the DataFrame itself, or write ``None``.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
@@ -257,15 +261,19 @@ def run_mocked(
         Rows for each table to replace, keyed by the table's name as the query
         writes it, such as ``"analytics.events"``: a list of rows, each a dict
         mapping column names to Python values, with the same keys in every
-        row of one mock; or a pandas or polars DataFrame. In a pandas
-        DataFrame, a missing value (``NaN``, ``NaT``, ``pd.NA``) is ``NULL``
-        and a numpy value is its Python equivalent; the index is left out.
-        In a list of rows, too, a numpy or pandas value is its Python
-        equivalent and ``NaT`` and ``pd.NA`` are ``NULL``, but a float
-        ``NaN`` stays ``NaN``: rows from ``df.to_dict("records")`` keep
-        pandas' ``NaN``, which the DataFrame itself would make ``NULL``. A
-        value no Python value equals, such as a timestamp in nanoseconds,
-        is kept, and a schema writes it as its own text.
+        row of one mock; or a pandas or polars DataFrame, whose index is
+        left out.
+
+        A numpy or pandas value is read as the Python value it stands for,
+        and ``NaT`` and ``pd.NA`` are ``NULL``. In a list of rows, a value
+        with no exact Python equivalent, such as a timestamp with
+        nanoseconds, is kept, and a schema writes it as its own text; a
+        DataFrame cuts nanoseconds to microseconds. A numpy array in a cell
+        raises `UnsupportedColumnError`.
+
+        A float ``NaN`` is ``NULL`` only in a pandas DataFrame. In a list of
+        rows, such as one from ``df.to_dict("records")``, it stays ``NaN``:
+        pass the DataFrame itself, or write ``None``.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed

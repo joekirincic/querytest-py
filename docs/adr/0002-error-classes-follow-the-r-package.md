@@ -42,7 +42,11 @@ same name by the existing rule (`querytest_unfaithful_translation_error` is
   sets, and objects whose type defines neither `__str__` nor `__repr__`.
   R's unsupported classes are R column classes; in Python the boundary is
   where querytest's write-it-as-text rule breaks. Lists, dicts, UUIDs, numpy
-  scalars and the like keep working under a schema.
+  scalars and the like keep working under a schema. (Amended for #91: a
+  numpy array is unsupported too, as its text, `[1 2]`, is not its value. A
+  numpy or pandas scalar is first made the Python value it stands for when
+  one means exactly the same, and is otherwise written as its text, as
+  before.)
 - The Python class names are what the R bridge maps by name, so its
   existing mapping (`ParseError` to `querytest_parse_error`) still holds.
 

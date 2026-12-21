@@ -176,12 +176,32 @@ DataFrame, `null` is `NULL` and a float `NaN` stays `NaN`. The index is not
 part of the rows; call `reset_index()` first to keep it. Column types come
 from the values, as for a list of dicts, and `SCHEMAS` pins them the same way.
 
-In a list of dicts, numpy and pandas values are their Python equivalents too,
-and `NaT` and `pd.NA` are `NULL`, but a float `NaN` is a value. Rows from
-`df.to_dict("records")` keep the `NaN` pandas uses for a missing value, so
-a test of `NULL` handling would run on no `NULL`s: pass the DataFrame itself,
-or write `None`. A value no Python value equals, such as a timestamp in
-nanoseconds, is kept, and `SCHEMAS` writes it as its own text.
+A list of dicts may hold numpy and pandas values too, such as rows from
+`df.to_dict("records")`. querytest reads each as the Python value it stands
+for, also inside a list or dict cell, in a mock and in the expected rows:
+
+- A numpy integer, float, bool or string is Python's: `np.int64(3)` is `3`,
+  and `np.float32(1.1)` is `1.1`, the decimal it prints as.
+- A `Timestamp`, `Timedelta`, `datetime64` or `timedelta64` is a `datetime`,
+  `date` or `timedelta` when one holds it exactly. A `datetime64` in days is a
+  `date`.
+- `NaT` and `pd.NA` are `NULL`.
+
+A value with no exact Python equivalent is kept as it is, such as a timestamp
+with nanoseconds or a `datetime64` in months, and `SCHEMAS` writes it as its
+own text: a DuckDB `TIMESTAMP_NS` column keeps the nanoseconds. A numpy array
+in a cell raises `UnsupportedColumnError` (`InvalidArgumentError` in the
+expected rows): `.tolist()` makes it a list.
+
+Two things differ from passing the DataFrame itself:
+
+- **A float `NaN` is `NULL` only in a pandas DataFrame.** In a list of dicts it
+  is a value. pandas marks a missing value with `NaN`, so a test of `NULL`
+  handling on rows from `to_dict("records")` would run on no `NULL`s, and an
+  expected `NaN` does not match a `NULL`. Pass the DataFrame itself, or write
+  `None`.
+- **Only a DataFrame cuts nanoseconds**, to microseconds, as a Python
+  `datetime` holds no more. A list of dicts keeps them.
 
 `run_mocked` and `assert_query_result` return `Rows`, a list of row dicts that
 compares equal to a plain list. It also holds the column names as `columns`,

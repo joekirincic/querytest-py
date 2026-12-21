@@ -78,8 +78,10 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
   instead of a list of row dicts. In pandas, `NaN`, `NaT` and `pd.NA` are
   `NULL`; in polars, `null` is `NULL` and `NaN` stays `NaN`. In a list of
   row dicts, numpy and pandas values work and `pd.NaT`/`pd.NA` are `NULL`,
-  but `NaN` stays `NaN`, so pass a pandas DataFrame itself rather than
-  `df.to_dict("records")` when its `NaN`s mean `NULL`. The result
+  but a float `NaN` stays `NaN`: when it means `NULL`, pass the pandas
+  DataFrame itself, not `df.to_dict("records")`, or write `None`. A DataFrame
+  cuts nanoseconds; a list of row dicts keeps them under a schema entry such
+  as DuckDB's `TIMESTAMP_NS`. The result
   converts back with `rows.to_pandas()` or `rows.to_polars()`; pass
   `dtypes={"col": type}` for columns with no rows or only `NULL`s. querytest
   does not depend on either library.

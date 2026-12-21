@@ -241,14 +241,20 @@ float `NaN` stays `NaN`. The index is not part of the rows: call
 list of dicts, so an empty DataFrame needs a `schemas` entry as an empty list
 does.
 
-A list of row dicts may hold numpy and pandas values too: a numpy value is its
-Python equivalent, `NaT` and `pd.NA` are `NULL`, and a `Timestamp` is a
-`datetime`. A float `NaN` there is a value, not `NULL`, so rows from
-`df.to_dict("records")` keep the `NaN` pandas uses for a missing value, and
-`x IS NULL` is false for it. Pass the DataFrame itself to have it be `NULL`,
-or write `None`. A value no Python value equals, such as a timestamp in
-nanoseconds, is kept as it is, and a `schemas` entry writes it as its own text,
-so a `TIMESTAMP_NS` column keeps the nanoseconds.
+A list of row dicts may hold numpy and pandas values too, such as rows from
+`df.to_dict("records")`. querytest reads each as the Python value it stands
+for: `np.int64(3)` is `3`, a `Timestamp` is a `datetime`, and `NaT` and
+`pd.NA` are `NULL`. Two things differ from passing the DataFrame itself:
+
+- **A float `NaN` is `NULL` only in a pandas DataFrame.** In a list of rows it
+  is a value, so `x IS NULL` is false for it in a mock, and in `expected` it
+  does not match a `NULL`. pandas marks a missing value with `NaN`, so pass
+  the DataFrame itself, or write `None`.
+- **Only a DataFrame cuts nanoseconds**, to microseconds, as a Python
+  `datetime` holds no more. In a list of rows, a value with no exact Python
+  equivalent, such as a timestamp with nanoseconds, is kept as it is, and a
+  `schemas` entry writes it as its own text: a DuckDB `TIMESTAMP_NS` column
+  keeps the nanoseconds.
 
 `run_mocked` and `assert_query_result` return `Rows`, a list of row dicts: it
 compares equal to a plain list, and indexing it gives a `dict`, so code
