@@ -79,12 +79,20 @@ def assert_query_result(
       ``3000000000.0``, the float a pandas integer column holds once it has
       a missing value; float rounding still does, so ``7.000000000000001``
       equals ``7``. ``NaN`` equals ``NaN``.
+    - Two floats are compared within the tolerance even when both are whole
+      numbers, so a query column of IDs that is a ``DOUBLE`` passes on a
+      nearby ID: ``3000000040.0`` equals ``3000000000.0``. A pandas mock
+      column of integers with a missing value is ``float64``, and so a
+      ``DOUBLE``; give it the nullable ``Int64`` dtype, or an integer type
+      with `mock_table`.
     - Datetimes compare as Python compares them: two aware datetimes as
       instants, whatever their time zones; a naive one never equals an aware
       one.
     - Any other difference of type counts, including ``True`` against ``1``
       and a ``date`` against the string of it.
-    - Column names and their order must match, unless `ignore_col_order`.
+    - Column names and their order must match, unless `ignore_col_order`;
+      with no rows too, when `expected` is a DataFrame or a `Rows` (see
+      `expected`).
     - Row order counts, because SQL only promises an order the query asks for
       with ``ORDER BY``, unless `ignore_row_order`, which compares the rows
       sorted by every column, ``None`` last.
@@ -109,7 +117,11 @@ def assert_query_result(
         itself, or write ``None``. A timestamp with nanoseconds in a list of
         rows keeps them, so it does not match a ``datetime``. A DataFrame or
         a `Rows` has column names even with no rows, and they must match the
-        query's; an empty list expects no rows, whatever the columns.
+        query's; an empty list expects no rows, whatever the columns. A
+        float32 value differs by form: in a DataFrame's float32 column
+        ``1.1`` is ``1.100000023841858``, as a ``REAL`` result is, while
+        ``np.float32(1.1)`` in a list of rows is ``1.1``, as a ``DOUBLE``
+        is. The tolerance does not cover the difference.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
