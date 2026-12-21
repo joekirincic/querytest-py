@@ -660,7 +660,9 @@ def test_no_types_is_the_same_as_plain_rows(types: Any) -> None:
 
 def test_a_mock_table_cannot_wrap_another() -> None:
     inner = mock_table([{"a": 1}], types={"a": "INT"})
-    with pytest.raises(InvalidMocksError, match="Give the rows themselves"):
+    with pytest.raises(
+        InvalidMocksError, match="Give the rows or DataFrame it was made from"
+    ):
         mock_table(cast(Any, inner), types={"b": "INT"})
 
 

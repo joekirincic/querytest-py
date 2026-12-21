@@ -241,9 +241,9 @@ def mock_table(
     """
     if isinstance(rows, MockTable):
         raise InvalidMocksError(
-            "mock_table was given a MockTable as its rows. Give the rows "
-            "themselves, with all of the types in one `types`: "
-            "`mock_table(table.rows, types={**table.types, ...})`."
+            "mock_table was given a MockTable as its rows. Give the rows or "
+            "DataFrame it was made from, with all of the types in one "
+            "`types`: `mock_table(rows, types={**table.types, ...})`."
         )
     # The values are converted when the mock is used, where its key can name
     # a value that can't be in a message (`_validate.check_mocks`).
