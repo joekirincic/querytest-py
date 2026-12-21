@@ -33,6 +33,27 @@ def _need(library: str, method: str) -> Any:
         ) from e
 
 
+# The range of pandas' Int64 and UInt64.
+_INT64 = range(-(2**63), 2**63)
+_UINT64 = range(2**64)
+
+
+def _pandas_default(values: list[Any]) -> str | None:
+    """The pandas dtype for a column with no type in `dtypes`: None to let
+    pandas infer it, except for integers with a None among them, which
+    pandas would make float64, rounding any beyond 2**53. Those are
+    ``Int64``, or ``UInt64`` beyond it, or Python ints in an ``object``
+    column beyond both."""
+    ints = [v for v in values if v is not None]
+    if not ints or len(ints) == len(values) or any(type(v) is not int for v in ints):
+        return None
+    if all(v in _INT64 for v in ints):
+        return "Int64"
+    if all(v in _UINT64 for v in ints):
+        return "UInt64"
+    return "object"
+
+
 class Rows(list[dict[str, Any]]):
     """Query result: a list of row dicts that also knows its column names.
 
@@ -125,6 +146,11 @@ class Rows(list[dict[str, Any]]):
         inferred from its values, so with no rows, or only ``None`` in a
         column, it is ``object``; name the types you need in `dtypes`.
 
+        An integer column with a ``NULL`` is pandas' nullable ``Int64``,
+        where pandas would make it ``float64`` and round integers beyond
+        2**53. Values beyond ``Int64`` are ``UInt64`` when none is negative,
+        and else stay Python ints in an ``object`` column.
+
         ``DECIMAL`` and ``NUMERIC`` values arrive as Python ``Decimal``
         objects, which pandas keeps exact in an ``object`` column. That is
         slower than a numeric column, which does not matter for the few rows
@@ -134,9 +160,13 @@ class Rows(list[dict[str, Any]]):
         ----------
         dtypes
             Types for some or all of the columns, each a column name mapped to
-            a type pandas' ``DataFrame.astype`` accepts, such as ``"int64"``,
-            ``"float64"`` or ``"datetime64[ns]"``. Columns left out are
-            inferred from their values.
+            a pandas dtype, such as ``"Int64"``, ``"float64"`` or
+            ``"datetime64[ns]"``. Each column is built from the row values
+            with its type, as ``pd.Series(values, dtype=...)`` builds it, so
+            an integer is not made a float on the way. For an integer column
+            that may hold a ``NULL``, use the nullable ``"Int64"``: numpy's
+            ``"int64"`` has no missing value, and raises for one. Columns
+            left out are inferred from their values.
 
         Returns
         -------
@@ -153,14 +183,25 @@ class Rows(list[dict[str, Any]]):
 
         Examples
         --------
-        >>> rows = Rows([], columns=["id", "amount"])
-        >>> rows.to_pandas(dtypes={"id": "int64"}).dtypes.to_dict()
-        {'id': dtype('int64'), 'amount': dtype('O')}
+        >>> rows = Rows([{"id": 1, "amount": None}], columns=["id", "amount"])
+        >>> rows.to_pandas(dtypes={"amount": "Int64"}).dtypes.to_dict()
+        {'id': dtype('int64'), 'amount': Int64Dtype()}
         """
         checked = self._checked(dtypes)
         pandas = _need("pandas", "to_pandas")
-        frame = pandas.DataFrame.from_records(list(self), columns=list(self.columns))
-        return frame.astype(dict(checked)) if checked else frame
+        types = dict(checked) if checked else {}
+        columns = []
+        for column in self.columns:
+            values = [row.get(column) for row in self]
+            dtype = types[column] if column in types else _pandas_default(values)
+            columns.append(pandas.Series(values, dtype=dtype))
+        # Keyed by position, so that the frame has every column even if two
+        # share a name; named after.
+        frame = pandas.DataFrame(
+            dict(enumerate(columns)), index=pandas.RangeIndex(len(self))
+        )
+        frame.columns = list(self.columns)
+        return frame
 
     def to_polars(self, dtypes: Mapping[str, Any] | None = None) -> pl.DataFrame:
         """The rows as a polars DataFrame, with one column for each of `columns`.

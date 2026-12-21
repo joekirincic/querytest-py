@@ -140,7 +140,11 @@ break).
     all-`NULL` column); a name that is not a column raises
     `InvalidArgumentError` suggesting the one probably meant. `DECIMAL`
     values stay exact `Decimal` objects in pandas and are a `Decimal` column
-    in polars.
+    in polars. `to_pandas` builds each column from the values with its
+    `dtypes` entry, so `dtypes={"id": "Int64"}` keeps every integer exact;
+    with no entry, an integer column with a `NULL` is pandas' nullable
+    `Int64` (`UInt64` beyond it, Python ints in an `object` column beyond
+    that) rather than `float64`, which would round integers beyond 2**53.
 
   Operations that build a new list (`rows + other`, `sorted(rows)`, a list
   comprehension) return a plain `list`, as for any `list` subclass. (#110)

@@ -10,6 +10,7 @@ import sqlite3
 import sys
 from collections.abc import Iterator
 from decimal import Decimal
+from typing import Any
 
 import pandas as pd
 import polars as pl
@@ -189,6 +190,54 @@ def test_to_pandas_of_an_all_null_column() -> None:
         "ts": "datetime64[ns]",
         "n": "Int64",
     }
+
+
+BIG = 9007199254740993  # 2**53 + 1, the first integer a float64 can't hold
+
+
+def test_to_pandas_keeps_an_integer_column_with_a_null_exact() -> None:
+    rows = run_mocked(f"SELECT * FROM (VALUES ({BIG}), (NULL)) v(id)", {}, "duckdb")
+    frame = rows.to_pandas()
+    assert frame["id"].dtype == "Int64"
+    assert frame["id"].tolist() == [BIG, pd.NA]
+    # A dtype builds the column from the values, not from floats (#110).
+    assert rows.to_pandas(dtypes={"id": "Int64"})["id"].tolist() == [BIG, pd.NA]
+    assert rows.to_pandas(dtypes={"id": "float64"})["id"].dtype == "float64"
+
+
+def test_to_pandas_of_integers_beyond_int64_with_a_null() -> None:
+    rows = Rows([{"u": 2**64 - 1, "h": 2**100}, {"u": None, "h": None}])
+    frame = rows.to_pandas()
+    assert frame["u"].dtype == "UInt64"
+    assert frame["u"].tolist() == [2**64 - 1, pd.NA]
+    assert frame["h"].dtype == object
+    assert frame["h"].tolist() == [2**100, None]
+
+
+@pytest.mark.parametrize(
+    "values, dtype",
+    [
+        ([1, 2], "int64"),
+        ([True, None], "object"),
+        ([1, 2.5, None], "float64"),
+        ([None, None], "object"),
+    ],
+    ids=["ints", "bools", "mixed", "nulls"],
+)
+def test_to_pandas_infers_other_columns_as_pandas_does(
+    values: list[Any], dtype: str
+) -> None:
+    frame = Rows([{"a": v} for v in values]).to_pandas()
+    assert str(frame["a"].dtype) == dtype
+
+
+def test_a_null_integer_column_needs_the_nullable_int64() -> None:
+    # The docs advise the nullable "Int64" for an all-NULL integer column:
+    # numpy's "int64" has no missing value.
+    rows = run_mocked("SELECT CAST(NULL AS BIGINT) AS n", {}, "duckdb")
+    assert rows.to_pandas(dtypes={"n": "Int64"})["n"].dtype == "Int64"
+    with pytest.raises(TypeError):
+        rows.to_pandas(dtypes={"n": "int64"})
 
 
 def test_to_pandas_keeps_decimals_exact() -> None:

@@ -259,8 +259,10 @@ Two things differ from passing the DataFrame itself:
 `run_mocked` and `assert_query_result` return `Rows`, a list of row dicts that
 compares equal to a plain list. It also holds the column names as `columns`,
 even when there are no rows, and converts with `to_pandas()` or
-`to_polars()`. A column with no rows or only `NULL`s has no values to infer a
-type from, so name the types you need:
+`to_polars()`. An integer column with some `NULL`s comes out as pandas'
+nullable `Int64`, not `float64`, so no integer is rounded. A column with no
+rows or only `NULL`s has no values to infer a type from, so name the types you
+need; for a pandas integer column that may hold a `NULL`, that is `"Int64"`:
 
 ```python
 import polars as pl
@@ -276,7 +278,7 @@ rows = run_mocked(
 rows          # []
 rows.columns  # ('customer_id', 'total')
 rows.to_polars(dtypes={"customer_id": pl.Int64, "total": pl.Float64})
-rows.to_pandas(dtypes={"customer_id": "int64", "total": "float64"})
+rows.to_pandas(dtypes={"customer_id": "Int64", "total": "float64"})
 ```
 
 querytest depends on neither pandas nor polars, and imports them only when a

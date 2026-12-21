@@ -346,10 +346,13 @@ for: `np.int64(3)` is `3`, a `Timestamp` is a `datetime`, and `NaT` and
 `run_mocked` and `assert_query_result` return `Rows`, a list of row dicts: it
 compares equal to a plain list, and indexing it gives a `dict`, so code
 written for a list keeps working. It also holds the column names as
-`columns`, even when there are no rows, and a slice keeps them. A column with
-no values to infer a type from, because there are no rows or every value is
-`NULL`, comes out as `object` in pandas and `Null` in polars; name the types
-you need with `dtypes`:
+`columns`, even when there are no rows, and a slice keeps them. An integer
+column with a `NULL` among its values comes out as pandas' nullable `Int64`,
+not as `float64`, so no integer is rounded. A column with no values to infer a
+type from, because there are no rows or every value is `NULL`, comes out as
+`object` in pandas and `Null` in polars; name the types you need with
+`dtypes` (for a pandas integer column that may hold a `NULL`, the nullable
+`"Int64"`, as numpy's `"int64"` has no missing value):
 
 ```python
 import polars as pl
@@ -361,7 +364,7 @@ none = run_mocked(
     source_dialect="postgres",
 )
 none.to_polars(dtypes={"user_id": pl.Int64, "n": pl.Int64})  # 0 rows, both Int64
-none.to_pandas(dtypes={"user_id": "int64", "n": "int64"})
+none.to_pandas(dtypes={"user_id": "Int64", "n": "Int64"})
 ```
 
 querytest depends on neither library. It recognises a DataFrame without
