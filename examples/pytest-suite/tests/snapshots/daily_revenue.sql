@@ -5,8 +5,8 @@ WITH __qt_mock__shop__refunds AS (
     CAST('1.50' AS DECIMAL(10, 2)) AS amount
 ), __qt_mock__shop__orders AS (
   SELECT
-    1 AS id,
-    'paid' AS status,
+    CAST(1 AS INT) AS id,
+    CAST('paid' AS TEXT) AS status,
     CAST('2024-03-01 09:00:00+00' AS TIMESTAMPTZ) AS created_at,
     CAST('20.00' AS DECIMAL(10, 2)) AS amount
 ), refunds_by_order AS (

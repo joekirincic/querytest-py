@@ -41,12 +41,42 @@ def normalize_identifier(name: str, dialect: str, *, quoted: bool | None = None)
     return ident.name
 
 
+def mock_column_identifier(name: str) -> exp.Identifier:
+    """The identifier a mock column name stands for.
+
+    A name written with literal double quotes, ``'"OrderId"'``, is a quoted
+    identifier, case-sensitive where the engine is (#12), the way a quoted
+    mock key names a quoted table; a doubled quote inside stands for one.
+    Any other name is bare when it can be, and quoted when it can't (a
+    space, a leading digit, punctuation).
+    """
+    if len(name) > 2 and name[0] == name[-1] == '"':
+        return exp.to_identifier(name[1:-1].replace('""', '"'), quoted=True)
+    return exp.to_identifier(name)
+
+
+def normalize_column(name: str, dialect: str) -> str:
+    """The name the mock column `name` resolves to in `dialect`: folded as the
+    dialect folds an identifier, honoring quoting, as `normalize_key` folds
+    each part of a table name.
+
+    A column of a mock's `types` matches a column of its rows when the two
+    give the same name, which is when the query would resolve both names to
+    the same column: on Postgres `Amount` and `amount` match, on Snowflake
+    `AMOUNT` and `amount`, but a quoted `'"Amount"'` matches only `Amount`
+    on either.
+    """
+    ident = mock_column_identifier(name)
+    normalize_identifiers(ident, dialect=dialect)
+    return ident.name
+
+
 # The only parts a table-name key may carry: no alias, sample, joins, etc.
 _KEY_PARTS = {"this", "db", "catalog"}
 
 
 def normalize_key(key: str, dialect: str, *, argument: str = "mocks") -> str:
-    """Return the name a mock or schema key matches the query's tables by.
+    """Return the name a mock key matches the query's tables by.
 
     Each part of the key is folded as `dialect` folds an identifier, honoring
     quoting, and the parts are joined with dots: in Postgres
@@ -58,14 +88,14 @@ def normalize_key(key: str, dialect: str, *, argument: str = "mocks") -> str:
     Parameters
     ----------
     key
-        A key of `mocks` or `schemas`: exactly one table name,
+        A key of `mocks`: exactly one table name,
         ``[catalog.][schema.]table``, quoting any part that isn't a plain
         identifier.
     dialect
         The dialect the key is read in, named as for `source_dialect`.
     argument
-        The argument the key came from, ``"mocks"`` or ``"schemas"``, for the
-        error message.
+        The argument the key came from, for the error message: ``"mocks"``
+        unless you name another.
 
     Returns
     -------

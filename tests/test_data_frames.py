@@ -29,6 +29,7 @@ from querytest import (
     QuerytestError,
     analyze,
     assert_query_result,
+    mock_table,
     render_mocked,
     run_mocked,
 )
@@ -111,16 +112,15 @@ def test_a_pandas_missing_value_is_null(column: Any) -> None:
     assert rows == [{"n": 1, "nulls": 1}]
 
 
-def test_a_pandas_column_of_only_missing_values_needs_a_schema() -> None:
+def test_a_pandas_column_of_only_missing_values_needs_a_type() -> None:
     # As for None in a list of dicts: a NULL has no type to infer.
     frame = pd.DataFrame({"x": [np.nan, np.nan]})
     with pytest.raises(MissingSchemaError):
         run_mocked("SELECT x FROM t", {"t": frame}, "duckdb")
     rows = run_mocked(
         "SELECT COUNT(x) AS n FROM t",
-        {"t": frame},
+        {"t": mock_table(frame, types={"x": "DOUBLE"})},
         "duckdb",
-        schemas={"t": {"x": "DOUBLE"}},
     )
     assert rows == [{"n": 0}]
 
@@ -219,13 +219,13 @@ def test_polars_values_arrive_as_python_values() -> None:
 
 
 def test_an_empty_frame_is_a_mock_with_no_rows() -> None:
-    # Its column types are not read from the frame: a schema gives them, as
+    # Its column types are not read from the frame: `types` gives them, as
     # for an empty list.
     frame = pd.DataFrame({"id": pd.Series([], dtype="int64")})
     with pytest.raises(MissingSchemaError):
         run_mocked("SELECT id FROM t", {"t": frame}, "duckdb")
     rows = run_mocked(
-        "SELECT id FROM t", {"t": frame}, "duckdb", schemas={"t": {"id": "INT"}}
+        "SELECT id FROM t", {"t": mock_table(frame, types={"id": "INT"})}, "duckdb"
     )
     assert rows == []
 
@@ -290,10 +290,14 @@ def test_a_polars_frame_is_expected_rows() -> None:
 def test_nan_in_a_pandas_expected_matches_null() -> None:
     assert_query_result(
         "SELECT user_id, SUM(gmv) AS gmv FROM t GROUP BY 1 ORDER BY 1",
-        {"t": [{"user_id": 1, "gmv": None}, {"user_id": 2, "gmv": 5.0}]},
+        {
+            "t": mock_table(
+                [{"user_id": 1, "gmv": None}, {"user_id": 2, "gmv": 5.0}],
+                types={"gmv": "DOUBLE"},
+            )
+        },
         pd.DataFrame({"user_id": [1, 2], "gmv": [np.nan, 5.0]}),
         "duckdb",
-        schemas={"t": {"gmv": "DOUBLE"}},
     )
 
 

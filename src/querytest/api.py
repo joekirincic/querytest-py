@@ -12,23 +12,19 @@ from ._engines import engine as _engine
 from ._engines import reads_percent as _reads_percent
 from ._execution import ExecutionInfo, execution_error
 from ._options import resolve_flag
-from ._suggest import (
-    describe_mock_suggestions,
-    describe_with_suggestions,
-    schema_suggestions,
-)
+from ._removed import no_schemas
+from ._suggest import describe_mock_suggestions
 from .errors import (
     PassthroughError,
     TranslationGapWarning,
     UnfaithfulTranslationError,
     UnmockedTableError,
-    UnusedSchemaError,
 )
 from .execute import connect as _connect
 from .execute import run as _run
+from .mocks import MockTable
 from .plan import RewritePlan, analyze
 from .rows import Rows
-from .types import SchemaType
 
 if TYPE_CHECKING:  # type hints only; querytest never imports either library
     import pandas as pd
@@ -38,11 +34,10 @@ _log = logging.getLogger("querytest")
 
 
 def _guard_strict(plan: RewritePlan, strict: bool) -> None:
-    """In strict mode, raise if anything passed went unused: a mock key that
-    matched no table (a dead mock — usually a typo in the mock key), or a
-    schema key with no mock of that name. Each names what it was probably
-    meant for. Passthrough tables are allowed: leaving real tables to resolve
-    against the connection is a supported workflow."""
+    """In strict mode, raise if a mock went unused: a mock key that matched no
+    table (a dead mock — usually a typo in the mock key), naming the table it
+    was probably meant for. Passthrough tables are allowed: leaving real
+    tables to resolve against the connection is a supported workflow."""
     if not strict:
         return
     if plan.unused_mocks:
@@ -54,16 +49,6 @@ def _guard_strict(plan: RewritePlan, strict: bool) -> None:
             + "".join(f"\n{hint}" for hint in hints)
             + "\nWith strict=False, unused mocks are allowed, so a shared "
             "fixture dict can be passed whole.",
-            unused=unused,
-        )
-    if plan.unused_schemas:
-        unused = tuple(sorted(plan.unused_schemas))
-        near = schema_suggestions(unused, plan._mock_labels)
-        raise UnusedSchemaError(
-            "strict mode: `schemas` keys that matched no mock: "
-            + ", ".join(describe_with_suggestions(unused, near))
-            + ". With strict=False, schemas for tables you did not mock are "
-            "allowed, so one shared schema dict can be passed whole.",
             unused=unused,
         )
 
@@ -140,12 +125,14 @@ def _warn_translation_gaps(
     )
 
 
+@no_schemas
 def render_mocked(
     sql: str,
-    mocks: Mapping[str, Sequence[Mapping[str, object]] | pd.DataFrame | pl.DataFrame],
+    mocks: Mapping[
+        str, Sequence[Mapping[str, object]] | pd.DataFrame | pl.DataFrame | MockTable
+    ],
     source_dialect: str | None = None,
     *,
-    schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
     strict: bool | None = None,
     select_cte: str | None = None,
     pretty: bool = False,
@@ -167,14 +154,18 @@ def render_mocked(
         writes it, such as ``"analytics.events"``: a list of rows, each a dict
         mapping column names to Python values, with the same keys in every
         row of one mock; or a pandas or polars DataFrame, whose index is
-        left out.
+        left out. A column's type is inferred from its values. To give
+        types, wrap the rows in `mock_table`: ``mock_table(rows,
+        types={"amount": "NUMERIC(18, 2)"})``. Types are needed for a mock
+        with no rows, and for a column whose values can't be written as bare
+        literals (see `MissingSchemaError` and `AmbiguousTypeError`).
 
         A numpy or pandas value is read as the Python value it stands for,
-        and ``NaT`` and ``pd.NA`` are ``NULL``. In a list of rows, a value
-        with no exact Python equivalent, such as a timestamp with
-        nanoseconds, is kept, and a schema writes it as its own text; a
-        DataFrame cuts nanoseconds to microseconds. A numpy array in a cell
-        raises `UnsupportedColumnError`.
+        and ``NaT`` and ``pd.NA`` are ``NULL``, in a `mock_table` too. In a
+        list of rows, a value with no exact Python equivalent, such as a
+        timestamp with nanoseconds, is kept, and a type given in `mock_table`
+        writes it as its own text; a DataFrame cuts nanoseconds to
+        microseconds. A numpy array in a cell raises `UnsupportedColumnError`.
 
         A float ``NaN`` is ``NULL`` only in a pandas DataFrame. In a list of
         rows, such as one from ``df.to_dict("records")``, it stays ``NaN``:
@@ -185,18 +176,11 @@ def render_mocked(
         by settings. The user guide's Dialects page lists the names and
         settings. Left out, the `source_dialect` option (see `options`);
         with neither, `InvalidArgumentError`.
-    schemas
-        Column types for mocked tables, keyed like `mocks`. A type is a type
-        string read in `source_dialect`, such as ``"NUMERIC(18, 2)"``, or a
-        `QueryTestType` member. Needed for a mock with no rows, and for a
-        column whose values can't be written as bare literals (see
-        `MissingSchemaError` and `AmbiguousTypeError`).
     strict
         Raise `UnmockedTableError` if a mock key matches no table in the
-        query, and `UnusedSchemaError` if a schema key has no mock of that
-        name, each suggesting the name that was probably meant. Left out,
-        the `strict` option, which is on unless set; pass ``False`` to allow
-        them.
+        query, suggesting the table that was probably meant. Left out, the
+        `strict` option, which is on unless set; pass ``False`` to allow
+        unused mocks.
     select_cte
         Return the rows of this top-level CTE instead of the query's final
         ``SELECT``.
@@ -210,22 +194,27 @@ def render_mocked(
 
     Raises
     ------
-    UnmockedTableError, UnusedSchemaError
-        With `strict`, if a mock or schema key matches nothing.
+    UnmockedTableError
+        With `strict`, if a mock key matches no table.
+    InvalidArgumentError
+        If given `schemas`, which was removed: the message says how to write
+        it with `mock_table`.
     UnknownCTEError
         If `select_cte` names no top-level CTE of the query.
     """
-    plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
+    plan = analyze(sql, mocks, source_dialect=source_dialect)
     _guard_strict(plan, resolve_flag("strict", strict))
     return plan.to_sql(select_cte=select_cte, pretty=pretty)
 
 
+@no_schemas
 def run_mocked(
     sql: str,
-    mocks: Mapping[str, Sequence[Mapping[str, object]] | pd.DataFrame | pl.DataFrame],
+    mocks: Mapping[
+        str, Sequence[Mapping[str, object]] | pd.DataFrame | pl.DataFrame | MockTable
+    ],
     source_dialect: str | None = None,
     *,
-    schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
     strict: bool | None = None,
     strict_translation: bool | None = None,
     select_cte: str | None = None,
@@ -262,14 +251,18 @@ def run_mocked(
         writes it, such as ``"analytics.events"``: a list of rows, each a dict
         mapping column names to Python values, with the same keys in every
         row of one mock; or a pandas or polars DataFrame, whose index is
-        left out.
+        left out. A column's type is inferred from its values. To give
+        types, wrap the rows in `mock_table`: ``mock_table(rows,
+        types={"amount": "NUMERIC(18, 2)"})``. Types are needed for a mock
+        with no rows, and for a column whose values can't be written as bare
+        literals (see `MissingSchemaError` and `AmbiguousTypeError`).
 
         A numpy or pandas value is read as the Python value it stands for,
-        and ``NaT`` and ``pd.NA`` are ``NULL``. In a list of rows, a value
-        with no exact Python equivalent, such as a timestamp with
-        nanoseconds, is kept, and a schema writes it as its own text; a
-        DataFrame cuts nanoseconds to microseconds. A numpy array in a cell
-        raises `UnsupportedColumnError`.
+        and ``NaT`` and ``pd.NA`` are ``NULL``, in a `mock_table` too. In a
+        list of rows, a value with no exact Python equivalent, such as a
+        timestamp with nanoseconds, is kept, and a type given in `mock_table`
+        writes it as its own text; a DataFrame cuts nanoseconds to
+        microseconds. A numpy array in a cell raises `UnsupportedColumnError`.
 
         A float ``NaN`` is ``NULL`` only in a pandas DataFrame. In a list of
         rows, such as one from ``df.to_dict("records")``, it stays ``NaN``:
@@ -280,18 +273,11 @@ def run_mocked(
         by settings. The user guide's Dialects page lists the names and
         settings. Left out, the `source_dialect` option (see `options`);
         with neither, `InvalidArgumentError`.
-    schemas
-        Column types for mocked tables, keyed like `mocks`. A type is a type
-        string read in `source_dialect`, such as ``"NUMERIC(18, 2)"``, or a
-        `QueryTestType` member. Needed for a mock with no rows, and for a
-        column whose values can't be written as bare literals (see
-        `MissingSchemaError` and `AmbiguousTypeError`).
     strict
         Raise `UnmockedTableError` if a mock key matches no table in the
-        query, and `UnusedSchemaError` if a schema key has no mock of that
-        name, each suggesting the name that was probably meant. Left out,
-        the `strict` option, which is on unless set; pass ``False`` to allow
-        them.
+        query, suggesting the table that was probably meant. Left out, the
+        `strict` option, which is on unless set; pass ``False`` to allow
+        unused mocks.
     strict_translation
         Raise `UnfaithfulTranslationError` when translating the query leaves
         gaps, instead of warning with `TranslationGapWarning`. Left out, the
@@ -333,8 +319,11 @@ def run_mocked(
 
     Raises
     ------
-    UnmockedTableError, UnusedSchemaError
-        With `strict`, if a mock or schema key matches nothing.
+    UnmockedTableError
+        With `strict`, if a mock key matches no table.
+    InvalidArgumentError
+        If given `schemas`, which was removed: the message says how to write
+        it with `mock_table`.
     PassthroughError
         With no `connection`, if the query reads a table that has no mock.
     UnfaithfulTranslationError
@@ -372,7 +361,7 @@ def run_mocked(
     """
     # analyze first: it checks every argument, source_dialect included, and
     # takes the option when source_dialect is None.
-    plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
+    plan = analyze(sql, mocks, source_dialect=source_dialect)
     source_dialect = plan._source_dialect
     strict_translation = resolve_flag("strict_translation", strict_translation)
     target, where = _run_target(source_dialect, connection)

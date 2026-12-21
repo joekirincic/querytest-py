@@ -29,6 +29,7 @@ from querytest import (
     QueryTestType,
     UnsupportedColumnError,
     assert_query_result,
+    mock_table,
     render_mocked,
     run_mocked,
 )
@@ -52,15 +53,14 @@ def test_nat_in_a_row_dict_is_null() -> None:
     ]
 
 
-def test_a_column_of_only_nat_needs_a_schema_as_none_does() -> None:
+def test_a_column_of_only_nat_needs_a_type_as_none_does() -> None:
     # It raised a bare ValueError from NaT.utcoffset().
     with pytest.raises(MissingSchemaError, match="column 'ts' is all NULL"):
         run_mocked("SELECT * FROM t", {"t": [{"ts": pd.NaT}]}, "databricks")
     rows = run_mocked(
         "SELECT ts IS NULL AS n FROM t",
-        {"t": [{"ts": pd.NaT}]},
+        {"t": mock_table([{"ts": pd.NaT}], types={"ts": "TIMESTAMP"})},
         "databricks",
-        schemas={"t": {"ts": "TIMESTAMP"}},
     )
     assert rows == [{"n": True}]
 
@@ -173,7 +173,7 @@ def test_a_numpy_scalar_becomes_its_python_value(value: Any, expected: Any) -> N
 def test_a_value_with_no_python_value_that_means_the_same_is_left(
     value: Any,
 ) -> None:
-    # Under a schema it is then written as its own text, as before #91.
+    # Under a given type it is then written as its own text, as before #91.
     assert python_value(value) is value
 
 
@@ -206,7 +206,7 @@ def test_a_numpy_scalar_in_a_mock_runs_as_its_python_value(
     assert type(rows[0]["x"]) is type(expected)
 
 
-# --- Values that worked under a schema before #91 still do ---------------------
+# --- Values that worked under a given type before #91 still do -----------------
 
 
 NANOSECONDS = {
@@ -217,20 +217,23 @@ NANOSECONDS = {
 }
 
 
-def test_nanoseconds_are_kept_under_a_nanosecond_schema() -> None:
+def _typed(mocks: dict[str, Any], types: dict[str, Any]) -> dict[str, Any]:
+    """`mocks` with each table's rows wrapped in mock_table with `types`."""
+    return {table: mock_table(rows, types=types) for table, rows in mocks.items()}
+
+
+def test_nanoseconds_are_kept_under_a_nanosecond_type() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error")  # no "Discarding nonzero nanoseconds"
         rows = run_mocked(
             "SELECT ts::VARCHAR AS s FROM t",
-            NANOSECONDS,
+            _typed(NANOSECONDS, {"ts": QueryTestType.TIMESTAMP_NS}),
             "duckdb",
-            schemas={"t": {"ts": QueryTestType.TIMESTAMP_NS}},
         )
         sql = render_mocked(
             "SELECT ts FROM t",
-            NANOSECONDS,
+            _typed(NANOSECONDS, {"ts": "TIMESTAMP_NTZ(9)"}),
             "snowflake",
-            schemas={"t": {"ts": "TIMESTAMP_NTZ(9)"}},
         )
     assert rows == [
         {"s": "2024-01-01 00:00:00.123456789"},
@@ -248,10 +251,9 @@ def test_nanoseconds_in_expected_are_not_cut_to_match() -> None:
         with pytest.raises(AssertionError, match=r"expected Timestamp\('2024"):
             assert_query_result(
                 "SELECT ts FROM t",
-                NANOSECONDS,
+                _typed(NANOSECONDS, {"ts": QueryTestType.TIMESTAMP_NS}),
                 [{"ts": NANOSECONDS["t"][0]["ts"]}, {"ts": NANOSECONDS["t"][1]["ts"]}],
                 "duckdb",
-                schemas={"t": {"ts": QueryTestType.TIMESTAMP_NS}},
             )
 
 
@@ -284,25 +286,23 @@ def test_a_frame_cuts_nanoseconds_to_microseconds_without_a_warning() -> None:
     ],
     ids=repr,
 )
-def test_a_value_that_worked_under_a_schema_still_does(
+def test_a_value_that_worked_under_a_given_type_still_does(
     value: Any, sql_type: str, expected: Any
 ) -> None:
     rows = run_mocked(
         "SELECT x FROM t",
-        {"t": [{"x": value}]},
+        {"t": mock_table([{"x": value}], types={"x": sql_type})},
         "duckdb",
-        schemas={"t": {"x": sql_type}},
     )
     assert rows == [{"x": expected}]
 
 
 def test_float32_arithmetic_is_on_the_value_written() -> None:
-    for schemas in ({"t": {"x": "DOUBLE"}}, None):
+    for types in ({"x": "DOUBLE"}, None):
         rows = run_mocked(
             "SELECT x, x * 10 = 11 AS eq FROM t",
-            {"t": [{"x": np.float32(1.1)}]},
+            {"t": mock_table([{"x": np.float32(1.1)}], types=types)},
             "duckdb",
-            schemas=schemas,
         )
         assert rows == [{"x": 1.1, "eq": True}]
 
@@ -318,21 +318,19 @@ def test_nested_values_in_the_callers_rows_are_not_changed() -> None:
     rows = [{"xs": xs, "s": s}]
     run_mocked(
         "SELECT xs, s FROM t",
-        {"t": rows},
+        {"t": mock_table(rows, types={"xs": "INT[]", "s": "STRUCT(n INT)"})},
         "duckdb",
-        schemas={"t": {"xs": "INT[]", "s": "STRUCT(n INT)"}},
     )
     assert rows[0]["xs"] is xs and rows[0]["s"] is s
     assert type(xs[0]) is np.int64 and xs[1] is pd.NA
     assert type(s["n"]) is np.int32
 
 
-def test_a_numpy_timedelta_in_a_mock_needs_a_schema_as_a_timedelta_does() -> None:
+def test_a_numpy_timedelta_in_a_mock_needs_a_type_as_a_timedelta_does() -> None:
     rows = run_mocked(
         "SELECT x FROM t",
-        {"t": [{"x": np.timedelta64(90, "s")}]},
+        {"t": mock_table([{"x": np.timedelta64(90, "s")}], types={"x": "INTERVAL"})},
         "duckdb",
-        schemas={"t": {"x": "INTERVAL"}},
     )
     assert rows == [{"x": dt.timedelta(seconds=90)}]
 
@@ -367,15 +365,17 @@ def test_numpy_values_inside_a_nested_value_are_python_values() -> None:
     rows = run_mocked(
         "SELECT xs, s FROM t",
         {
-            "t": [
-                {
-                    "xs": [np.int64(1), np.int64(2), pd.NA],
-                    "s": {"n": np.int32(3), "seen": pd.NaT},
-                }
-            ]
+            "t": mock_table(
+                [
+                    {
+                        "xs": [np.int64(1), np.int64(2), pd.NA],
+                        "s": {"n": np.int32(3), "seen": pd.NaT},
+                    }
+                ],
+                types={"xs": "INT[]", "s": "STRUCT(n INT, seen TIMESTAMP)"},
+            )
         },
         "duckdb",
-        schemas={"t": {"xs": "INT[]", "s": "STRUCT(n INT, seen TIMESTAMP)"}},
     )
     assert rows == [{"xs": [1, 2, None], "s": {"n": 3, "seen": None}}]
 
@@ -411,16 +411,20 @@ def test_pandas_timestamps_and_timedeltas_in_row_dicts() -> None:
     rows = run_mocked(
         "SELECT naive, typeof(naive) AS tn, aware, typeof(aware) AS ta, gap FROM t",
         {
-            "t": [
-                {
-                    "naive": pd.Timestamp("2024-03-09 10:30"),
-                    "aware": pd.Timestamp("2024-03-09 10:30", tz="America/New_York"),
-                    "gap": pd.Timedelta("1h30min"),
-                }
-            ]
+            "t": mock_table(
+                [
+                    {
+                        "naive": pd.Timestamp("2024-03-09 10:30"),
+                        "aware": pd.Timestamp(
+                            "2024-03-09 10:30", tz="America/New_York"
+                        ),
+                        "gap": pd.Timedelta("1h30min"),
+                    }
+                ],
+                types={"gap": "INTERVAL"},
+            )
         },
         "duckdb",
-        schemas={"t": {"gap": "INTERVAL"}},
     )
     assert rows == [
         {
@@ -457,9 +461,8 @@ def test_rows_from_to_dict_records_are_mocks() -> None:
     rows = run_mocked(
         "SELECT id, qty, price, price IS NULL AS no_price, status, paid, placed,"
         " shipped, late FROM t ORDER BY id",
-        {"t": records},
+        {"t": mock_table(records, types={"late": "INTERVAL"})},
         "duckdb",
-        schemas={"t": {"late": "INTERVAL"}},
     )
     assert rows[0] == {
         "id": 1,
@@ -500,9 +503,8 @@ def test_nan_for_a_missing_string_is_not_null_either() -> None:
 def test_the_frame_itself_makes_its_nan_null() -> None:
     rows = run_mocked(
         "SELECT price IS NULL AS no_price FROM t ORDER BY id",
-        {"t": _orders()},
+        {"t": mock_table(_orders(), types={"late": "INTERVAL"})},
         "duckdb",
-        schemas={"t": {"late": "INTERVAL"}},
     )
     assert rows == [{"no_price": False}, {"no_price": True}]
 
@@ -526,6 +528,9 @@ def test_numpy_and_pandas_values_in_expected_match() -> None:
             }
         ]
     }
+    mocks = {
+        "t": mock_table(mocks["t"], types={"missing": "TIMESTAMP", "gap": "INTERVAL"})
+    }
     assert_query_result(
         "SELECT * FROM t",
         mocks,
@@ -543,7 +548,6 @@ def test_numpy_and_pandas_values_in_expected_match() -> None:
             }
         ],
         "duckdb",
-        schemas={"t": {"missing": "TIMESTAMP", "gap": "INTERVAL"}},
     )
 
 
@@ -576,10 +580,9 @@ def test_nan_in_a_plain_expected_does_not_match_null() -> None:
     with pytest.raises(AssertionError, match=r"Row 1, 'x': actual None, expected nan"):
         assert_query_result(
             "SELECT x FROM t",
-            {"t": [{"x": None}]},
+            {"t": mock_table([{"x": None}], types={"x": "DOUBLE"})},
             [{"x": np.nan}],
             "duckdb",
-            schemas={"t": {"x": "DOUBLE"}},
         )
 
 
@@ -593,13 +596,12 @@ def test_nan_in_a_plain_expected_does_not_match_null() -> None:
 )
 def test_a_numpy_array_is_refused(value: Any) -> None:
     # It never worked: as text an array is [1 2].
-    for schemas in (None, {"t": {"a": "INT[]"}}):
+    for types in (None, {"a": "INT[]"}):
         with pytest.raises(UnsupportedColumnError) as info:
             run_mocked(
                 "SELECT a FROM t",
-                {"t": [{"id": 1, "a": value}]},
+                {"t": mock_table([{"id": 1, "a": value}], types=types)},
                 "duckdb",
-                schemas=schemas,
             )
         message = str(info.value)
         assert message.startswith("mock table 't' row 0 column 'a' holds ")
@@ -625,9 +627,8 @@ def test_an_array_inside_a_nested_value_is_refused() -> None:
     with pytest.raises(UnsupportedColumnError) as info:
         run_mocked(
             "SELECT xs FROM t",
-            {"t": [{"xs": [np.array([1, 2])]}]},
+            {"t": mock_table([{"xs": [np.array([1, 2])]}], types={"xs": "INT[][]"})},
             "duckdb",
-            schemas={"t": {"xs": "INT[][]"}},
         )
     assert "column 'xs' holds [array([1, 2])], with array([1, 2]) in it" in str(
         info.value

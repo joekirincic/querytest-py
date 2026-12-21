@@ -1,0 +1,668 @@
+"""Column types travel with their mock: `mock_table(rows, types=...)`, and the
+`schemas` argument is gone (#109)."""
+
+from __future__ import annotations
+
+import copy
+import datetime
+import inspect
+import pickle
+from decimal import Decimal
+from typing import Any, cast
+
+import numpy as np
+import pandas as pd
+import polars as pl
+import pytest
+
+import querytest
+from querytest import (
+    InvalidArgumentError,
+    InvalidMocksError,
+    MissingSchemaError,
+    MockShapeError,
+    MockTable,
+    QueryTestType,
+    SchemaTypeError,
+    UnsupportedColumnError,
+    analyze,
+    assert_query_result,
+    mock_table,
+    render_mocked,
+    run_mocked,
+)
+
+# The issue's example: one dict of types for the warehouse.
+WAREHOUSE = {
+    "sales.orders": {
+        "id": "BIGINT",
+        "customer_id": "BIGINT",
+        "amount": "DECIMAL(12,2)",
+        "placed_at": "TIMESTAMP",
+        "status": "VARCHAR",
+    },
+    "crm.customers": {
+        "id": "BIGINT",
+        "email": "VARCHAR",
+        "region": "VARCHAR",
+        "is_vip": "BOOLEAN",
+    },
+}
+TOTALS = (
+    "SELECT customer_id, SUM(amount) AS total FROM sales.orders GROUP BY customer_id"
+)
+ORDERS = [{"customer_id": 1, "amount": 10}, {"customer_id": 1, "amount": 5}]
+
+
+def typed(table: str, rows: Any) -> dict[str, MockTable]:
+    """The registry helper the docs recommend."""
+    return {table: mock_table(rows, types=WAREHOUSE[table])}
+
+
+# --- A registry entry for a mock with some of the table's columns -----------
+
+
+def test_a_full_registry_entry_types_a_mock_with_some_of_its_columns() -> None:
+    rows = run_mocked(TOTALS, typed("sales.orders", ORDERS), "postgres")
+
+    assert rows == [{"customer_id": 1, "total": Decimal("15.00")}]
+    assert type(rows[0]["total"]) is Decimal
+
+
+def test_the_registry_helper_combines_with_plain_mocks() -> None:
+    sql = (
+        "SELECT c.region, SUM(o.amount) AS total FROM sales.orders AS o "
+        "JOIN crm.customers AS c ON c.id = o.customer_id GROUP BY c.region"
+    )
+    mocks = {
+        **typed("sales.orders", ORDERS),
+        "crm.customers": [{"id": 1, "region": "EU"}],
+    }
+
+    assert run_mocked(sql, mocks, "postgres") == [
+        {"region": "EU", "total": Decimal("15.00")}
+    ]
+
+
+# --- The behaviour table ------------------------------------------------------
+
+
+def test_a_column_in_rows_and_types_uses_the_given_type() -> None:
+    sql = render_mocked(
+        "SELECT a FROM t",
+        {"t": mock_table([{"a": 1}], types={"a": "BIGINT"})},
+        "duckdb",
+    )
+    assert "CAST(1 AS BIGINT) AS a" in sql
+
+
+def test_a_column_in_rows_only_is_inferred() -> None:
+    sql = render_mocked(
+        "SELECT * FROM t",
+        {"t": mock_table([{"a": 1, "b": 0.5}], types={"a": "BIGINT"})},
+        "duckdb",
+    )
+    assert "CAST(1 AS BIGINT) AS a" in sql
+    assert "CAST(0.5 AS DOUBLE) AS b" in sql
+
+
+def test_a_column_in_types_only_is_ignored() -> None:
+    plan = analyze(
+        "SELECT * FROM t",
+        {"t": mock_table([{"a": 1}], types={"a": "BIGINT", "zz": "DATE"})},
+        "duckdb",
+    )
+    sql = plan.to_sql()
+
+    assert "zz" not in sql
+    assert dict(plan.ignored_types) == {"t": ("zz",)}
+    assert run_mocked("SELECT * FROM t", {"t": mock_table([{"a": 1}])}, "duckdb") == [
+        {"a": 1}
+    ]
+
+
+def test_an_empty_mock_takes_every_column_of_its_types() -> None:
+    # Deliberately asymmetric: with no rows there is nothing else to take the
+    # columns from, so a full registry entry gives the whole table.
+    rows = run_mocked(
+        "SELECT * FROM sales.orders", typed("sales.orders", []), "postgres"
+    )
+
+    assert rows == []
+    assert rows.columns == ("id", "customer_id", "amount", "placed_at", "status")
+
+
+def test_an_empty_mock_is_typed_by_its_types() -> None:
+    sql = render_mocked(
+        "SELECT * FROM o",
+        {"o": mock_table([], types={"amount": "DECIMAL(12, 2)", "id": "INT"})},
+        "duckdb",
+    )
+    assert (
+        "SELECT CAST(NULL AS DECIMAL(12, 2)) AS amount, CAST(NULL AS INT) AS id "
+        "WHERE FALSE"
+    ) in sql
+
+
+def test_an_all_null_column_with_no_matching_type_needs_one() -> None:
+    with pytest.raises(MissingSchemaError, match="column 'note' is all NULL"):
+        render_mocked(
+            "SELECT * FROM t",
+            {"t": mock_table([{"a": 1, "note": None}], types={"a": "INT"})},
+            "duckdb",
+        )
+
+
+def test_types_matching_none_of_the_columns_raise() -> None:
+    # The wrong table's types.
+    with pytest.raises(MockShapeError) as excinfo:
+        render_mocked(
+            TOTALS,
+            {"sales.orders": mock_table(ORDERS, types=WAREHOUSE["crm.customers"])},
+            "postgres",
+        )
+
+    assert str(excinfo.value).startswith(
+        "`types` of mock `sales.orders` names none of its columns: `id`, `email`, "
+        "`region`, `is_vip`. Its columns are `customer_id`, `amount`."
+    )
+    assert excinfo.value.table == "sales.orders"
+    assert excinfo.value.columns == ("id", "email", "region", "is_vip")
+
+
+def test_matching_none_is_not_checked_for_a_mock_with_no_rows() -> None:
+    # Its columns come from `types`, so they all match.
+    plan = analyze(
+        "SELECT * FROM t", {"t": mock_table([], types={"x": "INT"})}, "postgres"
+    )
+    assert "CAST(NULL AS INT) AS x" in plan.to_sql()
+
+
+def test_a_misspelled_column_with_values_is_inferred_and_reported() -> None:
+    # What the issue gives up: the type is ignored and the value inferred,
+    # and analyze() shows it.
+    plan = analyze(
+        "SELECT amount FROM t",
+        {
+            "t": mock_table(
+                [{"id": 1, "amount": 10}], types={"id": "INT", "amout": "DECIMAL(12,2)"}
+            )
+        },
+        "postgres",
+    )
+    assert "10 AS amount" in plan.to_sql()
+    assert dict(plan.ignored_types) == {"t": ("amout",)}
+
+
+# --- Identifier folding -------------------------------------------------------
+
+
+def test_snowflake_upper_case_types_match_lower_case_rows() -> None:
+    # A registry copied from Snowflake's information_schema.
+    registry = {"ID": "NUMBER(38,0)", "AMOUNT": "NUMBER(12,2)", "STATUS": "VARCHAR"}
+    plan = analyze(
+        "SELECT SUM(amount) AS total FROM orders",
+        {"orders": mock_table([{"amount": "10.5"}, {"amount": "5"}], types=registry)},
+        "snowflake",
+    )
+
+    assert "CAST('10.5' AS DECIMAL(12, 2)) AS amount" in plan.to_sql()
+    # Keyed by normalized name, which Snowflake folds to upper case.
+    assert dict(plan.ignored_types) == {"ORDERS": ("ID", "STATUS")}
+    assert run_mocked(
+        "SELECT SUM(amount) AS total FROM orders",
+        {"orders": mock_table([{"amount": "10.5"}, {"amount": "5"}], types=registry)},
+        "snowflake",
+    ) == [{"total": Decimal("15.50")}]
+
+
+def test_the_row_key_spelling_is_the_column_name() -> None:
+    # `AMOUNT` and `amount` are one column on Postgres; the rows name it.
+    sql = render_mocked(
+        "SELECT amount FROM t",
+        {"t": mock_table([{"amount": 1}], types={"AMOUNT": "BIGINT"})},
+        "postgres",
+    )
+    assert "CAST(1 AS BIGINT) AS amount" in sql
+
+
+@pytest.mark.parametrize(
+    ("dialect", "row_key", "type_name", "matches"),
+    [
+        # Postgres folds unquoted names to lower case and keeps quoted ones.
+        ("postgres", "amount", "AMOUNT", True),
+        ("postgres", "amount", '"amount"', True),
+        ("postgres", "amount", '"Amount"', False),
+        ("postgres", '"Amount"', '"Amount"', True),
+        ("postgres", '"Amount"', "Amount", False),
+        # Snowflake folds to upper case.
+        ("snowflake", "amount", "AMOUNT", True),
+        ("snowflake", "amount", '"AMOUNT"', True),
+        ("snowflake", "amount", '"amount"', False),
+        # A case-sensitive dialect setting keeps the case.
+        ("duckdb, normalization_strategy = case_sensitive", "amount", "Amount", False),
+        ("duckdb, normalization_strategy = case_sensitive", "Amount", "Amount", True),
+        # DuckDB matches quoted names case-insensitively too.
+        ("duckdb", "amount", '"Amount"', True),
+        # A name that can't be bare is quoted, so its case is kept.
+        ("postgres", "order id", "Order Id", False),
+        ("postgres", "order id", "order id", True),
+    ],
+)
+def test_types_names_match_as_the_dialect_resolves_identifiers(
+    dialect: str, row_key: str, type_name: str, matches: bool
+) -> None:
+    plan = analyze(
+        "SELECT * FROM t",
+        {"t": mock_table([{row_key: 1, "other": 2}], types={type_name: "BIGINT"})},
+        dialect,
+    )
+    if matches:
+        assert "CAST(1 AS BIGINT)" in plan.to_sql()
+        assert dict(plan.ignored_types) == {}
+    else:
+        assert list(plan.ignored_types.values()) == [(type_name,)]
+
+
+def test_folding_matches_what_the_query_reads() -> None:
+    # The quoted column on Postgres is `Amount`; the query reads it quoted,
+    # and the type applies to it.
+    rows = run_mocked(
+        'SELECT typeof("Amount") AS t FROM t',
+        {"t": mock_table([{'"Amount"': 1}], types={'"Amount"': "BIGINT"})},
+        "duckdb",
+    )
+    assert rows == [{"t": "BIGINT"}]
+
+
+# --- DataFrames -------------------------------------------------------------
+
+
+def test_mock_table_around_a_pandas_frame() -> None:
+    frame = pd.DataFrame({"customer_id": [1, 1], "amount": [10, 5]})
+    assert run_mocked(TOTALS, typed("sales.orders", frame), "postgres") == [
+        {"customer_id": 1, "total": Decimal("15.00")}
+    ]
+
+
+def test_mock_table_around_a_polars_frame() -> None:
+    frame = pl.DataFrame({"customer_id": [1, 1], "amount": [10, 5]})
+    assert run_mocked(TOTALS, typed("sales.orders", frame), "postgres") == [
+        {"customer_id": 1, "total": Decimal("15.00")}
+    ]
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [pd.DataFrame({"id": pd.Series([], dtype="int64")}), pl.DataFrame({"id": []})],
+    ids=["pandas", "polars"],
+)
+def test_an_empty_frame_takes_its_columns_from_types(frame: Any) -> None:
+    # Not from the frame's dtypes, which are not read.
+    rows = run_mocked(
+        "SELECT * FROM t", {"t": mock_table(frame, types={"id": "INT"})}, "duckdb"
+    )
+    assert (rows, rows.columns) == ([], ("id",))
+
+
+def test_a_pandas_missing_value_is_null_under_a_type() -> None:
+    frame = pd.DataFrame({"x": [1.5, float("nan")]})
+    rows = run_mocked(
+        "SELECT COUNT(x) AS n FROM t",
+        {"t": mock_table(frame, types={"x": "DECIMAL(4, 1)"})},
+        "duckdb",
+    )
+    assert rows == [{"n": 1}]
+
+
+def test_a_mock_value_may_be_rows_a_frame_or_a_mock_table() -> None:
+    sql = "SELECT a.x, b.x AS y, c.x AS z FROM a, b, c"
+    rows = run_mocked(
+        sql,
+        {
+            "a": [{"x": 1}],
+            "b": pd.DataFrame({"x": [2]}),
+            "c": mock_table(pl.DataFrame({"x": [3]}), types={"x": "BIGINT"}),
+        },
+        "duckdb",
+    )
+    assert rows == [{"x": 1, "y": 2, "z": 3}]
+
+
+# --- MockTable ------------------------------------------------------------------
+
+
+def test_mock_table_is_immutable() -> None:
+    table = mock_table([{"a": 1}], types={"a": "INT"})
+
+    with pytest.raises(AttributeError):
+        cast(Any, table).rows = ()
+    with pytest.raises(AttributeError):
+        cast(Any, table).types = {}
+    with pytest.raises(AttributeError):
+        cast(Any, table).extra = 1
+    with pytest.raises(AttributeError):
+        del cast(Any, table).rows
+    with pytest.raises(TypeError):
+        cast(Any, table.types)["a"] = "BIGINT"
+    with pytest.raises(TypeError):
+        cast(Any, table.rows[0])["a"] = 2
+    with pytest.raises(TypeError):
+        hash(table)
+
+
+def test_mock_table_keeps_a_copy_of_its_input() -> None:
+    rows = [{"a": 1}]
+    types = {"a": "INT"}
+    frame = pd.DataFrame({"a": [1]})
+    table = mock_table(rows, types=types)
+    from_frame = mock_table(frame)
+
+    rows[0]["a"] = 2
+    rows.append({"a": 3})
+    types["a"] = "TEXT"
+    frame.loc[0, "a"] = 9
+
+    assert [dict(r) for r in table.rows] == [{"a": 1}]
+    assert dict(table.types) == {"a": "INT"}
+    assert [dict(r) for r in from_frame.rows] == [{"a": 1}]
+
+
+def test_mock_table_is_made_only_by_mock_table() -> None:
+    with pytest.raises(TypeError, match="mock_table"):
+        MockTable()
+    # The reference page shows no constructor arguments.
+    assert list(inspect.signature(MockTable).parameters) == []
+
+
+def test_mock_table_values_compare_print_pickle_and_copy() -> None:
+    table = mock_table([{"a": 1}], types={"a": "INT"})
+
+    assert table == mock_table([{"a": 1}], types={"a": "INT"})
+    assert table != mock_table([{"a": 1}], types={"a": QueryTestType.INT})
+    assert table != mock_table([{"a": 1}])
+    assert repr(table) == "mock_table([{'a': 1}], types={'a': 'INT'})"
+    assert repr(mock_table([])) == "mock_table([])"
+    for other in (pickle.loads(pickle.dumps(table)), copy.copy(table)):
+        assert other == table and isinstance(other, MockTable)
+
+
+@pytest.mark.parametrize("types", [None, {}])
+def test_no_types_is_the_same_as_plain_rows(types: Any) -> None:
+    table = mock_table([{"a": 1}], types=types)
+
+    assert dict(table.types) == {}
+    assert render_mocked("SELECT a FROM t", {"t": table}, "duckdb") == render_mocked(
+        "SELECT a FROM t", {"t": [{"a": 1}]}, "duckdb"
+    )
+    with pytest.raises(MissingSchemaError, match="zero rows"):
+        render_mocked("SELECT a FROM t", {"t": mock_table([], types=types)}, "duckdb")
+
+
+def test_a_mock_table_cannot_wrap_another() -> None:
+    inner = mock_table([{"a": 1}], types={"a": "INT"})
+    with pytest.raises(InvalidMocksError, match="Give the rows themselves"):
+        mock_table(cast(Any, inner), types={"b": "INT"})
+
+
+@pytest.mark.parametrize(
+    ("rows", "error", "message"),
+    [
+        ("abc", InvalidMocksError, "must be a list of row dicts or a DataFrame"),
+        ({"a": [1, 2]}, InvalidMocksError, "one dict per row"),
+        ([1], InvalidMocksError, "row 0 must be a dict"),
+        ([{1: 1}], MockShapeError, "non-empty strings"),
+    ],
+)
+def test_mock_table_checks_its_rows(
+    rows: Any, error: type[Exception], message: str
+) -> None:
+    with pytest.raises(error, match=message) as excinfo:
+        mock_table(rows)
+    assert "the rows given to mock_table" in str(excinfo.value)
+
+
+def test_a_bad_type_in_an_ignored_entry_still_raises() -> None:
+    # The entry is ignored because the rows lack its column, but a type that
+    # isn't a type is a mistake in the registry, and says so.
+    table = mock_table([{"a": 1}], types={"a": "INT", "b": "NOT A TYPE"})
+    with pytest.raises(SchemaTypeError, match="column 'b'"):
+        analyze("SELECT * FROM t", {"t": table}, "postgres")
+
+
+def test_an_ignored_type_makes_no_translation_gap() -> None:
+    # Types for columns the rows lack never reach the SQL, so they cannot
+    # make a translation gap.
+    sql = "SELECT a FROM t"
+    lean = analyze(sql, {"t": [{"a": 1}]}, "snowflake")
+    registry = {"a": "INT", "ts": "TIMESTAMP_TZ", "n": "NUMERIC"}
+    full = analyze(sql, {"t": mock_table([{"a": 1}], types=registry)}, "snowflake")
+    assert full.translation_gaps("duckdb") == lean.translation_gaps("duckdb")
+    # While the same type on a column the rows have is one.
+    zoned = mock_table([{"a": 1, "ts": "2024-01-01 00:00:00+00"}], types=registry)
+    assert analyze(sql, {"t": zoned}, "snowflake").translation_gaps("duckdb")
+
+
+# --- ignored_types on the plan --------------------------------------------------
+
+
+def test_ignored_types_is_per_mock_by_normalized_name_and_read_only() -> None:
+    plan = analyze(
+        "SELECT * FROM Sales.Orders, crm.customers",
+        {
+            "Sales.Orders": mock_table(ORDERS, types=WAREHOUSE["sales.orders"]),
+            "crm.customers": mock_table([{"id": 1}], types={"id": "INT"}),
+        },
+        "postgres",
+    )
+    assert dict(plan.ignored_types) == {"sales.orders": ("id", "placed_at", "status")}
+    with pytest.raises(TypeError):
+        cast(Any, plan.ignored_types)["x"] = ()
+
+
+def test_ignored_types_cover_unused_mocks_too() -> None:
+    plan = analyze(
+        "SELECT * FROM a",
+        {"a": [{"x": 1}], "b": mock_table([{"y": 1}], types={"y": "INT", "z": "INT"})},
+        "postgres",
+    )
+    assert plan.unused_mocks == frozenset({"b"})
+    assert dict(plan.ignored_types) == {"b": ("z",)}
+
+
+# --- `schemas` is gone ------------------------------------------------------------
+
+SCHEMAS = {"sales.orders": {"amount": "DECIMAL(12,2)"}}
+MOCKS = {"sales.orders": ORDERS}
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda **kw: run_mocked(TOTALS, MOCKS, "postgres", **kw),
+        lambda **kw: render_mocked(TOTALS, MOCKS, "postgres", **kw),
+        lambda **kw: analyze(TOTALS, MOCKS, "postgres", **kw),
+        lambda **kw: assert_query_result(TOTALS, MOCKS, [], "postgres", **kw),
+    ],
+    ids=["run_mocked", "render_mocked", "analyze", "assert_query_result"],
+)
+@pytest.mark.parametrize("schemas", [SCHEMAS, None, {}])
+def test_schemas_raises_naming_the_replacement(call: Any, schemas: Any) -> None:
+    with pytest.raises(InvalidArgumentError) as excinfo:
+        call(schemas=schemas)
+
+    message = str(excinfo.value)
+    assert "no longer takes `schemas`" in message
+    assert "mock_table(rows, types=" in message
+    assert excinfo.value.argument == "schemas"
+    # Also a TypeError, which an unknown keyword raises in Python.
+    assert isinstance(excinfo.value, TypeError)
+
+
+def test_the_message_names_the_tables_to_wrap() -> None:
+    with pytest.raises(InvalidArgumentError) as excinfo:
+        run_mocked(TOTALS, MOCKS, "postgres", **cast(Any, {"schemas": SCHEMAS}))
+
+    assert str(excinfo.value) == (
+        "run_mocked() no longer takes `schemas`: a table's column types now go "
+        "with its mock, as `mock_table(rows, types=...)`. Write `mocks={'orders': "
+        "mock_table(rows, types={'amount': 'DECIMAL(12, 2)'})}` where you wrote "
+        "`mocks={'orders': rows}, schemas={'orders': {'amount': "
+        "'DECIMAL(12, 2)'}}`, importing mock_table from querytest. Here, that is "
+        "the mock of 'sales.orders': wrap each in mock_table, with its `schemas` "
+        "entry as `types`. A dict of types for many tables is looked up per "
+        "mock: `mock_table(rows, types=registry['orders'])`."
+    )
+
+
+def test_schemas_as_the_fourth_positional_argument_of_analyze() -> None:
+    with pytest.raises(InvalidArgumentError, match="analyze\\(\\) no longer takes"):
+        cast(Any, analyze)(TOTALS, MOCKS, "postgres", SCHEMAS)
+
+
+@pytest.mark.parametrize(
+    "fn", [run_mocked, render_mocked, analyze, assert_query_result]
+)
+def test_schemas_is_not_a_parameter(fn: Any) -> None:
+    assert "schemas" not in inspect.signature(fn).parameters
+
+
+def test_unused_schema_names_are_gone() -> None:
+    assert not hasattr(querytest, "UnusedSchemaError")
+    assert "UnusedSchemaError" not in querytest.__all__
+    assert not hasattr(querytest.errors, "UnusedSchemaError")
+    plan = analyze("SELECT * FROM t", {"t": [{"a": 1}]}, "duckdb")
+    assert not hasattr(plan, "unused_schemas")
+
+
+def test_mock_table_is_exported() -> None:
+    assert {"mock_table", "MockTable"} <= set(querytest.__all__)
+    assert isinstance(mock_table([]), querytest.MockTable)
+
+
+# --- numpy and pandas values (#91) in a mock_table ------------------------------
+
+
+def test_mock_table_keeps_its_values_as_given_until_the_mock_is_used() -> None:
+    # Converted where the mock is used, by the rules plain rows get, so that
+    # a message can name the mock's key.
+    table = mock_table([{"n": np.int64(3)}])
+    assert type(table.rows[0]["n"]) is np.int64
+    assert run_mocked("SELECT n FROM t", {"t": table}, "duckdb") == [{"n": 3}]
+
+
+def test_numpy_and_pandas_values_in_mock_table_rows_are_python_values() -> None:
+    row = {
+        "n": np.int64(3),
+        "f": np.float32(1.1),
+        "b": np.bool_(True),
+        "d": np.datetime64("2024-01-02"),
+        "ts": pd.Timestamp("2024-01-02 03:04"),
+        "gap": pd.Timedelta("1h30min"),
+        "missing": pd.NaT,
+        "na": pd.NA,
+        "xs": [np.int64(1), pd.NA],
+        "s": {"n": np.int32(3), "seen": pd.NaT},
+    }
+    types = {
+        "gap": "INTERVAL",
+        "missing": "TIMESTAMP",
+        "na": "INT",
+        "xs": "INT[]",
+        "s": "STRUCT(n INT, seen TIMESTAMP)",
+    }
+    sql = "SELECT * FROM t"
+    typed_rows = run_mocked(sql, {"t": mock_table([row], types=types)}, "duckdb")
+    assert typed_rows == [
+        {
+            "n": 3,
+            "f": 1.1,
+            "b": True,
+            "d": datetime.date(2024, 1, 2),
+            "ts": datetime.datetime(2024, 1, 2, 3, 4),
+            "gap": datetime.timedelta(hours=1, minutes=30),
+            "missing": None,
+            "na": None,
+            "xs": [1, None],
+            "s": {"n": 3, "seen": None},
+        }
+    ]
+    # The same rows given plainly render the same.
+    plain = {"t": [row]}
+    with pytest.raises(MissingSchemaError):
+        run_mocked(sql, plain, "duckdb")  # the NULL columns need types
+    assert render_mocked(
+        sql, {"t": mock_table([row], types=types)}, "duckdb"
+    ) == render_mocked(sql, {"t": mock_table([dict(row)], types=types)}, "duckdb")
+
+
+def test_a_value_with_no_exact_equivalent_is_kept_in_a_mock_table() -> None:
+    # As in plain rows: a timestamp with nanoseconds keeps them, and a type
+    # given for it writes it as its own text.
+    ts = pd.Timestamp("2024-01-01 00:00:00.123456789")
+    rows = run_mocked(
+        "SELECT ts::VARCHAR AS s FROM t",
+        {"t": mock_table([{"ts": ts}], types={"ts": QueryTestType.TIMESTAMP_NS})},
+        "duckdb",
+    )
+    assert rows == [{"s": "2024-01-01 00:00:00.123456789"}]
+
+
+def test_a_dataframe_in_a_mock_table_keeps_the_dataframe_rules() -> None:
+    frame = pd.DataFrame(
+        {
+            "x": [1.5, float("nan")],
+            "ts": [
+                pd.Timestamp("2024-01-01 00:00:00.123456789"),
+                pd.Timestamp("2024-01-02"),
+            ],
+        }
+    )
+    sql = "SELECT COUNT(x) AS n, MIN(ts)::VARCHAR AS first FROM t"
+    types = {"x": "DOUBLE", "ts": QueryTestType.TIMESTAMP_NS}
+    # NaN is NULL, and nanoseconds are cut to microseconds, as for the frame
+    # given directly.
+    expected = [{"n": 1, "first": "2024-01-01 00:00:00.123456"}]
+    assert run_mocked(sql, {"t": mock_table(frame, types=types)}, "duckdb") == expected
+    # Its records, a list of rows, follow the list rules.
+    records = frame.to_dict("records")
+    assert run_mocked(sql, {"t": mock_table(records, types=types)}, "duckdb") == [
+        {"n": 2, "first": "2024-01-01 00:00:00.123456789"}
+    ]
+
+
+def test_a_polars_frame_in_a_mock_table_keeps_its_nan() -> None:
+    frame = pl.DataFrame({"x": [1.5, float("nan"), None]})
+    rows = run_mocked(
+        "SELECT COUNT(x) AS n FROM t",
+        {"t": mock_table(frame, types={"x": "DOUBLE"})},
+        "duckdb",
+    )
+    assert rows == [{"n": 2}]
+
+
+def test_an_array_in_a_mock_table_names_the_mock_key_and_row() -> None:
+    table = mock_table([{"a": 1}, {"a": np.array([1, 2])}], types={"a": "INT[]"})
+    with pytest.raises(UnsupportedColumnError) as info:
+        run_mocked("SELECT a FROM orders", {"orders": table}, "duckdb")
+    message = str(info.value)
+    assert message.startswith("mock table 'orders' row 1 column 'a' holds ")
+    assert "a numpy array" in message and "Convert it first" in message
+    assert (info.value.column, info.value.column_class) == ("a", "ndarray")
+
+    frame = pd.DataFrame({"a": [None, np.array([1, 2])]})
+    with pytest.raises(UnsupportedColumnError, match="mock table 'f' row 1 column 'a'"):
+        run_mocked("SELECT a FROM f", {"f": mock_table(frame)}, "duckdb")
+
+
+def test_a_frame_in_a_mock_table_pickles_with_its_rules() -> None:
+    table = mock_table(pd.DataFrame({"x": [1.5, float("nan")]}), types={"x": "DOUBLE"})
+    copied = pickle.loads(pickle.dumps(table))
+    sql = "SELECT COUNT(x) AS n FROM t"
+    assert run_mocked(sql, {"t": copied}, "duckdb") == [{"n": 1}]
+    # The same rows as a list are another mock: their NaN is a value.
+    as_list = mock_table([dict(r) for r in table.rows], types={"x": "DOUBLE"})
+    assert run_mocked(sql, {"t": as_list}, "duckdb") == [{"n": 2}]
+    frame = mock_table(pd.DataFrame({"x": [1.5]}))
+    assert frame == pickle.loads(pickle.dumps(frame))
+    assert frame != mock_table([{"x": 1.5}])

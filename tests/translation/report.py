@@ -61,9 +61,8 @@ def classify(case: Case, goldens: dict[str, dict]) -> Outcome:
     try:
         translated = analyze(
             case.sql,
-            case.mocks,
+            case.typed_mocks,
             source_dialect=case.dialect,
-            schemas=case.schemas,
         ).to_sql("duckdb")
     except Exception as e:  # report any transpile/parse failure (T1)
         return Outcome(case, "T1", None, f"{type(e).__name__}: {e}", "R2/upstream")
@@ -71,9 +70,8 @@ def classify(case: Case, goldens: dict[str, dict]) -> Outcome:
         # No connection: runs on DuckDB, so translates to it.
         rows = run_mocked(
             case.sql,
-            case.mocks,
+            case.typed_mocks,
             source_dialect=case.dialect,
-            schemas=case.schemas,
         )
     except Exception as e:  # report any DuckDB execution failure (T2)
         return Outcome(case, "T2", translated, f"{type(e).__name__}: {e}", "R2")

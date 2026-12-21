@@ -19,12 +19,13 @@ from typing import TYPE_CHECKING, Any, cast
 from ._engines import reads_percent
 from ._frames import frame_rows, python_rows
 from ._options import resolve_source_dialect
+from ._removed import no_schemas
 from ._validate import columns_hint
 from .api import _run_target, run_mocked
 from .errors import InvalidArgumentError
+from .mocks import MockTable
 from .plan import analyze
 from .rows import Rows
-from .types import SchemaType
 
 if TYPE_CHECKING:  # type hints only; querytest never imports either library
     import pandas as pd
@@ -38,13 +39,15 @@ _MAX_SQL_LINES = 30
 _MAX_ROW_DIFFS = 10
 
 
+@no_schemas
 def assert_query_result(
     sql: str,
-    mocks: Mapping[str, Sequence[Mapping[str, object]] | pd.DataFrame | pl.DataFrame],
+    mocks: Mapping[
+        str, Sequence[Mapping[str, object]] | pd.DataFrame | pl.DataFrame | MockTable
+    ],
     expected: Sequence[Mapping[str, object]] | pd.DataFrame | pl.DataFrame,
     source_dialect: str | None = None,
     *,
-    schemas: Mapping[str, Mapping[str, SchemaType]] | None = None,
     strict: bool | None = None,
     strict_translation: bool | None = None,
     select_cte: str | None = None,
@@ -86,7 +89,8 @@ def assert_query_result(
         One SQL statement, in `source_dialect`.
     mocks
         Rows for each table to replace, as for `run_mocked`: a list of row
-        dicts or a pandas or polars DataFrame.
+        dicts, a pandas or polars DataFrame, or a `mock_table` of either with
+        column types.
     expected
         The rows you expect: a list of rows, each a mapping of column names
         to values, or a pandas or polars DataFrame. Its values are read as a
@@ -102,12 +106,10 @@ def assert_query_result(
         by settings. The user guide's Dialects page lists the names and
         settings. Left out, the `source_dialect` option (see `options`), as
         for `run_mocked`.
-    schemas
-        Column types for mocked tables, as for `run_mocked`.
     strict
         As for `run_mocked`: left out, the `strict` option, which is on unless
-        set, so that a mock or schema key that matches nothing fails the test
-        instead of testing the wrong table.
+        set, so that a mock key that matches no table fails the test instead
+        of testing the wrong table.
     strict_translation
         As for `run_mocked`: left out, the `strict_translation` option.
     select_cte
@@ -136,7 +138,8 @@ def assert_query_result(
     InvalidArgumentError
         If `expected` is neither a sequence of mappings nor a DataFrame
         (it is also a `TypeError`, which this raised before), or holds a
-        numpy array.
+        numpy array. Also if given `schemas`, which was removed: the message
+        says how to write it with `mock_table`.
     """
     __tracebackhide__ = True  # pytest: show the caller's line, not this one
     expected_rows = _check_expected(expected)
@@ -144,7 +147,6 @@ def assert_query_result(
         sql,
         mocks,
         source_dialect,
-        schemas=schemas,
         strict=strict,
         strict_translation=strict_translation,
         select_cte=select_cte,
@@ -178,7 +180,7 @@ def assert_query_result(
             )
     parts.append("\n".join(diff))
     rendered = _rendered_for_failure(
-        sql, mocks, source_dialect, schemas, select_cte, connection, params
+        sql, mocks, source_dialect, select_cte, connection, params
     )
     if rendered is not None:
         parts.append(rendered)
@@ -348,9 +350,10 @@ def _diff(
 
 def _rendered_for_failure(
     sql: str,
-    mocks: Mapping[str, Sequence[Mapping[str, object]] | pd.DataFrame | pl.DataFrame],
+    mocks: Mapping[
+        str, Sequence[Mapping[str, object]] | pd.DataFrame | pl.DataFrame | MockTable
+    ],
     source_dialect: str,
-    schemas: Mapping[str, Mapping[str, SchemaType]] | None,
     select_cte: str | None,
     connection: Any | None,
     params: Sequence[Any] | Mapping[str, Any] | None,
@@ -364,7 +367,7 @@ def _rendered_for_failure(
     target, where = _run_target(source_dialect, connection)
     escape_percent = params is not None and reads_percent(connection)
     try:
-        plan = analyze(sql, mocks, source_dialect=source_dialect, schemas=schemas)
+        plan = analyze(sql, mocks, source_dialect=source_dialect)
     except Exception:
         return None
     try:

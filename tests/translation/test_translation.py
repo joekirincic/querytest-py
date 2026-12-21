@@ -46,9 +46,8 @@ def test_translation_faithful(case: corpus.Case) -> None:
     # With no connection, run_mocked runs on DuckDB and so translates to it.
     rows = run_mocked(
         case.sql,
-        case.mocks,
+        case.typed_mocks,
         source_dialect=case.dialect,
-        schemas=case.schemas,
     )
     golden = GOLDENS.get(case.id)
     if golden is None:

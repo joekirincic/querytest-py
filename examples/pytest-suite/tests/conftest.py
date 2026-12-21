@@ -53,8 +53,8 @@ def check_sql(duckdb_connection):
 
 @pytest.fixture
 def snapshot():
-    def check(name, mocks, *, schemas=None):
-        plan = analyze(load_sql(name), mocks, schemas=schemas)
+    def check(name, mocks):
+        plan = analyze(load_sql(name), mocks)
         sql = plan.to_sql("duckdb", pretty=True) + "\n"
         path = SNAPSHOT_DIR / f"{name}.sql"
         if os.environ.get("UPDATE_SNAPSHOTS"):

@@ -9,10 +9,12 @@ import pytest
 
 import querytest
 from querytest import (
+    MockTable,
     RewritePlan,
     Rows,
     analyze,
     assert_query_result,
+    mock_table,
     render_mocked,
     run_mocked,
 )
@@ -22,6 +24,7 @@ DOCUMENTED = [
     assert_query_result,
     render_mocked,
     analyze,
+    mock_table,
     RewritePlan.to_sql,
     RewritePlan.translation_gaps,
     Rows.copy,
@@ -78,6 +81,8 @@ def test_summary_line_is_a_sentence(name: str, obj: object) -> None:
     assert summary.endswith("."), summary
 
 
-def test_rewrite_plan_shows_no_constructor_arguments() -> None:
-    # analyze returns a plan; the site shows a class's constructor signature.
-    assert list(inspect.signature(RewritePlan).parameters) == []
+@pytest.mark.parametrize("cls", [RewritePlan, MockTable])
+def test_classes_made_by_a_function_show_no_constructor_arguments(cls) -> None:
+    # analyze returns a plan and mock_table a MockTable; the site shows a
+    # class's constructor signature.
+    assert list(inspect.signature(cls).parameters) == []

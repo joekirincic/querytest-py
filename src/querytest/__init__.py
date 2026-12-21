@@ -26,9 +26,9 @@ from .errors import (
     UnmockedTableError,
     UnsupportedColumnError,
     UnsupportedStatementError,
-    UnusedSchemaError,
 )
 from .matching import normalize_key
+from .mocks import MockTable, mock_table
 from .plan import RewritePlan, analyze
 from .rows import Rows
 from .types import QueryTestType, SchemaType
@@ -48,6 +48,7 @@ __all__ = [
     "LargeMockWarning",
     "MissingSchemaError",
     "MockKeyError",
+    "MockTable",
     "MockShapeError",
     "MockTooLargeError",
     "MultipleStatementsError",
@@ -65,9 +66,9 @@ __all__ = [
     "UnknownCTEError",
     "UnmockedTableError",
     "UnsupportedStatementError",
-    "UnusedSchemaError",
     "analyze",
     "assert_query_result",
+    "mock_table",
     "normalize_key",
     "render_mocked",
     "options",

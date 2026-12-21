@@ -21,7 +21,14 @@ from sqlglot.generator import _DISPATCH_CACHE
 import querytest._excerpt as excerpt_module
 import querytest.assertions as assertions_module
 import querytest.plan as plan_module
-from querytest import LargeMockWarning, analyze, assert_query_result, render_mocked
+from querytest import (
+    LargeMockWarning,
+    RewritePlan,
+    analyze,
+    assert_query_result,
+    mock_table,
+    render_mocked,
+)
 
 # This module stands in for a DB-API driver of paramstyle "pyformat", as in
 # test_params.py: querytest finds the paramstyle on the connection's module.
@@ -91,11 +98,8 @@ def _assert_is_the_full_render(collapsed: str, full: str, mocks: int = 2) -> Non
 
 
 def _empty_mock(columns: dict[str, str]) -> dict[str, Any]:
-    """`run_mocked` arguments for a mock of no rows, which needs its types.
-
-    Kept to this one place: issue #109 replaces `schemas` with
-    `mock_table(rows, types=...)`."""
-    return {"mocks": {"t": []}, "schemas": {"t": columns}}
+    """`run_mocked` arguments for a mock of no rows, which needs its types."""
+    return {"mocks": {"t": mock_table([], types=columns)}}
 
 
 def test_several_mocks_one_line_each() -> None:
@@ -625,3 +629,35 @@ def test_the_collapsed_render_defaults_to_the_source_dialect() -> None:
     assert plan._render_collapsed(None, None) == plan._render_collapsed(
         "postgres", None
     )
+
+
+# --- mock_table (#109) ---------------------------------------------------------
+
+
+def test_mock_tables_collapse_with_their_row_counts() -> None:
+    # Rows, a DataFrame and no rows, each wrapped in mock_table.
+    sql = "SELECT a.x, b.y FROM a, b, c"
+    mocks = {
+        "a": mock_table([{"x": 1}, {"x": 2}, {"x": 3}], types={"x": "INT"}),
+        "b": mock_table(pd.DataFrame({"y": [1.5, float("nan")]})),
+        "c": mock_table([], types={"z": "TEXT"}),
+    }
+    # The mock with no rows makes the result empty, so expect a row.
+    excerpt = _excerpt(sql, mocks, [{"x": 1, "y": 1.5}], "duckdb")
+    assert "WITH __qt_mock__a AS (<3 mock rows>)," in excerpt
+    assert "__qt_mock__b AS (<2 mock rows>)," in excerpt
+    assert "__qt_mock__c AS (<0 mock rows>)" in excerpt
+    assert excerpt.endswith(RENDER_MOCKED)
+    full = analyze(sql, mocks, "duckdb").to_sql(pretty=True)
+    _assert_is_the_full_render(_sql_of(excerpt), full, mocks=3)
+
+
+def test_mock_tables_fall_back_to_the_full_sql(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args: Any, **kwargs: Any) -> str:
+        raise RuntimeError("collapsing failed")
+
+    monkeypatch.setattr(RewritePlan, "_render_collapsed", fail)
+    mocks = {"t": mock_table([{"a": 1}], types={"a": "BIGINT"})}
+    excerpt = _excerpt("SELECT a FROM t", mocks, [], "duckdb")
+    assert excerpt.splitlines()[0] == "The rewritten SQL that ran:"
+    assert "CAST(1 AS BIGINT) AS a" in excerpt
