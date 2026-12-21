@@ -370,14 +370,14 @@ def test_numpy_values_inside_a_nested_value_are_python_values() -> None:
             "t": [
                 {
                     "xs": [np.int64(1), np.int64(2), pd.NA],
-                    "s": {"n": np.int32(3), "at": pd.NaT},
+                    "s": {"n": np.int32(3), "seen": pd.NaT},
                 }
             ]
         },
         "duckdb",
-        schemas={"t": {"xs": "INT[]", "s": "STRUCT(n INT, at TIMESTAMP)"}},
+        schemas={"t": {"xs": "INT[]", "s": "STRUCT(n INT, seen TIMESTAMP)"}},
     )
-    assert rows == [{"xs": [1, 2, None], "s": {"n": 3, "at": None}}]
+    assert rows == [{"xs": [1, 2, None], "s": {"n": 3, "seen": None}}]
 
 
 # --- pandas values -----------------------------------------------------------
