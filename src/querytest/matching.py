@@ -74,6 +74,12 @@ def normalize_column(name: str, dialect: str) -> str:
     identifiers as case-sensitive because table names can be, depending on
     the server; column names are case-insensitive on every server, quoted or
     not, so they are folded to lower case here (see `_case_insensitive_columns`).
+
+    Like `mocks.link_types`, a contract with the R package's bridge and not
+    user API: its name, module, signature and result change only as
+    ``docs/adr/0012-link-types-is-a-contract-with-the-r-bridge.md`` allows.
+    `dialect` is not checked: sqlglot reads None or a blank name as its own
+    generic dialect.
     """
     ident = mock_column_identifier(name)
     if _case_insensitive_columns(dialect):
