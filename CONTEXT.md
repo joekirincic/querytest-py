@@ -88,7 +88,10 @@ registry with distinct columns `"Bb"` and `bb`, written `{"Bb": ..., "bb":
 only when one of them can't apply: with rows, when they read the same bare and
 quoted (`x` and `X` on DuckDB); with no rows, when they read the same bare,
 since both would be emitted as that column. The row key's spelling is the
-column's name.
+column's name. The rule is `mocks.link_types`, which links names to columns
+without looking at a type; `mocks.match_types` calls it, then parses the
+entries it linked. `link_types` is a contract with the R bridge, not user API
+(`docs/adr/0012-link-types-is-a-contract-with-the-r-bridge.md`).
 
 **Mock shape** — the ordered columns and resolved types a Mock resolves to,
 after coherence checks. Columns come from the first row (or from `types`, when
