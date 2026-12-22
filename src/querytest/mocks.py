@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.dialects.dialect import Dialect
 
 from ._validate import read_rows
 from .errors import (
@@ -426,7 +427,9 @@ def link_types(
     names
         The `types` names, in order.
     dialect
-        The source dialect, named as for `analyze`. It is not checked here.
+        The source dialect as `analyze` uses it once its option is applied:
+        a dialect name, with settings after a comma or not, or a sqlglot
+        `Dialect`. It must be given: `querytest.options` is not read here.
 
     Returns
     -------
@@ -451,13 +454,17 @@ def link_types(
         length-1 R vector as one).
     ValueError
         If a column or name is empty, or appears twice: a mock's columns and
-        its `types` names are each distinct.
+        its `types` names are each distinct. Also if `dialect` is None,
+        blank or not one sqlglot knows. `InvalidSchemasError` is a
+        `ValueError` too, so catch it, or `QuerytestError`, first to tell the
+        two apart.
     """
     if not isinstance(label, str):
         raise TypeError(f"link_types: `label` must be a string, not {label!r}.")
     if columns is not None:
         columns = _distinct_names(columns, "columns")
     names = _distinct_names(names, "names")
+    _require_dialect(dialect)
     bare = {name: normalize_column(name, dialect) for name in names}
     quoted = {name: normalize_quoted_column(name, dialect) for name in names}
     if columns is None:
@@ -526,6 +533,18 @@ def _distinct_names(value: object, argument: str) -> list[str]:
         seen.add(name)
         checked.append(name)
     return checked
+
+
+def _require_dialect(dialect: str) -> None:
+    """Raise `ValueError` unless `dialect`, an argument of `link_types`, is one
+    sqlglot knows. sqlglot reads None and a blank name as its own generic
+    dialect, whose folding is no database's, so those are refused here;
+    `analyze` never gets this far with any of them (`check_dialect`)."""
+    if not dialect or (
+        isinstance(dialect, str) and not dialect.split(",", 1)[0].strip()
+    ):
+        raise ValueError(f"link_types: `dialect` must be a dialect, not {dialect!r}.")
+    Dialect.get_or_raise(dialect)
 
 
 def _same_column(

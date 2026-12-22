@@ -1,19 +1,33 @@
 """`querytest.mocks.link_types`: which `types` name types which column, with
-no types involved. A contract with the R package's bridge, not user API
+no types involved; and `querytest.matching.normalize_column`. A contract with
+the R package's bridge, not user API
 (docs/adr/0012-link-types-is-a-contract-with-the-r-bridge.md), so these tests
 pin what R relies on: a change that would break the bridge fails here first."""
 
 from __future__ import annotations
 
 import inspect
+import itertools
 import random
 from typing import Any
 
 import pytest
+from sqlglot.dialects.dialect import Dialect
+from sqlglot.dialects.mysql import MySQL
 
 import querytest
+import querytest.matching
 import querytest.mocks
-from querytest import InvalidSchemasError, QueryTestType
+import querytest.plan
+from querytest import (
+    InvalidArgumentError,
+    InvalidSchemasError,
+    QuerytestError,
+    QueryTestType,
+    analyze,
+    mock_table,
+)
+from querytest.matching import normalize_column
 from querytest.mocks import TypeLinks, link_types, match_types
 
 # --- what R relies on --------------------------------------------------------
@@ -50,6 +64,10 @@ def test_the_error_class_r_maps_by_name() -> None:
     with pytest.raises(InvalidSchemasError) as excinfo:
         link_types("t", ["x"], ["x", "X"], "duckdb")
     assert type(excinfo.value).__name__ == "InvalidSchemasError"
+    # Both: a caller telling the user's errors from its own bugs, which are
+    # plain ValueErrors, has to catch QuerytestError first.
+    assert isinstance(excinfo.value, QuerytestError)
+    assert isinstance(excinfo.value, ValueError)
 
 
 def test_no_type_is_looked_at(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -63,6 +81,48 @@ def test_no_type_is_looked_at(monkeypatch: pytest.MonkeyPatch) -> None:
         ("tsvector_col",),
     )
     assert link_types("t", None, ["a", "b"], "postgres") == ({"a": "a", "b": "b"}, ())
+
+
+def test_the_normalize_column_signature_r_calls() -> None:
+    # The bridge imports it from querytest.matching.
+    assert querytest.matching.normalize_column is normalize_column
+    params = inspect.signature(normalize_column).parameters
+    assert list(params) == ["name", "dialect"]
+    for p in params.values():
+        assert p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+        assert p.default is inspect.Parameter.empty
+    assert "normalize_column" not in querytest.__all__
+    assert not hasattr(querytest, "normalize_column")
+
+
+@pytest.mark.parametrize(
+    ("dialect", "expected"),
+    [
+        # Of ["Amount", "AMOUNT", '"Amount"', "order id"].
+        ("postgres", ["amount", "amount", "Amount", "order id"]),
+        ("snowflake", ["AMOUNT", "AMOUNT", "Amount", "order id"]),
+        ("duckdb", ["amount", "amount", "amount", "order id"]),
+        ("mysql", ["amount", "amount", "amount", "order id"]),
+        ("clickhouse", ["Amount", "AMOUNT", "Amount", "order id"]),
+        (
+            "duckdb, normalization_strategy = case_sensitive",
+            ["Amount", "AMOUNT", "Amount", "order id"],
+        ),
+    ],
+)
+def test_normalize_column_as_the_bridge_calls_it(
+    dialect: str, expected: list[str]
+) -> None:
+    # _fold_columns: once per column name, both arguments by position.
+    columns = ["Amount", "AMOUNT", '"Amount"', "order id"]
+    folded = [normalize_column(c, dialect) for c in columns]
+    assert folded == expected
+    assert all(type(c) is str for c in folded)
+
+
+def test_the_normalize_key_path_the_bridge_imports() -> None:
+    # Public as querytest.normalize_key, but the bridge takes it from here.
+    assert querytest.matching.normalize_key is querytest.normalize_key
 
 
 # --- matching across dialect families ----------------------------------------
@@ -145,6 +205,15 @@ def test_the_same_spelling_wins_over_folding() -> None:
     # Degenerate Postgres rows with both id and ID: a type for ID goes to ID.
     assert link_types("t", ["id", "ID"], ["ID"], "postgres") == ({"ID": "ID"}, ())
     assert link_types("t", ["id", "ID"], ["id"], "postgres") == ({"id": "id"}, ())
+
+
+def test_the_kind_of_link_comes_before_the_order_of_the_names() -> None:
+    # Amount is earlier and links to amount read bare, but every name is
+    # tried by its spelling first.
+    assert link_types("t", ["amount"], ["Amount", "amount"], "postgres") == (
+        {"amount": "amount"},
+        ("Amount",),
+    )
 
 
 def test_the_earlier_column_wins_among_equal_links() -> None:
@@ -252,6 +321,27 @@ def test_two_names_for_one_column_raise(
     assert str(same.value) == message
 
 
+def test_names_alike_bare_but_not_quoted_raise_only_with_no_rows() -> None:
+    # With no rows (the case above) Bb and bb are one Postgres column. With
+    # columns they aren't, as they differ quoted: the loser is ignored.
+    for column in ('"Bb"', "Bb"):
+        assert link_types("t", [column], ["Bb", "bb"], "postgres") == (
+            {column: "Bb"},
+            ("bb",),
+        )
+
+
+def test_names_alike_that_link_to_no_column_are_both_ignored() -> None:
+    assert link_types("t", ["y"], ["x", "X"], "duckdb") == ({}, ("x", "X"))
+
+
+def test_names_alike_with_a_column_each_do_not_raise() -> None:
+    assert link_types("t", ["x", "X"], ["x", "X"], "duckdb") == (
+        {"x": "x", "X": "X"},
+        (),
+    )
+
+
 def test_the_label_is_the_one_in_the_message() -> None:
     with pytest.raises(InvalidSchemasError, match=r"^mock table 'Sales\.Orders': "):
         link_types("Sales.Orders", None, ["x", "X"], "duckdb")
@@ -320,7 +410,75 @@ def test_the_label_must_be_a_string() -> None:
         link_types(1, ["a"], ["a"], "postgres")  # ty: ignore[invalid-argument-type]
 
 
+_NO_DIALECT = [None, "", " ", ", normalization_strategy = lowercase"]
+
+
+@pytest.mark.parametrize("dialect", [*_NO_DIALECT, "nope", 5])
+@pytest.mark.parametrize("names", [[], ["a"]])
+def test_a_dialect_that_is_missing_or_unknown_is_refused(
+    dialect: Any, names: list[str]
+) -> None:
+    # sqlglot would read None and a blank name as its generic dialect.
+    with pytest.raises(ValueError) as excinfo:
+        link_types("t", names, names, dialect)
+    assert not isinstance(excinfo.value, QuerytestError)
+
+
+@pytest.mark.parametrize("dialect", [*_NO_DIALECT, "nope", 5])
+def test_analyze_refuses_such_a_dialect_before_matching_types(
+    dialect: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # So link_types refusing it changes nothing for a user.
+    def reached(*args: Any) -> Any:
+        raise AssertionError("match_types was called")
+
+    monkeypatch.setattr(querytest.plan, "match_types", reached)
+    with pytest.raises(InvalidArgumentError):
+        analyze("SELECT a FROM t", {"t": mock_table([], types={"a": "INT"})}, dialect)
+
+
+@pytest.mark.parametrize(
+    "dialect",
+    ["mysql", " mysql", "mysql, normalization_strategy = lowercase", MySQL, MySQL()],
+)
+def test_every_form_of_dialect_analyze_takes_is_accepted(dialect: Any) -> None:
+    assert link_types("t", ["a"], ["A"], dialect) == ({"a": "A"}, ())
+    mocks = {"t": mock_table([{"a": 1}], types={"A": "INT", "b": "INT"})}
+    plan = analyze("SELECT a FROM t", mocks, dialect)
+    assert dict(plan.ignored_types) == {"t": ("b",)}
+
+
+def test_sqlglots_generic_dialect_can_still_be_asked_for() -> None:
+    assert link_types("t", ["a"], ["A"], Dialect) == (  # ty: ignore[invalid-argument-type]
+        {"a": "A"},
+        (),
+    )
+
+
 # --- one rule: match_types agrees with link_types ----------------------------
+
+
+@pytest.mark.parametrize("rows", [[{"a": 1, "b": 2}], []])
+def test_match_types_goes_through_link_types(
+    rows: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A copy of the rule inside match_types would pass every other test here,
+    # and could then drift from what the bridge is told.
+    calls = []
+
+    def crossed(*args: Any) -> TypeLinks:
+        calls.append(args)
+        return TypeLinks({"b": "a"}, ("made up",))
+
+    monkeypatch.setattr(querytest.mocks, "link_types", crossed)
+    types = {"a": QueryTestType.DATE, "b": QueryTestType.INT}
+    matched = match_types("t", rows, types, "postgres")
+    assert calls == [("t", ["a", "b"] if rows else None, ["a", "b"], "postgres")]
+    assert {c: t.this for c, t in matched.schema.items()} == {
+        "b": QueryTestType.DATE.value
+    }
+    assert matched.ignored == ("made up",)
+
 
 _ALPHABET = [
     "id", "ID", "Id", '"Id"', '"ID"', '"id"', "amount", "AMOUNT", "Amount",
@@ -340,6 +498,16 @@ def _outcome(fn: Any, *args: Any) -> tuple[Any, ...]:
         return ("ok", fn(*args))
     except InvalidSchemasError as e:
         return ("raise", type(e), str(e))
+
+
+@pytest.mark.parametrize("dialect", _DIALECTS)
+def test_normalize_column_says_which_names_link_types_refuses(dialect: str) -> None:
+    # The bridge folds a zero-row data frame's columns with normalize_column
+    # to refuse, in its own words, what link_types refuses with no rows.
+    for first, second in itertools.combinations(_ALPHABET, 2):
+        same = normalize_column(first, dialect) == normalize_column(second, dialect)
+        got = _outcome(link_types, "t", None, [first, second], dialect)
+        assert (got[0] == "raise") == same, (first, second)
 
 
 @pytest.mark.parametrize("dialect", _DIALECTS)
