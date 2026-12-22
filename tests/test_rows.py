@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import datetime as dt
 import pickle
 import sqlite3
 import sys
 from collections.abc import Iterator
 from decimal import Decimal
+from typing import Any
 
 import pandas as pd
 import polars as pl
@@ -90,11 +92,52 @@ def test_a_sqlite_result_carries_its_columns(conn: sqlite3.Connection) -> None:
     assert list(empty.to_pandas().columns) == ["id", "name"]
 
 
-def test_a_name_returned_twice_is_one_column() -> None:
-    # The row dict holds it once, so the columns do too.
-    rows = run_mocked("SELECT 1 AS a, 2 AS b, 3 AS a", {}, "duckdb")
-    assert rows == [{"a": 3, "b": 2}]
-    assert rows.columns == ("a", "b")
+def test_a_name_returned_twice_is_refused() -> None:
+    # A row dict would hold one of the two values, and a test could pass on
+    # it (#110).
+    with pytest.raises(
+        InvalidArgumentError, match="more than one column with the same name: `a`\\."
+    ) as info:
+        run_mocked("SELECT 1 AS a, 2 AS b, 3 AS a", {}, "duckdb")
+    assert info.value.argument == "sql"
+    assert "with `AS`" in str(info.value)
+    assert "columns are `a`, `b`, `a`." in str(info.value)
+
+
+def test_select_star_of_a_join_with_a_shared_name_is_refused() -> None:
+    mocks = {
+        "orders": [{"id": 100, "user_id": 1, "amount": 5}],
+        "users": [{"id": 1, "name": "ann"}],
+    }
+    sql = "SELECT * FROM orders o JOIN users u ON o.user_id = u.id"
+    for check in (
+        lambda: run_mocked(sql, mocks, "postgres"),
+        lambda: assert_query_result(
+            sql,
+            mocks,
+            [{"id": 1, "user_id": 1, "amount": 5, "name": "ann"}],
+            "postgres",
+        ),
+    ):
+        with pytest.raises(InvalidArgumentError, match="the same name: `id`\\."):
+            check()
+
+
+def test_a_name_returned_twice_on_a_dbapi_connection_is_refused(
+    conn: sqlite3.Connection,
+) -> None:
+    with pytest.raises(InvalidArgumentError, match="the same name: `x`\\."):
+        run_mocked(
+            "SELECT a AS x, b AS x FROM t",
+            {"t": [{"a": 1, "b": 2}]},
+            "sqlite",
+            connection=conn,
+        )
+
+
+def test_names_that_differ_in_case_are_two_columns() -> None:
+    rows = run_mocked('SELECT 1 AS "X", 2 AS "x"', {}, "duckdb")
+    assert rows == [{"X": 1, "x": 2}] and rows.columns == ("X", "x")
 
 
 @pytest.mark.parametrize(
@@ -124,6 +167,39 @@ def test_new_lists_are_plain_lists(rows: Rows) -> None:
 def test_changing_the_list_keeps_the_columns(rows: Rows) -> None:
     rows.append({"other": 1})
     assert rows.columns == ("id", "name")
+
+
+@pytest.mark.parametrize("method", ["to_pandas", "to_polars"])
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (lambda r: r[0].update(extra=5), r"row 0 has the extra key 'extra'\."),
+        (
+            lambda r: r.__setitem__(1, {"ID": 2, "NAME": "b"}),
+            r"row 1 has extra keys 'ID', 'NAME' and lacks 'id', 'name'\.",
+        ),
+        (lambda r: r[2].pop("name"), r"row 2 lacks 'name'\."),
+        (lambda r: r.append({"other": 1}), r"row 3 has the extra key 'other' and"),
+    ],
+    ids=["extra", "renamed", "missing", "appended"],
+)
+def test_a_row_whose_keys_are_not_the_columns_is_refused(
+    rows: Rows, method: str, change: Any, message: str
+) -> None:
+    # pandas and polars would drop the extra key or blank the row (#110).
+    changed = copy.deepcopy(rows)
+    change(changed)
+    with pytest.raises(InvalidArgumentError, match=message) as info:
+        getattr(changed, method)()
+    assert f"Rows.{method}() needs every row" in str(info.value)
+
+
+@pytest.mark.parametrize("method", ["to_pandas", "to_polars"])
+def test_a_row_with_its_keys_in_another_order_converts(method: str) -> None:
+    rows = Rows([{"a": 1, "b": 2}, {"b": 4, "a": 3}])
+    frame = getattr(rows, method)()
+    assert list(frame.columns) == ["a", "b"]
+    assert list(frame["a"]) == [1, 3]
 
 
 def test_copy_keeps_the_columns(rows: Rows) -> None:
@@ -189,6 +265,94 @@ def test_to_pandas_of_an_all_null_column() -> None:
         "ts": "datetime64[ns]",
         "n": "Int64",
     }
+
+
+BIG = 9007199254740993  # 2**53 + 1, the first integer a float64 can't hold
+
+
+def test_to_pandas_keeps_an_integer_column_with_a_null_exact() -> None:
+    rows = run_mocked(f"SELECT * FROM (VALUES ({BIG}), (NULL)) v(id)", {}, "duckdb")
+    frame = rows.to_pandas()
+    assert frame["id"].dtype == "Int64"
+    assert frame["id"].tolist() == [BIG, pd.NA]
+    # A dtype builds the column from the values, not from floats (#110).
+    assert rows.to_pandas(dtypes={"id": "Int64"})["id"].tolist() == [BIG, pd.NA]
+    assert rows.to_pandas(dtypes={"id": "float64"})["id"].dtype == "float64"
+
+
+def test_to_pandas_of_integers_beyond_int64_with_a_null() -> None:
+    rows = Rows([{"u": 2**64 - 1, "h": 2**100}, {"u": None, "h": None}])
+    frame = rows.to_pandas()
+    assert frame["u"].dtype == "UInt64"
+    assert frame["u"].tolist() == [2**64 - 1, pd.NA]
+    assert frame["h"].dtype == object
+    assert frame["h"].tolist() == [2**100, None]
+
+
+@pytest.mark.parametrize(
+    "values, dtype",
+    [
+        ([1, 2], "int64"),
+        ([True, None], "object"),
+        ([1, 2.5, None], "float64"),
+        ([None, None], "object"),
+    ],
+    ids=["ints", "bools", "mixed", "nulls"],
+)
+def test_to_pandas_infers_other_columns_as_pandas_does(
+    values: list[Any], dtype: str
+) -> None:
+    frame = Rows([{"a": v} for v in values]).to_pandas()
+    assert str(frame["a"].dtype) == dtype
+
+
+def test_a_null_integer_column_needs_the_nullable_int64() -> None:
+    # The docs advise the nullable "Int64" for an all-NULL integer column:
+    # numpy's "int64" has no missing value, and the error says so.
+    rows = run_mocked("SELECT CAST(NULL AS BIGINT) AS n", {}, "duckdb")
+    assert rows.to_pandas(dtypes={"n": "Int64"})["n"].dtype == "Int64"
+    with pytest.raises(InvalidArgumentError) as info:
+        rows.to_pandas(dtypes={"n": "int64"})
+    assert isinstance(info.value, TypeError)  # what pandas raised before
+    assert info.value.argument == "dtypes"
+    message = str(info.value)
+    assert "column 'n' the type 'int64', which has no missing value" in message
+    assert "holds a NULL (row 0)" in message
+    assert '"Int64"' in message
+
+
+@pytest.mark.parametrize(
+    "values, dtype, pandas_says",
+    [
+        (["a", "b"], "int64", "invalid literal for int()"),
+        ([1.5], "int64", "Trying to coerce float values to integers"),
+        ([1], "not-a-dtype", "not understood"),
+        (["a", None], "int64", "invalid literal for int()"),
+    ],
+    ids=["str", "fraction", "unknown", "str-and-null"],
+)
+def test_a_dtypes_entry_pandas_cannot_build_names_the_column(
+    values: list[Any], dtype: str, pandas_says: str
+) -> None:
+    rows = Rows([{"id": 1, "x": v} for v in values])
+    with pytest.raises(InvalidArgumentError) as info:
+        rows.to_pandas(dtypes={"x": dtype})
+    message = str(info.value)
+    assert f"column 'x' the type {dtype!r}, which pandas could not build" in message
+    assert pandas_says in message  # pandas' own message is kept
+    assert info.value.__cause__ is not None
+
+
+def test_a_time_zone_dtype_for_a_naive_timestamp() -> None:
+    # As the docs of `dtypes` say: pandas reads the naive value as a
+    # wall-clock time in the zone, polars as UTC.
+    rows = run_mocked("SELECT TIMESTAMP '2024-01-01 12:00:00' AS t", {}, "duckdb")
+    zone = "America/New_York"
+    in_pandas = rows.to_pandas(dtypes={"t": f"datetime64[us, {zone}]"})["t"][0]
+    assert in_pandas == pd.Timestamp("2024-01-01 12:00", tz=zone)
+    in_polars = rows.to_polars(dtypes={"t": pl.Datetime("us", zone)})["t"][0]
+    assert in_polars == dt.datetime(2024, 1, 1, 12, tzinfo=dt.timezone.utc)
+    assert in_polars.hour == 7  # shown in New York time
 
 
 def test_to_pandas_keeps_decimals_exact() -> None:

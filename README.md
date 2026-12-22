@@ -285,10 +285,15 @@ assert_query_result(
 )
 ```
 
-Numbers compare by value (a `COUNT(*)` equals `2`, floats within a small
-tolerance), column names and their order must match, and so must row order
-unless you pass `ignore_row_order=True` (or `ignore_col_order=True` for
-columns). Like `run_mocked`, it takes `source_dialect` and `strict` from
+Numbers compare by value: a `COUNT(*)` equals `2` or `2.0`, and float
+rounding is allowed, but an integer or decimal never matches a different
+whole number (the [`assert_query_result`
+reference](https://joekirincic.github.io/querytest-py/reference/assert_query_result.html)
+gives the exact rule). Column names and their order must match, and so must
+row order, unless you pass `ignore_row_order=True` (or `ignore_col_order=True`
+for columns). An `expected` DataFrame (or `Rows`, below) has its column names
+compared even when it has no rows; `expected=[]` checks only that there are no
+rows. Like `run_mocked`, it takes `source_dialect` and `strict` from
 `querytest.options()` when you leave them out, and is strict unless set
 otherwise, so a mock that matches no table fails the test. It is the
 counterpart of `expect_query_result()` in the R package.
@@ -325,13 +330,15 @@ A missing value in a pandas DataFrame (`NaN`, `NaT`, `pd.NA`) is `NULL`, as
 value is its Python equivalent. In a polars DataFrame `null` is `NULL`, and a
 float `NaN` stays `NaN`. The index is not part of the rows: call
 `reset_index()` first to keep it. Column types come from the values, as for a
-list of dicts, so an empty DataFrame needs `types`, as an empty list does:
-`mock_table(frame, types={...})`.
+list of dicts, not from the dtypes, so an empty DataFrame needs `types`, as an
+empty list does: `mock_table(frame, types={...})`. A pandas integer column with
+a missing value holds floats, so it is a `DOUBLE` unless its dtype is the
+nullable `Int64`.
 
 A list of row dicts may hold numpy and pandas values too, such as rows from
 `df.to_dict("records")`. querytest reads each as the Python value it stands
 for: `np.int64(3)` is `3`, a `Timestamp` is a `datetime`, and `NaT` and
-`pd.NA` are `NULL`. Two things differ from passing the DataFrame itself:
+`pd.NA` are `NULL`. Three things differ from passing the DataFrame itself:
 
 - **A float `NaN` is `NULL` only in a pandas DataFrame.** In a list of rows it
   is a value, so `x IS NULL` is false for it in a mock, and in `expected` it
@@ -342,14 +349,25 @@ for: `np.int64(3)` is `3`, a `Timestamp` is a `datetime`, and `NaT` and
   equivalent, such as a timestamp with nanoseconds, is kept as it is, and a
   type given for its column with `mock_table` writes it as its own text: a
   DuckDB `TIMESTAMP_NS` column keeps the nanoseconds.
+- **A float32 is the decimal it prints as only in a list of rows.**
+  `np.float32(1.1)` there is `1.1`; in a DataFrame's float32 column it is
+  `1.100000023841858`, the float32's exact value as a Python float.
 
 `run_mocked` and `assert_query_result` return `Rows`, a list of row dicts: it
 compares equal to a plain list, and indexing it gives a `dict`, so code
 written for a list keeps working. It also holds the column names as
-`columns`, even when there are no rows, and a slice keeps them. A column with
-no values to infer a type from, because there are no rows or every value is
-`NULL`, comes out as `object` in pandas and `Null` in polars; name the types
-you need with `dtypes`:
+`columns`, even when there are no rows, and a slice keeps them. Each row is a
+dict, so a query that returns two columns of the same name, such as `SELECT *`
+of a join whose tables both have `id`, raises `InvalidArgumentError`: give
+each its own name with `AS`.
+
+An integer column with a `NULL` among its values comes out as pandas' nullable
+`Int64`, not as `float64`, so no integer is rounded. A column with no values to
+infer a type from, because there are no rows or every value is `NULL`, comes
+out as `object` in pandas and `Null` in polars; name the types you need with
+`dtypes` (for a pandas integer or boolean column that may hold a `NULL`, the
+nullable `"Int64"` or `"boolean"`: numpy's `"int64"` raises for a `NULL`, and
+its `"bool"` makes it `False`):
 
 ```python
 import polars as pl
@@ -361,12 +379,19 @@ none = run_mocked(
     source_dialect="postgres",
 )
 none.to_polars(dtypes={"user_id": pl.Int64, "n": pl.Int64})  # 0 rows, both Int64
-none.to_pandas(dtypes={"user_id": "int64", "n": "int64"})
+none.to_pandas(dtypes={"user_id": "Int64", "n": "Int64"})
 ```
 
 querytest depends on neither library. It recognises a DataFrame without
 importing pandas or polars, and `to_pandas()` and `to_polars()` import theirs
 only when you call them.
+
+DataFrames work with pandas 2.1 or later, numpy 1.26 or later and polars 1.22
+or later; CI runs the tests on pandas 2.1, numpy 1.26 and polars 1.22, and on
+the latest versions. Older versions are not supported: before polars 1.22,
+`to_polars()` drops a timestamp's time zone, and before 1.2 polars reads a
+`NULL` struct as a struct of `NULL`s; pandas before 2.1 has no wheels for
+Python 3.12, the oldest querytest supports.
 
 ## Just the rewritten SQL
 

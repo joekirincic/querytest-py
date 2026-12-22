@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 from ._engines import engine
@@ -82,10 +83,28 @@ def run(rewritten_sql: str, connection: Any, params: Any | None = None) -> Rows:
         cursor = connection.cursor()
         cursor.execute(*args)
     columns = [d[0] for d in cursor.description]
+    _check_unique(columns)
     rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
-    # A name the query returns twice is one key of each row dict (the later
-    # value), so it is one column of the result.
-    return Rows(rows, dict.fromkeys(columns))
+    return Rows(rows, columns)
+
+
+def _check_unique(columns: list[str]) -> None:
+    """Raise for a column name the query returns more than once: a row dict
+    holds one value for it, so the others would be lost, and a test could
+    pass on the one that is left."""
+    repeated = [name for name, n in Counter(columns).items() if n > 1]
+    if not repeated:
+        return
+    names = ", ".join(f"`{name}`" for name in repeated)
+    raise InvalidArgumentError(
+        f"The query returns more than one column with the same name: {names}. "
+        "querytest gives each row as a dict, which holds one value for a "
+        "name, so the others would be lost. Give each column its own name "
+        "with `AS` (for a join, list the columns rather than `SELECT *`: "
+        "`SELECT o.id AS order_id, u.id AS user_id, ...`). The query's "
+        "columns are " + ", ".join(f"`{c}`" for c in columns) + ".",
+        argument="sql",
+    )
 
 
 def execute(

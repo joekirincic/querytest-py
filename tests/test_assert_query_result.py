@@ -11,6 +11,7 @@ import pytest
 
 import querytest
 from querytest import InvalidArgumentError, UnmockedTableError, assert_query_result
+from querytest.assertions import _same
 
 UTC = datetime.UTC
 TOKYO = datetime.timezone(datetime.timedelta(hours=9))
@@ -56,8 +57,29 @@ def test_passes_and_returns_the_rows() -> None:
         ("SELECT 0.1 * 3 AS x FROM t", 0.3),  # within float tolerance
         ("SELECT CAST('nan' AS DOUBLE) AS x FROM t", float("nan")),
         ("SELECT NULL AS x FROM t", None),
+        # Float rounding still matches a whole number: the float is not
+        # whole, so the tolerance applies (#110).
+        ("SELECT 1 AS x FROM t", 1.0000000001),
+        ("SELECT CAST(2.0000000001 AS DOUBLE) AS x FROM t", 2),
+        ("SELECT CAST(0.07 AS DOUBLE) * 100 AS x FROM t", 7),
+        ("SELECT sqrt(2) * sqrt(2) AS x FROM t", 2),
+        ("SELECT (CAST(1.0 AS DOUBLE) / 49) * 49 AS x FROM t", 1),
+        ("SELECT CAST(5 AS DECIMAL(10, 2)) AS x FROM t", 5.0),
     ],
-    ids=["int-float", "decimal-float", "decimal-decimal", "tolerance", "nan", "null"],
+    ids=[
+        "int-float",
+        "decimal-float",
+        "decimal-decimal",
+        "tolerance",
+        "nan",
+        "null",
+        "int-near-float",
+        "float-near-int",
+        "float-noise-7",
+        "float-noise-sqrt",
+        "float-noise-division",
+        "decimal-with-scale-float",
+    ],
 )
 def test_values_that_compare_equal(sql: str, expected: Any) -> None:
     assert_query_result(sql, {"t": [{"a": 1}]}, [{"x": expected}], "duckdb")
@@ -72,12 +94,102 @@ def test_values_that_compare_equal(sql: str, expected: Any) -> None:
         ("SELECT 1.5 AS x FROM t", 1.5000001),  # outside float tolerance
         ("SELECT NULL AS x FROM t", 0),
         ("SELECT 'a' AS x FROM t", None),
+        # Two different whole numbers never match, though within the float
+        # tolerance (#110).
+        ("SELECT CAST(3000000040 AS BIGINT) AS x FROM t", 3000000000.0),
+        ("SELECT 9007199254740993 AS x FROM t", 9007199254740992.0),
+        ("SELECT CAST(3000000040 AS DECIMAL(18, 0)) AS x FROM t", 3000000000.0),
+        (
+            "SELECT SUM(CAST(a AS DECIMAL(38, 0))) + 3000000039 AS x FROM t",
+            3000000000.0,
+        ),
+        ("SELECT CAST(9223372036854775807 AS BIGINT) AS x FROM t", float("inf")),
     ],
-    ids=["bool-int", "date-str", "date-datetime", "tolerance", "null-zero", "str-null"],
+    ids=[
+        "bool-int",
+        "date-str",
+        "date-datetime",
+        "tolerance",
+        "null-zero",
+        "str-null",
+        "big-int-float",
+        "int-beyond-float",
+        "decimal-int-float",
+        "decimal-sum-float",
+        "int-inf",
+    ],
 )
 def test_values_that_differ(sql: str, expected: Any) -> None:
     message = _failure(sql, {"t": [{"a": 1}]}, [{"x": expected}], "duckdb")
     assert "Row 1, 'x': actual" in message
+
+
+def test_a_decimal_mock_id_does_not_match_a_nearby_float() -> None:
+    message = _failure(
+        "SELECT id FROM t",
+        {"t": [{"id": Decimal("3000000040")}]},
+        [{"id": 3000000000.0}],
+        "duckdb",
+    )
+    assert "actual Decimal('3000000040'), expected 3000000000.0" in message
+
+
+INF, NAN = float("inf"), float("nan")
+
+
+@pytest.mark.parametrize(
+    "exact, number, same",
+    [
+        # Two whole numbers: exact.
+        (3000000040, 3000000000.0, False),
+        (3000000000, 3000000000.0, True),
+        (2, 2.0, True),
+        (9007199254740993, 9007199254740992.0, False),  # every float > 2**53
+        (9007199254740992, 9007199254740992.0, True),  # is whole
+        (Decimal("3000000040"), 3000000000.0, False),
+        (Decimal("5.00"), 5.0, True),  # a whole Decimal, with a scale
+        (Decimal("5.00"), 6.0, False),
+        (Decimal("-0"), 0.0, True),
+        (0, -0.0, True),
+        # NaN and infinity: exact, so never equal to a whole number.
+        (0, NAN, False),
+        (2**1100, INF, False),  # beyond any float
+        (10**400, INF, False),
+        (Decimal("1E+400"), INF, False),
+        # A float with a fraction: the tolerance, for float rounding.
+        (7, 7.000000000000001, True),
+        (2, 2.0000000000000004, True),
+        (1, 0.9999999999999999, True),
+        (5, 5.0000001, False),  # outside the tolerance
+        (2**1100, 0.5, False),  # beyond any float, against a fraction
+        (Decimal("0.1"), 0.1, True),  # a Decimal with a fraction
+        (Decimal("5.01"), 5.0100000001, True),
+        (Decimal("5.01"), 5.0, False),
+        (Decimal("NaN"), NAN, True),  # as before: NaN equals NaN
+    ],
+)
+def test_an_exact_number_against_a_float(exact: Any, number: float, same: bool) -> None:
+    # Both orders: the query's value may be either.
+    assert _same(exact, number) is same
+    assert _same(number, exact) is same
+
+
+@pytest.mark.parametrize(
+    "a, b, same",
+    [
+        (3000000040, 3000000000, False),
+        (3000000040, Decimal("3000000040.00"), True),
+        (Decimal("1.10"), Decimal("1.1"), True),
+        (Decimal("0.1"), Decimal("0.10000001"), False),  # exact, no tolerance
+        (1.0, 1.0000000001, True),  # two floats: the tolerance
+        (3000000040.0, 3000000000.0, True),  # two floats, as before
+        (True, 1, False),
+        (True, 1.0, False),
+    ],
+)
+def test_other_numbers(a: Any, b: Any, same: bool) -> None:
+    assert _same(a, b) is same
+    assert _same(b, a) is same
 
 
 def test_aware_datetimes_compare_as_instants() -> None:

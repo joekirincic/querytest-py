@@ -16,6 +16,7 @@ from ._removed import no_schemas
 from ._suggest import describe_mock_suggestions
 from .errors import (
     PassthroughError,
+    QuerytestError,
     TranslationGapWarning,
     UnfaithfulTranslationError,
     UnmockedTableError,
@@ -170,6 +171,14 @@ def render_mocked(
         A float ``NaN`` is ``NULL`` only in a pandas DataFrame. In a list of
         rows, such as one from ``df.to_dict("records")``, it stays ``NaN``:
         pass the DataFrame itself, or write ``None``.
+
+        A DataFrame's dtypes are not read: its columns are typed from their
+        values, as a list of rows is. So an empty DataFrame needs its types
+        in `mock_table`, as an empty list does; a pandas integer column with
+        a missing value is ``float64``, so a ``DOUBLE``, unless its dtype is
+        the nullable ``Int64``; and a float32 column is read as float64, so
+        its ``1.1`` is ``1.100000023841858``, where ``np.float32(1.1)`` in a
+        list of rows is ``1.1``.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
@@ -267,6 +276,14 @@ def run_mocked(
         A float ``NaN`` is ``NULL`` only in a pandas DataFrame. In a list of
         rows, such as one from ``df.to_dict("records")``, it stays ``NaN``:
         pass the DataFrame itself, or write ``None``.
+
+        A DataFrame's dtypes are not read: its columns are typed from their
+        values, as a list of rows is. So an empty DataFrame needs its types
+        in `mock_table`, as an empty list does; a pandas integer column with
+        a missing value is ``float64``, so a ``DOUBLE``, unless its dtype is
+        the nullable ``Int64``; and a float32 column is read as float64, so
+        its ``1.1`` is ``1.100000023841858``, where ``np.float32(1.1)`` in a
+        list of rows is ``1.1``.
     source_dialect
         The dialect `sql` is written in: a dialect name such as
         ``"postgres"``, ``"bigquery"`` or ``"snowflake"``, optionally followed
@@ -323,7 +340,10 @@ def run_mocked(
         With `strict`, if a mock key matches no table.
     InvalidArgumentError
         If given `schemas`, which was removed: the message says how to write
-        it with `mock_table`.
+        it with `mock_table`. Also if the query returns two columns of the
+        same name, such as the ``id`` of each table in ``SELECT *`` of a
+        join: a row dict would keep only one of them. The message names
+        them; alias them with ``AS``.
     PassthroughError
         With no `connection`, if the query reads a table that has no mock.
     UnfaithfulTranslationError
@@ -381,6 +401,8 @@ def run_mocked(
     _log.debug("run_mocked SQL (%s):\n%s", target, sql_out)
     try:
         return _run(sql_out, conn, params)
+    except QuerytestError:
+        raise  # querytest's own, about the result: not the database's error
     except Exception as e:
         info = ExecutionInfo(
             mock_columns=plan._mock_columns(),

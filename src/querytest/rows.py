@@ -33,11 +33,61 @@ def _need(library: str, method: str) -> Any:
         ) from e
 
 
+# The range of pandas' Int64 and UInt64.
+_INT64 = range(-(2**63), 2**63)
+_UINT64 = range(2**64)
+
+
+def _pandas_default(values: list[Any]) -> str | None:
+    """The pandas dtype for a column with no type in `dtypes`: None to let
+    pandas infer it, except for integers with a None among them, which
+    pandas would make float64, rounding any beyond 2**53. Those are
+    ``Int64``, or ``UInt64`` beyond it, or Python ints in an ``object``
+    column beyond both."""
+    ints = [v for v in values if v is not None]
+    if not ints or len(ints) == len(values) or any(type(v) is not int for v in ints):
+        return None
+    if all(v in _INT64 for v in ints):
+        return "Int64"
+    if all(v in _UINT64 for v in ints):
+        return "UInt64"
+    return "object"
+
+
+def _dtype_error(
+    pandas: Any, column: str, dtype: Any, values: list[Any], error: Exception
+) -> InvalidArgumentError:
+    """The error for a `dtypes` entry pandas can't build `column` with,
+    naming the column and keeping pandas' own message. When the column holds
+    a None and the type takes the other values, the None is the cause: say
+    to use pandas' nullable form of the type."""
+    message = (
+        f"`dtypes` gives column {column!r} the type {dtype!r}, which pandas "
+        f"could not build it with: {type(error).__name__}: {error}"
+    )
+    if None in values:
+        try:
+            pandas.Series([v for v in values if v is not None], dtype=dtype)
+        except Exception:
+            pass
+        else:
+            row = values.index(None)
+            message = (
+                f"`dtypes` gives column {column!r} the type {dtype!r}, which "
+                f"has no missing value, but the column holds a NULL (row "
+                f"{row}). Use pandas' nullable form of the type, such as "
+                f'"Int64" for "int64".'
+            )
+    return InvalidArgumentError(message, argument="dtypes")
+
+
 class Rows(list[dict[str, Any]]):
     """Query result: a list of row dicts that also knows its column names.
 
     `columns` is fixed when the result is created. The list itself can still
-    be changed, and `columns` is not updated if you add, remove or edit rows.
+    be changed, and `columns` is not updated if you add, remove or edit rows;
+    `to_pandas` and `to_polars` raise `InvalidArgumentError` for a row whose
+    keys are not `columns`, rather than drop or blank its values.
 
     `run_mocked` and `assert_query_result` return one. It is a ``list``, and
     compares equal to a plain list of the same dicts, so
@@ -77,8 +127,9 @@ class Rows(list[dict[str, Any]]):
 
     columns: tuple[str, ...]
     """The column names, in the order the query returns them, also when there
-    are no rows. For a query that returns two columns of the same name, the
-    name is listed once, as each row dict holds it once."""
+    are no rows. They are unique: `run_mocked` raises `InvalidArgumentError`
+    for a query that returns two columns of the same name, which a row dict
+    could not both hold."""
 
     def __init__(
         self,
@@ -125,6 +176,11 @@ class Rows(list[dict[str, Any]]):
         inferred from its values, so with no rows, or only ``None`` in a
         column, it is ``object``; name the types you need in `dtypes`.
 
+        An integer column with a ``NULL`` is pandas' nullable ``Int64``,
+        where pandas would make it ``float64`` and round integers beyond
+        2**53. Values beyond ``Int64`` are ``UInt64`` when none is negative,
+        and else stay Python ints in an ``object`` column.
+
         ``DECIMAL`` and ``NUMERIC`` values arrive as Python ``Decimal``
         objects, which pandas keeps exact in an ``object`` column. That is
         slower than a numeric column, which does not matter for the few rows
@@ -134,9 +190,19 @@ class Rows(list[dict[str, Any]]):
         ----------
         dtypes
             Types for some or all of the columns, each a column name mapped to
-            a type pandas' ``DataFrame.astype`` accepts, such as ``"int64"``,
-            ``"float64"`` or ``"datetime64[ns]"``. Columns left out are
-            inferred from their values.
+            a pandas dtype, such as ``"Int64"``, ``"float64"`` or
+            ``"datetime64[ns]"``. Each column is built from the row values
+            with its type, as ``pd.Series(values, dtype=...)`` builds it, so
+            an integer is not made a float on the way. For an integer column
+            that may hold a ``NULL``, use the nullable ``"Int64"``: numpy's
+            ``"int64"`` has no missing value, and raises for one. The same
+            goes for a boolean column and ``"boolean"``, except that numpy's
+            ``"bool"`` does not raise: pandas makes the ``NULL`` ``False``.
+            A type with a time zone, such as
+            ``"datetime64[us, America/New_York]"``, for a naive ``TIMESTAMP``
+            column reads each value as a wall-clock time in that zone (12:00
+            becomes 12:00 New York time); polars reads it as UTC instead.
+            Columns left out are inferred from their values.
 
         Returns
         -------
@@ -147,20 +213,43 @@ class Rows(list[dict[str, Any]]):
         ------
         InvalidArgumentError
             If `dtypes` names a column the result does not have; the message
-            suggests the column probably meant.
+            suggests the column probably meant. Also if a row's keys are not
+            `columns`, as after a row was changed or added by hand: the
+            message names the row and the keys that differ. Also if pandas
+            can't build a column with its `dtypes` entry: the message names
+            the column and gives pandas' reason, or for a ``NULL`` in a type
+            with no missing value, says to use pandas' nullable form.
         ModuleNotFoundError
             If pandas is not installed.
 
         Examples
         --------
-        >>> rows = Rows([], columns=["id", "amount"])
-        >>> rows.to_pandas(dtypes={"id": "int64"}).dtypes.to_dict()
-        {'id': dtype('int64'), 'amount': dtype('O')}
+        >>> rows = Rows([{"id": 1, "amount": None}], columns=["id", "amount"])
+        >>> rows.to_pandas(dtypes={"amount": "Int64"}).dtypes.to_dict()
+        {'id': dtype('int64'), 'amount': Int64Dtype()}
         """
         checked = self._checked(dtypes)
+        self._check_keys("to_pandas")
         pandas = _need("pandas", "to_pandas")
-        frame = pandas.DataFrame.from_records(list(self), columns=list(self.columns))
-        return frame.astype(dict(checked)) if checked else frame
+        types = dict(checked) if checked else {}
+        columns = []
+        for column in self.columns:
+            values = [row[column] for row in self]
+            if column not in types:
+                columns.append(pandas.Series(values, dtype=_pandas_default(values)))
+                continue
+            dtype = types[column]
+            try:
+                columns.append(pandas.Series(values, dtype=dtype))
+            except (TypeError, ValueError, OverflowError) as e:
+                raise _dtype_error(pandas, column, dtype, values, e) from e
+        # Keyed by position, so that the frame has every column even if two
+        # share a name; named after.
+        frame = pandas.DataFrame(
+            dict(enumerate(columns)), index=pandas.RangeIndex(len(self))
+        )
+        frame.columns = list(self.columns)
+        return frame
 
     def to_polars(self, dtypes: Mapping[str, Any] | None = None) -> pl.DataFrame:
         """The rows as a polars DataFrame, with one column for each of `columns`.
@@ -176,7 +265,11 @@ class Rows(list[dict[str, Any]]):
             Types for some or all of the columns, each a column name mapped to
             a polars type, such as ``pl.Int64``, ``pl.Float64`` or
             ``pl.Datetime``, given to the DataFrame as ``schema_overrides``.
-            Columns left out are inferred from their values.
+            A type with a time zone, such as ``pl.Datetime("us",
+            "America/New_York")``, for a naive ``TIMESTAMP`` column reads each
+            value as UTC and shows it in that zone (12:00 becomes 07:00 New
+            York time); pandas reads it as a wall-clock time in the zone
+            instead. Columns left out are inferred from their values.
 
         Returns
         -------
@@ -187,7 +280,9 @@ class Rows(list[dict[str, Any]]):
         ------
         InvalidArgumentError
             If `dtypes` names a column the result does not have; the message
-            suggests the column probably meant.
+            suggests the column probably meant. Also if a row's keys are not
+            `columns`, as after a row was changed or added by hand: the
+            message names the row and the keys that differ.
         ModuleNotFoundError
             If polars is not installed.
 
@@ -199,6 +294,7 @@ class Rows(list[dict[str, Any]]):
         Schema({'id': Int64, 'amount': Null})
         """
         checked = self._checked(dtypes)
+        self._check_keys("to_polars")
         polars = _need("polars", "to_polars")
         return polars.DataFrame(
             list(self),
@@ -208,6 +304,39 @@ class Rows(list[dict[str, Any]]):
             # that starts with NULLs still gets its values' type.
             infer_schema_length=None,
         )
+
+    def _check_keys(self, method: str) -> None:
+        """Raise unless every row's keys are `columns`. A DataFrame is built
+        from `columns`: pandas and polars would leave out a key that is not
+        one, and make a column missing from a row a missing value."""
+        expected = set(self.columns)
+        for i, row in enumerate(self):
+            if not isinstance(row, Mapping):
+                raise InvalidArgumentError(
+                    f"Rows.{method}() needs every row to be a dict, but row {i} "
+                    f"is a {type(row).__name__}."
+                )
+            keys = set(row.keys())
+            if keys == expected:
+                continue
+            extra = [k for k in row if k not in expected]
+            missing = [c for c in self.columns if c not in keys]
+            differences = []
+            if extra:
+                differences.append(
+                    ("has the extra key " if len(extra) == 1 else "has extra keys ")
+                    + ", ".join(map(repr, extra))
+                )
+            if missing:
+                differences.append("lacks " + ", ".join(map(repr, missing)))
+            raise InvalidArgumentError(
+                f"Rows.{method}() needs every row to have exactly the columns "
+                f"{list(self.columns)}, but row {i} "
+                + " and ".join(differences)
+                + ". Was a row changed or added by hand? Make its keys the "
+                "columns, or build a new result with "
+                "`Rows(rows, columns=[...])`."
+            )
 
     def _checked(self, dtypes: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
         """`dtypes`, once every key is one of `columns`. pandas would raise a

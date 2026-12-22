@@ -144,6 +144,17 @@ def test_a_numpy_scalar_becomes_its_python_value(value: Any, expected: Any) -> N
         assert got == expected
 
 
+def test_a_numpy_1_bool_becomes_a_python_bool() -> None:
+    # numpy 1.x names its bool scalar class `bool_`, numpy 2.x `bool`; CI's
+    # older-stack job runs the tests above on numpy 1.26. Here, a stand-in
+    # with numpy 1's class names, so that numpy 2 tests the name too.
+    generic = type("generic", (), {"__module__": "numpy"})
+    bool_ = type(
+        "bool_", (generic,), {"__module__": "numpy", "item": lambda self: True}
+    )
+    assert python_value(bool_()) is True
+
+
 @pytest.mark.parametrize(
     "value",
     [
@@ -492,9 +503,11 @@ def test_rows_from_to_dict_records_are_mocks() -> None:
 
 
 def test_nan_for_a_missing_string_is_not_null_either() -> None:
-    # In pandas' string column, to_dict("records") gives NaN for a missing
-    # value. In a list of rows it is a float, so the column has no one type.
-    records = pd.DataFrame({"s": ["a", None]}).to_dict("records")
+    # pandas marks a missing string with NaN: in pandas 3's string column,
+    # and in a pandas 2 object column, as read_csv makes one, and
+    # to_dict("records") gives it. In a list of rows it is a float, so the
+    # column has no one type. (pandas 2 keeps a None it is given as None.)
+    records = pd.DataFrame({"s": ["a", np.nan]}).to_dict("records")
     assert math.isnan(records[1]["s"])
     with pytest.raises(AmbiguousTypeError, match="column 's': nan"):
         run_mocked("SELECT s FROM t", {"t": records}, "duckdb")

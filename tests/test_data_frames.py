@@ -27,6 +27,7 @@ from querytest import (
     MissingSchemaError,
     MockShapeError,
     QuerytestError,
+    Rows,
     analyze,
     assert_query_result,
     mock_table,
@@ -320,6 +321,130 @@ def test_pandas_timestamps_in_expected_match_datetimes() -> None:
         ),
         "duckdb",
     )
+
+
+def test_a_decimal_id_against_an_integer_column_with_a_missing_value() -> None:
+    # A DECIMAL result is exact too: no tolerance against a whole float.
+    expected = pd.DataFrame({"id": [3000000000, None]})
+    with pytest.raises(
+        AssertionError,
+        match=r"Row 1, 'id': actual Decimal\('3000000040'\), expected 3000000000.0",
+    ):
+        assert_query_result(
+            "SELECT CAST(3000000040 AS DECIMAL(18, 0)) AS id UNION ALL SELECT NULL",
+            {},
+            expected,
+            "duckdb",
+        )
+
+
+def test_an_integer_column_with_a_missing_value_compares_exactly() -> None:
+    # pandas makes such a column float64; the float must not match a nearby
+    # integer within the float tolerance (#110).
+    expected = pd.DataFrame({"user_id": [3_000_000_000, None], "amount": [5, 7]})
+    assert expected["user_id"].dtype == "float64"
+    mocks = {
+        "orders": [
+            {"user_id": 3_000_000_040, "amount": 5},
+            {"user_id": None, "amount": 7},
+        ]
+    }
+    with pytest.raises(
+        AssertionError,
+        match=r"Row 1, 'user_id': actual 3000000040, expected 3000000000.0",
+    ):
+        assert_query_result(
+            "SELECT user_id, amount FROM orders", mocks, expected, "duckdb"
+        )
+    mocks["orders"][0]["user_id"] = 3_000_000_000
+    assert_query_result("SELECT user_id, amount FROM orders", mocks, expected, "duckdb")
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [
+        pd.DataFrame(columns=["wrong"]),
+        pl.DataFrame(schema={"wrong": pl.Int64}),
+        Rows([], ["wrong"]),
+        pd.DataFrame(),
+    ],
+    ids=["pandas", "polars", "Rows", "pandas-no-columns"],
+)
+def test_an_empty_expected_frame_still_has_columns(expected: Any) -> None:
+    # Its column names are compared with the result's, as when it has rows.
+    sql = "SELECT a, b FROM t WHERE a > 5"
+    mocks = {"t": [{"a": 1, "b": 2}]}
+    with pytest.raises(AssertionError, match=r"Columns: actual has \['a', 'b'\]"):
+        assert_query_result(sql, mocks, expected, "duckdb")
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [
+        pd.DataFrame(columns=["a", "b"]),
+        pl.DataFrame(schema={"a": pl.Int64, "b": pl.Int64}),
+        Rows([], ["a", "b"]),
+        [],
+    ],
+    ids=["pandas", "polars", "Rows", "list"],
+)
+def test_an_empty_expected_with_the_right_columns_passes(expected: Any) -> None:
+    rows = assert_query_result(
+        "SELECT a, b FROM t WHERE a > 5", {"t": [{"a": 1, "b": 2}]}, expected, "duckdb"
+    )
+    assert rows == [] and rows.columns == ("a", "b")
+
+
+@pytest.mark.parametrize("expected", [pd.DataFrame(), Rows([])], ids=["pandas", "Rows"])
+def test_an_expected_with_no_columns_points_at_an_empty_list(expected: Any) -> None:
+    sql = "SELECT a FROM t WHERE a > 5"
+    with pytest.raises(AssertionError) as info:
+        assert_query_result(sql, {"t": [{"a": 1}]}, expected, "duckdb")
+    assert "expected has []. An `expected` DataFrame or `Rows`" in str(info.value)
+    assert "pass `expected=[]`" in str(info.value)
+    assert_query_result(sql, {"t": [{"a": 1}]}, [], "duckdb")
+
+
+def test_a_wrong_column_does_not_point_at_an_empty_list() -> None:
+    with pytest.raises(AssertionError) as info:
+        assert_query_result(
+            "SELECT a FROM t WHERE a > 5",
+            {"t": [{"a": 1}]},
+            pd.DataFrame(columns=["b"]),
+            "duckdb",
+        )
+    assert "expected=[]" not in str(info.value)
+
+
+def test_an_empty_expected_frame_takes_ignore_col_order() -> None:
+    assert_query_result(
+        "SELECT a, b FROM t WHERE a > 5",
+        {"t": [{"a": 1, "b": 2}]},
+        pd.DataFrame(columns=["b", "a"]),
+        "duckdb",
+        ignore_col_order=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [pd.DataFrame(columns=[0, "a"]), pd.DataFrame({0: [1], "a": [1]})],
+    ids=["empty", "a-row"],
+)
+def test_a_non_string_column_name_in_expected_fails_as_a_difference(
+    expected: pd.DataFrame,
+) -> None:
+    # Comparing names in any order must not sort a str against an int.
+    for sql in ("SELECT 1 AS a WHERE false", "SELECT 1 AS a, 1 AS b"):
+        with pytest.raises(AssertionError, match="Columns: actual has"):
+            assert_query_result(sql, {}, expected, "duckdb", ignore_col_order=True)
+
+
+def test_an_empty_expected_frame_against_rows_names_the_columns() -> None:
+    with pytest.raises(AssertionError, match=r"expected has \['x'\]"):
+        assert_query_result(
+            "SELECT a FROM t", {"t": [{"a": 1}]}, pd.DataFrame(columns=["x"]), "duckdb"
+        )
 
 
 def test_a_frame_that_differs_still_fails() -> None:

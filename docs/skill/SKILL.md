@@ -79,6 +79,14 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
   the transaction for every later test. Unmocked tables are read from it.
 - **Rows compare in order.** Give the query an `ORDER BY`, or sort the rows
   before comparing.
+- **How `assert_query_result` compares.** Float rounding passes, but an
+  integer or decimal never matches a different whole number. Two floats
+  compare within a relative 1.5e-8 even when both are whole, so keep ID
+  columns integers. An `expected` DataFrame or `Rows` has its column names
+  checked even with no rows; `expected=[]` checks only that there are none.
+- **One name per column.** A query that returns two columns of the same name
+  (`SELECT *` of a join whose tables both have `id`) raises
+  `InvalidArgumentError`: alias them with `AS`.
 - **Just the SQL.** `render_mocked` returns the rewritten query in
   `source_dialect` and never translates; `analyze(...).to_sql("duckdb")`
   renders it for another dialect.
@@ -94,7 +102,13 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
   DuckDB's `TIMESTAMP_NS`, given with `mock_table`. The same holds for the
   rows in a `mock_table`. The result converts back with `rows.to_pandas()`
   or `rows.to_polars()`; pass `dtypes={"col": type}` for columns with no
-  rows or only `NULL`s. querytest does not depend on either library.
+  rows or only `NULL`s. An integer column with a `NULL` is pandas' `Int64`;
+  in `dtypes`, use `"Int64"` and `"boolean"` where a `NULL` may be (`"int64"`
+  raises for one, `"bool"` makes it `False`). A pandas mock column of
+  integers with a missing value is a `DOUBLE` unless its dtype is `Int64`.
+  querytest does not depend on either library; DataFrames need pandas 2.1+,
+  numpy 1.26+ and polars 1.22+ (older polars drops a time zone in
+  `to_polars()`).
 
 ## API
 

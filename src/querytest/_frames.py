@@ -270,7 +270,8 @@ def _numpy_value(value: Any, to_microseconds: bool) -> Any:
     for name in ("datetime64", "timedelta64"):
         if name in names:
             return _numpy_time(value, name, to_microseconds)
-    if names & {"bool", "integer", "str_", "bytes_"}:
+    # numpy 2 names its bool scalar `bool`; numpy 1 names it `bool_`.
+    if names & {"bool", "bool_", "integer", "str_", "bytes_"}:
         return value.item()
     if "floating" in names:
         if isinstance(value, float):  # float64, a Python float already

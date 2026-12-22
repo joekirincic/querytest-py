@@ -24,9 +24,22 @@ lists with no SQL. The public R and Python APIs are meant to be identical.
   test rather than testing the wrong table.
 - **The same comparison and message as R.** Numbers compare by value and
   floats within testthat's default tolerance (`sqrt(machine epsilon)`).
+  (Amended for #110: a float against an int or a `Decimal` is compared
+  exactly when both are whole numbers, or the float is NaN or infinite, and
+  within the tolerance otherwise; ints and `Decimal`s compare exactly with
+  each other, as before. So `3000000040` does not equal `3000000000.0`, the
+  float a pandas integer column with a missing value holds, while float
+  rounding, `7.000000000000001` for `7`, still matches. testthat applies
+  the tolerance to any two numbers; in Python two different whole numbers
+  are different IDs or counts, and a pandas `expected` would otherwise pass
+  on wrong ones. Two floats still compare within the tolerance, whole or
+  not, so a `DOUBLE` column of IDs can pass on a nearby one.)
   Column names and order, and row order, count unless `ignore_col_order`
-  or `ignore_row_order` (named as in R). Ignoring column order puts the
-  query's columns in the order of `expected`, only when the names are the
+  or `ignore_row_order` (named as in R). (Amended for #110: an `expected`
+  DataFrame or `Rows` has its columns compared with the result's even when
+  neither has rows; a plain `[]` has no columns and checks only that there
+  are no rows. See ADR 0011.) Ignoring column order puts the query's
+  columns in the order of `expected`, only when the names are the
   same. The message gives a hint for each order that must be fixed and, with
   the other fixed too, is enough to match. The message ends with the rewritten SQL that
   ran, pretty-printed and cut to 30 lines, and says where to see the rest.
@@ -42,7 +55,9 @@ lists with no SQL. The public R and Python APIs are meant to be identical.
   `date` never equals a `datetime`, and aware datetimes compare as instants
   while a naive one never equals an aware one.
 - `expected` that isn't a sequence of mappings raises `TypeError`, with a hint
-  when it looks like the dialect passed third.
+  when it looks like the dialect passed third. (Amended for #110: it is
+  `InvalidArgumentError`, which is also a `TypeError`, and a pandas or
+  polars DataFrame is accepted as `expected` too.)
 
 ## Consequences
 
