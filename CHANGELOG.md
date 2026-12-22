@@ -201,6 +201,11 @@ break).
 
   Operations that build a new list (`rows + other`, `sorted(rows)`, a list
   comprehension) return a plain `list`, as for any `list` subclass. (#110)
+- **`querytest.mocks.link_types`, for the R package's bridge.** It says which
+  `types` name types which column of a mock, by `mock_table`'s rule, without
+  reading any type; `analyze` uses it too, with no change in behaviour. It
+  is not user API: it is not exported from `querytest`, and changes only with
+  the bridge (`docs/adr/0012-link-types-is-a-contract-with-the-r-bridge.md`).
 
 ### Fixed
 
