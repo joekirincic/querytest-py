@@ -89,8 +89,8 @@ def _missing_table(table: str, info: ExecutionInfo) -> str | None:
 def _conversion(_match: str, info: ExecutionInfo) -> str | None:
     return (
         "A value could not be converted to another type. If it is a mock value, "
-        "check that it can be cast to its column's type (from `schemas`, or "
-        "inferred from its Python value)."
+        "check that it can be cast to its column's type (from the mock's "
+        "`types`, or inferred from its Python value)."
     )
 
 

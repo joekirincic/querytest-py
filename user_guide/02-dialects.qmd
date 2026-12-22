@@ -54,7 +54,7 @@ reported.
 
 ### Known problems
 
-These are open at the time of the 0.3.0 release. The issue tracker has the
+These are open at the time of the 0.4.0 release. The issue tracker has the
 current list.
 
 **Snowflake**

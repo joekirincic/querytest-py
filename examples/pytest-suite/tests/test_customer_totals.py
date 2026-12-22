@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 import pytest
+from tables import typed
 
 
 # NUMERIC without a precision is a translation gap: unbounded in Postgres,
@@ -10,14 +11,14 @@ import pytest
 def test_totals_of_paid_orders(check_sql):
     check_sql(
         "customer_totals",
-        mocks={
-            "shop.orders": [
+        mocks=typed(
+            "shop.orders",
+            [
                 {"customer_id": 7, "status": "paid", "amount": "19.99"},
                 {"customer_id": 7, "status": "paid", "amount": "5.01"},
                 {"customer_id": 8, "status": "pending", "amount": "1.00"},
             ],
-        },
+        ),
         expected=[{"customer_id": 7, "total": Decimal("25.00")}],
-        schemas={"shop.orders": {"amount": "NUMERIC(10, 2)"}},
         strict_translation=False,
     )

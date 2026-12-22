@@ -1,4 +1,4 @@
-"""Suggestions for unused mocks and schemas, strict by default (#28), the
+"""Suggestions for unused mocks and misspelled types, strict by default (#28), the
 passthrough error with no connection (#45), and the plan's printed form and
 `suggestions` (#49). The rules and wording follow the R package."""
 
@@ -7,16 +7,18 @@ from __future__ import annotations
 import contextlib
 import sqlite3
 import sys
+import warnings
 
 import pytest
 
 from querytest import (
+    MissingSchemaError,
     PassthroughError,
     QuerytestError,
     QueryTestType,
     UnmockedTableError,
-    UnusedSchemaError,
     analyze,
+    mock_table,
     render_mocked,
     run_mocked,
 )
@@ -100,21 +102,28 @@ def test_repr_with_nothing_unused() -> None:
     )
 
 
-def test_repr_lists_unused_schemas_with_suggestions() -> None:
+def test_repr_lists_ignored_types() -> None:
+    # Types for columns the rows lack are ignored, and the printed plan lists
+    # them per mock, where a misspelling can be seen.
     plan = analyze(
-        "SELECT * FROM orders",
-        {"orders": [{"id": 1}]},
+        "SELECT * FROM orders, Customers",
+        {
+            "orders": mock_table(
+                [{"id": 1}],
+                types={"id": QueryTestType.INT, "zz": "INT", "amout": "INT"},
+            ),
+            "Customers": mock_table([{"id": 1}], types={"id": "INT", "email": "TEXT"}),
+        },
         "postgres",
-        schemas={"ordrs": {"id": QueryTestType.INT}, "zz": {"id": QueryTestType.INT}},
     )
 
     assert repr(plan) == (
         "<RewritePlan> source dialect: postgres\n"
         "  unused mocks: (none)\n"
-        "! unused schemas: ordrs, zz\n"
-        "  These `schemas` keys matched no mock, so they do nothing.\n"
-        "  `ordrs` (did you mean `orders`?)\n"
-        "  mocked:       orders\n"
+        "  ignored types: `types` names that match no column of the mock's rows\n"
+        "    customers: email\n"
+        "    orders: zz, amout\n"
+        "  mocked:       customers, orders\n"
         "  passthrough:  (none)\n"
         "  CTEs:         (none)"
     )
@@ -151,17 +160,59 @@ def test_strict_error_without_a_suggestion() -> None:
     assert excinfo.value.unused == ("yyy", "zzz")
 
 
-def test_unused_schema_error_suggests_the_mock() -> None:
-    with pytest.raises(UnusedSchemaError) as excinfo:
+def test_a_misspelled_types_column_is_suggested_in_missing_schema_error() -> None:
+    # A misspelling in `types` is ignored, so the all-NULL column it was
+    # meant for has no type; the error that follows names the near miss.
+    with pytest.raises(MissingSchemaError) as excinfo:
         render_mocked(
             "SELECT * FROM orders",
-            {"orders": [{"id": 1}]},
+            {
+                "orders": mock_table(
+                    [{"id": 1, "shipped_at": None}],
+                    types={"id": "INT", "shiped_at": "TIMESTAMP"},
+                )
+            },
             "postgres",
-            schemas={"ordrs": {"id": QueryTestType.INT}},
         )
 
-    assert "`ordrs` (did you mean `orders`?)" in str(excinfo.value)
-    assert excinfo.value.unused == ("ordrs",)
+    assert str(excinfo.value) == (
+        "mock table 'orders' column 'shipped_at' is all NULL, so querytest "
+        "cannot tell its type. Give it one in the mock's `types` (added to any "
+        "it already has), for example "
+        "`{'orders': mock_table(rows, types={'shipped_at': '<TYPE>'})}`. "
+        "`types` has `shiped_at`, which matches no column of the rows; is it "
+        "this column, misspelled?"
+    )
+
+
+def test_a_near_miss_alone_is_not_an_error() -> None:
+    # A table may have both `start_at` and `started_at`; a mock with one of
+    # them, given the table's types, raises nothing and warns nothing.
+    plan = analyze(
+        "SELECT * FROM jobs",
+        {
+            "jobs": mock_table(
+                [{"start_at": None}],
+                types={"start_at": "TIMESTAMP", "started_at": "TIMESTAMP"},
+            )
+        },
+        "postgres",
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert "CAST(NULL AS TIMESTAMP) AS start_at" in plan.to_sql()
+    assert dict(plan.ignored_types) == {"jobs": ("started_at",)}
+
+
+def test_no_suggestion_without_a_near_miss() -> None:
+    with pytest.raises(MissingSchemaError) as excinfo:
+        render_mocked(
+            "SELECT * FROM orders",
+            {"orders": mock_table([{"id": 1, "note": None}], types={"id": "INT"})},
+            "postgres",
+        )
+
+    assert "`types` has" not in str(excinfo.value)
 
 
 # --- No connection: every table must be mocked -----------------------------------

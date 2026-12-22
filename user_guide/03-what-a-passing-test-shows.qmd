@@ -60,6 +60,13 @@ your application relies on getting a `Decimal`, a test on DuckDB doesn't show
 that it does. The same goes for a `DATE` that one engine returns as a
 `TIMESTAMP`.
 
+`assert_query_result` lets two floats differ by a small relative tolerance,
+even when both are whole numbers, so a `DOUBLE` column of IDs passes on a
+nearby ID: `3000000040.0` for `3000000000.0`. An integer never matches a
+different whole number, so keep ID columns integers. A pandas mock makes a
+column of integers with a missing value floats unless its dtype is `Int64`;
+see [DataFrames](testing-with-pytest.qmd#dataframes).
+
 ## Session settings
 
 Some answers depend on the session, not on the SQL:
@@ -77,10 +84,13 @@ Some answers depend on the session, not on the SQL:
 
 A mock's columns are the columns of its table, as far as the test knows. A
 column renamed or dropped in production doesn't fail a test whose mock still
-has it, and a column whose type you didn't pin in `schemas` takes the type of
-its Python values: a `Decimal("19.99")` column is `DECIMAL(4, 2)`, whatever the
-real table's precision. Keep the schemas next to the tests close to
-the real tables.
+has it, and a column whose type you didn't give in its mock's `types` takes
+the type of its Python values: a `Decimal("19.99")` column is `DECIMAL(4, 2)`,
+whatever the real table's precision. Keep the column types the tests use close
+to the real tables: one dict of them, copied from the database and looked up
+per mock as in [Testing with pytest](testing-with-pytest.qmd#column-types),
+is one place to update. Its entries for columns a mock's rows leave out are
+ignored, so it doesn't make the mocks describe the whole table.
 
 ## A test only exposes the bug its rows contain
 

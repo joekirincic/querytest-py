@@ -7,6 +7,233 @@ break).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+### Breaking
+
+- **The `schemas` argument is removed** from `run_mocked`, `render_mocked`,
+  `analyze` and `assert_query_result`. Column types now go with the mock they
+  describe, through `mock_table` (below). There is no compatibility form:
+  passing `schemas` at all, even `schemas=None`, by keyword or as `analyze`'s
+  fourth argument, raises `InvalidArgumentError` (also a `TypeError`, as an
+  unknown argument was) saying what to write, with `argument="schemas"`.
+  (#109) To migrate, import `mock_table` from `querytest`, then:
+  - For each table with a `schemas` entry, wrap its mock: write
+    `mocks={"orders": mock_table(rows, types={"amount": "DECIMAL(12, 2)"})}`
+    where you wrote `mocks={"orders": rows}, schemas={"orders": {"amount":
+    "DECIMAL(12, 2)"}}`. With several tables, wrap each mock that had an
+    entry and leave the others as they are.
+  - An empty mock with its columns in `schemas` becomes
+    `mock_table([], types={...})`.
+  - One dict of types for many tables, passed whole as `schemas` (with
+    `strict=False` so that unmocked tables didn't raise): look each mock up
+    in it, `mock_table(rows, types=registry["orders"])`. Its entries for
+    columns the rows lack are ignored. Drop `strict=False` if it was there
+    only for the dict: `strict` now governs mocks only.
+  - `analyze(sql, mocks, dialect, schemas)` becomes `analyze(sql, mocks,
+    dialect)`; `render_mocked` and `assert_query_result` change as
+    `run_mocked` does. A wrapper that forwards `schemas=None` must stop
+    passing it.
+- **`UnusedSchemaError` and `RewritePlan.unused_schemas` are removed.** Types
+  can no longer name a table with no mock, so there is nothing for them to
+  report. Delete an `except UnusedSchemaError` (importing it is now an
+  `ImportError`) and checks of `plan.unused_schemas`; a misspelled table
+  name in a registry lookup is the registry's own `KeyError`. For `types`
+  names that matched no column, read `plan.ignored_types` (below). (#109)
+- **A type for a column the rows lack is ignored**, where `schemas` raised
+  `MockShapeError` for it. `MockShapeError` is raised instead when `types`
+  names none of the rows' columns, and its `table` and `columns` then name
+  the mock and those `types` names. (#109)
+- **Messages that showed a `schemas={...}` to paste show the `mock_table`
+  form**: `AmbiguousTypeError` prints
+  `mocks={'orders': mock_table(rows, types={'id': '<TYPE>'})}`, and
+  `MissingSchemaError` for an all-`NULL` column or an empty mock does the
+  same. `SchemaTypeError.key` is the mock key when `analyze` raises it, and
+  None when `mock_table` does. (#109)
+- **`run_mocked` and `assert_query_result` return `Rows`, not a plain
+  `list`.** `Rows` (below) is a subclass of `list[dict[str, Any]]` that
+  compares equal to a list of the same dicts, so indexing, iterating, `len`,
+  `==` against a list, `json.dumps`, pandas' and polars' own constructors and
+  annotations of `list[dict[str, Any]]` keep working. Code that checks or
+  serialises the exact type does not:
+  - `type(rows) is list` is `False`.
+  - `yaml.safe_dump(rows)` raises `RepresenterError`, and so does
+    pytest-regressions' `data_regression.check(rows)`, which uses it.
+  - A syrupy snapshot of the result is written `Rows([...])`, so a snapshot
+    stored as `list([...])` no longer matches.
+  - DeepDiff reports a `type_changes` difference between the result and a
+    plain list of the same rows.
+  - mypy reports `Incompatible types in assignment` when the variable that
+    held the result is reassigned a list, as in `rows = [r for r in rows if
+    ...]`, since its inferred type is `Rows`; a type checker's
+    `assert_type(rows, list[dict[str, Any]])` fails too.
+  - unittest's `assertEqual(rows, [...])` no longer shows its element-by-
+    element list diff, only the two reprs (`assertListEqual` still does).
+
+  To migrate, convert the result where the exact type matters:
+  `rows = list(run_mocked(...))`. (#110)
+- **In `assert_query_result`, an integer or decimal never matches a
+  different whole number.** An integer or decimal compared with a float
+  within the float tolerance (a relative 1.5e-8), so a result of
+  `3000000040`, or a `DECIMAL` `3000000040`, matched an expected
+  `3000000000.0`: the float a pandas integer column holds once it has a
+  missing value, so a pandas `expected` let wrong IDs pass. Now a float
+  against an integer or decimal is compared exactly when both are whole
+  numbers (`2` still equals `2.0`, and `Decimal("5.00")` equals `5.0`) or the
+  float is `NaN` or infinite, and within the tolerance otherwise, so float
+  rounding (`7.000000000000001` for `7`) still matches. Integers and decimals
+  with each other, and floats with floats, compare as before, so two whole
+  floats still match within the tolerance: keep ID columns integers. Tests
+  that passed in 0.3.0 and now fail are those that compared a whole number
+  with a different whole float within the tolerance, which takes magnitudes
+  above about 67 million (2**26): an ID or total off by a little, or an
+  integer beyond 2**53 against the float nearest it (`9007199254740993`
+  against `9007199254740992.0`); and a decimal beyond the range of a float
+  against `inf`. Each was a pass on a different value. (#110)
+- **A query that returns two columns of the same name raises
+  `InvalidArgumentError`** (`argument="sql"`) from `run_mocked` and
+  `assert_query_result`, on any connection, naming the repeated names. Each
+  row is a dict, which held only the last of the values, so `SELECT * FROM
+  orders o JOIN users u ON o.user_id = u.id` returned one `id` (the user's),
+  and `SELECT a AS x, b AS x` returned `[{"x": b}]`, which an `expected` of
+  that one column passed. Give each column its own name with `AS`. (#110)
+
+### Changed
+
+- **A failing `assert_query_result` shows the query, not the mock rows.**
+  In the rewritten SQL that ends the message, each mock CTE is now one line,
+  `__qt_mock__orders AS (<6 mock rows>)`, so the 30 lines go to the query's
+  own CTEs and final `SELECT`. The heading says the mock rows are left out.
+  The last line names the call that gives the full SQL, now even when no
+  lines were cut, and an `analyze(...).to_sql(...)` call there includes
+  `select_cte` when the test passed one. If the SQL can't be shortened this
+  way, the message shows it as before. (#75)
+- **`expected` of the wrong type raises `InvalidArgumentError`** in
+  `assert_query_result`, a `QuerytestError` with `argument="expected"`,
+  instead of a bare `TypeError`. It is also a `TypeError`, so
+  `except TypeError` still catches it. (#110)
+- **A dict of column lists gets a hint that fits.** Given as a mock or as
+  `expected`, `{"user_id": [1, 1, 2]}` was told to wrap it in a list, which
+  only led to `AmbiguousTypeError`; the message now says it needs one dict
+  per row and shows the first. (#110)
+
+### Added
+
+- **`mock_table(rows, *, types=None)` attaches column types to a mock.** It
+  takes a list of row dicts or a pandas or polars DataFrame and returns a
+  `MockTable`, an immutable value holding a copy of the rows and the types;
+  a value of `mocks` may be plain rows, a DataFrame or a `MockTable`, so
+  only the mocks that need types are wrapped. `types` maps column names to a
+  type string read in the source dialect or a `QueryTestType` member, as a
+  `schemas` entry did. Both names are exported. (#109)
+  - The rows decide which columns a mock has. Entries of `types` for other
+    columns are ignored, so the types of a whole table can be passed for a
+    mock with a few of its columns; a mock with no rows takes every column
+    of `types`.
+  - A `types` name types the column the query would resolve it to, as the
+    source dialect folds column names: on Snowflake `AMOUNT` types `amount`,
+    and on MySQL, Doris, StarRocks and SingleStore any case does. A name in
+    double quotes is a quoted name, and a name as `information_schema`
+    lists it also types the column whose exact name it is (on Postgres,
+    `createdAt` types the row key `'"createdAt"'`). With no rows, names are
+    used as written. Two names raise `InvalidSchemasError` only when just
+    one of them could apply. The Notes of `mock_table`'s reference give the
+    full rule.
+  - `RewritePlan.ignored_types` lists, per mock, the `types` names that
+    matched no column, and the printed plan shows them. An all-`NULL`
+    column's `MissingSchemaError` suggests an ignored name a few edits away.
+  - Only the entries that apply are read as types, so an ignored entry may
+    hold a type querytest can't read, such as a Postgres enum. One that
+    applies raises `SchemaTypeError` from `analyze`, naming the mock key; a
+    value that is neither a string nor a `QueryTestType` member raises it
+    from `mock_table`.
+  - A `MockTable` holds a copy of its rows, lists and dicts in cells
+    included, and two are equal only with their columns in the same order.
+- **pandas and polars DataFrames are accepted as mocks and as `expected`**,
+  wherever a list of row dicts is. querytest recognises a DataFrame by its
+  class's module and converts it with `to_dict("records")` or `to_dicts()`,
+  so it never imports pandas, polars or numpy and depends on neither. In a
+  pandas DataFrame, `NaN`, `NaT` and `pd.NA` are `NULL` (so `NaN` in a pandas
+  `expected` matches a `NULL` in the result), numpy values are their Python
+  equivalents, and `Timestamp` and `Timedelta` are `datetime` and
+  `timedelta`. In a polars DataFrame `null` is `NULL` and a float `NaN` stays
+  `NaN`. A timestamp's nanoseconds are cut to microseconds, as a `datetime`
+  holds no more. The index is not part of the rows. A pandas DataFrame whose
+  column names repeat raises `MockShapeError`, where `to_dict` would drop
+  columns. Column types come from the values, not the dtypes: an empty
+  DataFrame mock needs `mock_table` types, as an empty list does, and a
+  pandas integer column with a missing value is a `DOUBLE` unless its dtype
+  is the nullable `Int64`. An `expected` DataFrame or `Rows` with no rows
+  still has column names, and they must match the query's; `expected=[]`
+  checks only that there are no rows, and a failing `expected` with no
+  columns, such as `pd.DataFrame()`, says so. Supported: pandas 2.1 or
+  later, numpy 1.26 or later, polars 1.22 or later (before 1.22,
+  `to_polars()` drops a time zone; before 1.2, polars reads a `NULL` struct
+  as a struct of `NULL`s). CI runs the tests on those versions and on the
+  latest. (#110)
+- **`Rows`, the result of `run_mocked` and `assert_query_result`**: a `list`
+  of row dicts that compares equal to a plain list and also has:
+  - `columns`, the column names, also when there are no rows, on any
+    DB-API connection;
+  - slices that keep the columns (an index still gives a `dict`), and
+    `copy()`, `copy.copy` and pickling that keep them too;
+  - `to_pandas(dtypes=None)` and `to_polars(dtypes=None)`, which import their
+    library only when called. `dtypes` maps columns to the library's own
+    types, for columns with no values to infer one from (an empty result, an
+    all-`NULL` column); a name that is not a column raises
+    `InvalidArgumentError` suggesting the one probably meant. `DECIMAL`
+    values stay exact `Decimal` objects in pandas and are a `Decimal` column
+    in polars.
+  - in `to_pandas`, integers that stay exact: each column is built from the
+    values with its `dtypes` entry, so `dtypes={"id": "Int64"}` keeps every
+    integer, and with no entry an integer column with a `NULL` is pandas'
+    nullable `Int64` (`UInt64` beyond it, Python ints in an `object` column
+    beyond that) rather than `float64`, which would round integers beyond
+    2**53. When pandas can't build a column with its `dtypes` entry,
+    `InvalidArgumentError` names the column; for a `NULL` under a type with
+    no missing value (`"int64"`) it says to use the nullable form
+    (`"Int64"`). `"bool"` does not raise: pandas makes a `NULL` `False`, so
+    use `"boolean"`. A time-zone type for a naive `TIMESTAMP` reads its
+    values as wall-clock times in that zone in pandas, and as UTC in
+    polars.
+  - `InvalidArgumentError` from both conversions, naming the row and the
+    keys that differ, for a row whose keys are not `columns` (a row edited
+    or added by hand), where pandas and polars would drop or blank its
+    values.
+
+  Operations that build a new list (`rows + other`, `sorted(rows)`, a list
+  comprehension) return a plain `list`, as for any `list` subclass. (#110)
+- **For the R package only, not user API: `querytest.mocks.link_types`**,
+  which says which `types` name types which column of a mock, by
+  `mock_table`'s rule, without reading any type. It is not exported from
+  `querytest`. To see which `types` names were ignored, read
+  `plan.ignored_types` (above).
+  `docs/adr/0012-link-types-is-a-contract-with-the-r-bridge.md` records what
+  the R package may rely on in it and in the existing
+  `querytest.matching.normalize_column`.
+
+### Fixed
+
+- **numpy and pandas values in a list of row dicts are read as Python
+  values**, in a mock and in `expected`: a numpy scalar is its Python
+  equivalent (on numpy 1.x too, whose bool scalar class has another name),
+  `NaT` and `pd.NA` are `NULL`, and a `Timestamp` or `Timedelta`
+  is a `datetime` or `timedelta`. Before, `pd.NaT` in a mock raised a bare
+  `ValueError` and `np.int64(3)` needed a `schemas` entry. In `expected`,
+  `np.int64(3)`, a `Timestamp` and `NaT` never matched the query's `3`,
+  `datetime` and `NULL`. A value with no exact Python equivalent (a
+  timestamp with nanoseconds, a `datetime64` in months, a structured numpy
+  scalar) is kept, and a type given for its column with `mock_table`
+  (#109) writes it as its own text, as a `schemas` entry did. A float `NaN`
+  stays `NaN`, not `NULL`, as in a polars DataFrame: rows from
+  `df.to_dict("records")` keep the `NaN` pandas uses for a missing value, so
+  pass the DataFrame itself, or write `None`. The rows of a `mock_table` are
+  read the same way, a DataFrame's by a DataFrame's rules. (#91)
+- **A numpy array in a cell raises `UnsupportedColumnError`**, naming the
+  table, row and column, in a list of rows or a DataFrame, in a
+  `mock_table` too (in `expected`, `InvalidArgumentError`). Under a
+  `schemas` entry it was written as its text, `'[1 2]'`. (#91)
+
 ## [0.3.0] - 2026-12-19
 
 ### Breaking

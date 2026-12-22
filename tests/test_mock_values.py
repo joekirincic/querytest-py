@@ -1,4 +1,4 @@
-"""Mock values and column names: types inferred without a schema (#41),
+"""Mock values and column names: types inferred without `types` (#41),
 NULL inside nested values (#34), and quoted column keys (#12)."""
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from decimal import Decimal
 
 import pytest
 
-from querytest import AmbiguousTypeError, render_mocked, run_mocked
+from querytest import AmbiguousTypeError, mock_table, render_mocked, run_mocked
 
 UTC = dt.timezone.utc
 
@@ -73,17 +73,16 @@ def test_integers_strings_and_bools_stay_bare_literals() -> None:
     assert "SELECT 1 AS a, 'x' AS b, TRUE AS c" in sql
 
 
-def test_a_schema_entry_wins_over_inference() -> None:
+def test_a_given_type_wins_over_inference() -> None:
     sql = render_mocked(
         "SELECT x FROM t",
-        {"t": [{"x": dt.date(2024, 3, 9)}]},
+        {"t": mock_table([{"x": dt.date(2024, 3, 9)}], types={"x": "TIMESTAMP"})},
         "duckdb",
-        schemas={"t": {"x": "TIMESTAMP"}},
     )
     assert "CAST('2024-03-09' AS TIMESTAMP)" in sql
 
 
-def test_every_column_that_needs_a_schema_is_named_at_once() -> None:
+def test_every_column_that_needs_a_type_is_named_at_once() -> None:
     mocks = {
         "orders": [{"id": uuid.UUID(int=1), "meta": {"a": 1}, "ok": 1}],
         "events": [
@@ -94,18 +93,18 @@ def test_every_column_that_needs_a_schema_is_named_at_once() -> None:
     with pytest.raises(AmbiguousTypeError) as excinfo:
         render_mocked("SELECT * FROM orders, events", mocks, "duckdb")
     message = str(excinfo.value)
-    assert message.startswith(
-        "3 mock columns cannot be rendered without a schema entry"
-    )
+    assert message.startswith("3 mock columns cannot be rendered without a type")
     for where in (
         "'orders' column 'id'",
         "'orders' column 'meta'",
         "'events' column 'when'",
     ):
         assert f"mock table {where}" in message
-    assert (
-        "schemas={'orders': {'id': '<TYPE>', 'meta': '<TYPE>'}, "
-        "'events': {'when': '<TYPE>'}}" in message
+    assert message.endswith(
+        "Give each a type in its mock's `types` (added to any it already has), "
+        "for example:\n"
+        "  mocks={'orders': mock_table(rows, types={'id': '<TYPE>', 'meta': "
+        "'<TYPE>'}), 'events': mock_table(rows, types={'when': '<TYPE>'})}"
     )
 
 
@@ -126,9 +125,8 @@ def test_a_large_mock_is_inferred_the_same_way() -> None:
 def test_none_in_an_array_is_null() -> None:
     rows = run_mocked(
         "SELECT tags FROM t",
-        {"t": [{"tags": ["a", None]}]},
+        {"t": mock_table([{"tags": ["a", None]}], types={"tags": "ARRAY<STRING>"})},
         "bigquery",
-        schemas={"t": {"tags": "ARRAY<STRING>"}},
     )
     assert rows == [{"tags": ["a", None]}]
 
@@ -147,9 +145,8 @@ def test_none_in_a_struct_field_is_null(n: int) -> None:
     rows = run_mocked(
         "SELECT p.key, p.value.int_value AS i, p.value.string_value AS s "
         "FROM e, UNNEST(event_params) AS p",
-        {"e": [row] * n},
+        {"e": mock_table([row] * n, types={"event_params": GA4})},
         "bigquery",
-        schemas={"e": {"event_params": GA4}},
     )
     assert rows[:2] == [
         {"key": "page", "i": None, "s": "/home"},
@@ -160,9 +157,8 @@ def test_none_in_a_struct_field_is_null(n: int) -> None:
 def test_a_nested_value_is_a_typed_literal_for_bigquery() -> None:
     sql = render_mocked(
         "SELECT tags FROM t",
-        {"t": [{"tags": ["a", None]}]},
+        {"t": mock_table([{"tags": ["a", None]}], types={"tags": "ARRAY<STRING>"})},
         "bigquery",
-        schemas={"t": {"tags": "ARRAY<STRING>"}},
     )
     assert "ARRAY<STRING>['a', NULL]" in sql
     assert "'None'" not in sql
@@ -192,12 +188,11 @@ def test_a_doubled_quote_in_a_quoted_key_is_one_quote() -> None:
     assert '1 AS "a""b"' in sql
 
 
-def test_a_quoted_column_key_takes_a_schema_entry_as_written() -> None:
+def test_a_quoted_column_key_takes_a_type_as_written() -> None:
     rows = run_mocked(
         'SELECT "OrderId" FROM t',
-        {"t": [{'"OrderId"': "7"}]},
+        {"t": mock_table([{'"OrderId"': "7"}], types={'"OrderId"': "INT"})},
         "duckdb",
-        schemas={"t": {'"OrderId"': "INT"}},
     )
     assert rows == [{"OrderId": 7}]
 
@@ -208,9 +203,12 @@ def test_a_percent_inside_a_nested_value_is_escaped_for_a_pyformat_driver() -> N
     connection = _RecordingConnection()
     run_mocked(
         "SELECT tags FROM t WHERE id = %(i)s",
-        {"t": [{"id": 1, "tags": ["50% off", None]}]},
+        {
+            "t": mock_table(
+                [{"id": 1, "tags": ["50% off", None]}], types={"tags": "TEXT[]"}
+            )
+        },
         "postgres",
-        schemas={"t": {"tags": "TEXT[]"}},
         params={"i": 1},
         connection=connection,
     )
