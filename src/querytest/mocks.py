@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.dialects.dialect import Dialect
 
 from ._validate import read_rows
 from .errors import (
@@ -355,34 +356,133 @@ def match_types(
     """Match a mock's `types` (checked by `mock_table`) to the columns of its
     rows, and parse the entries that apply.
 
-    The rows decide the columns. A `types` name applies to a row column, in
-    this order of preference:
-
-    1. the row column written the same way;
-    2. the row column the name resolves to in `dialect`, read as the query
-       would read it bare (`normalize_column`);
-    3. the row column whose resolved name is the name read as a quoted
-       identifier (`normalize_quoted_column`): the exact column name, as
-       ``information_schema`` lists it, so a registry entry ``createdAt``
-       types the row key ``'"createdAt"'`` on Postgres.
-
-    Each name applies to at most one column and each column takes at most one
-    name, taken in that order, the earlier `types` names and row columns
-    first; a name that applies to none is ignored. Every link is one the
-    query could make: the name, read bare or quoted, resolves to that column.
-
-    With no rows, every `types` name is a column. Only the entries that apply
-    are parsed, so a type querytest can't read (a Postgres enum, say) does no
-    harm in an ignored entry.
-
-    Two names raise `InvalidSchemasError` when only one of them could apply:
-    with rows, a name that lost its column to another name that reads the
-    same bare and quoted (``x`` and ``X`` on DuckDB); with no rows, two names
-    that read the same bare, since both would be emitted as that column.
+    The rows decide the columns: those of the first row, or, with no rows,
+    every `types` name. Which name types which column is `link_types`'s
+    rule, which raises `InvalidSchemasError` for two names of which only one
+    could apply. Only the entries that apply are then parsed, in the order of
+    the result, so a type querytest can't read (a Postgres enum, say) does
+    no harm in an ignored entry.
     """
-    bare = {name: normalize_column(name, dialect) for name in types}
-    quoted = {name: normalize_quoted_column(name, dialect) for name in types}
-    if not rows:
+    empty = not rows
+    links = link_types(label, None if empty else list(rows[0]), list(types), dialect)
+    return MockTypes(
+        {
+            column: _parse_type(label, name, types[name], dialect, empty=empty)
+            for column, name in links.columns.items()
+        },
+        links.ignored,
+    )
+
+
+class TypeLinks(NamedTuple):
+    """Which `types` name types which column of a mock (`link_types`)."""
+
+    columns: dict[str, str]
+    """Each column a name types, mapped to that name, in the order of the
+    mock's columns; for a mock whose columns come from the names, each name
+    mapped to itself, in the order given."""
+
+    ignored: tuple[str, ...]
+    """The names that type no column, in the order given."""
+
+
+def link_types(
+    label: str,
+    columns: Sequence[str] | None,
+    names: Sequence[str],
+    dialect: str,
+) -> TypeLinks:
+    """Link a mock's `types` names to its columns, with no types involved.
+
+    Not part of querytest's user API: a contract with the R package's bridge
+    (``docs/adr/0012-link-types-is-a-contract-with-the-r-bridge.md``), which
+    checks the types itself and needs only the links. Its name, module,
+    signature, result and errors change only as that ADR allows. It is the
+    rule `mock_table`'s Notes describe; `match_types` calls it and then parses
+    the entries it links.
+
+    A name types a column, in this order of preference:
+
+    1. the column written the same way;
+    2. the column the name resolves to in `dialect`, read as the query would
+       read it bare (`normalize_column`);
+    3. the column whose resolved name is the name read as a quoted
+       identifier (`normalize_quoted_column`): the exact column name, as
+       ``information_schema`` lists it, so ``createdAt`` types the column
+       ``'"createdAt"'`` on Postgres.
+
+    Each name types at most one column and each column takes at most one
+    name. Every name is tried by 1 before any is tried by 2, and so on, the
+    earlier names and columns first; a name that types none is ignored. Every
+    link is one the query could make: the name, read bare or quoted, resolves
+    to that column.
+
+    Parameters
+    ----------
+    label
+        The mock's key as written, for error messages.
+    columns
+        The mock's column names, in order, or None when its columns are
+        `names`: a mock with no rows, unless the caller knows its columns, as
+        R does for a data frame with no rows. An empty sequence is a mock
+        with rows but no columns: every name is ignored.
+    names
+        The `types` names, in order.
+    dialect
+        The source dialect: a dialect name, with settings after a comma or
+        not, or a sqlglot `Dialect`. It must be given: `querytest.options` is
+        not read here.
+
+    Returns
+    -------
+    TypeLinks
+        `columns` maps each column a name types to that name, in column
+        order; with `columns` None, each name to itself, in order. `ignored`
+        holds the names that type no column, in order; with `columns` None,
+        none.
+
+    Raises
+    ------
+    InvalidSchemasError
+        For two names of which only one could apply: with columns, a name
+        that lost its column to another that reads the same bare and quoted
+        (``x`` and ``X`` on DuckDB); with `columns` None, two names that read
+        the same bare, since both would be emitted as that column.
+    TypeError
+        If `label` isn't a string, or `columns` (unless None) or `names`
+        isn't a sequence of strings, such as a list. A lone string is
+        refused rather than read as its characters (reticulate sends a
+        length-1 R vector as one).
+    ValueError
+        If a column or name is empty, or appears twice: a mock's columns and
+        its `types` names are each distinct. Also if `dialect` is None or
+        blank, or sqlglot doesn't know its name or settings.
+        `InvalidSchemasError` is a `ValueError` too, so catch it, or
+        `QuerytestError`, first to tell the two apart.
+
+    Examples
+    --------
+    >>> from querytest.mocks import link_types
+    >>> links = link_types(
+    ...     "orders",
+    ...     ["amount", '"createdAt"'],
+    ...     ["AMOUNT", "createdAt", "status"],
+    ...     "postgres",
+    ... )
+    >>> links.columns
+    {'amount': 'AMOUNT', '"createdAt"': 'createdAt'}
+    >>> links.ignored
+    ('status',)
+    """
+    if not isinstance(label, str):
+        raise TypeError(f"link_types: `label` must be a string, not {label!r}.")
+    if columns is not None:
+        columns = _distinct_names(columns, "columns")
+    names = _distinct_names(names, "names")
+    _require_dialect(dialect)
+    bare = {name: normalize_column(name, dialect) for name in names}
+    quoted = {name: normalize_quoted_column(name, dialect) for name in names}
+    if columns is None:
         seen: dict[str, str] = {}
         for name, resolved in bare.items():
             if resolved in seen:
@@ -391,31 +491,25 @@ def match_types(
                     label, first, name, resolved, dialect, quoted[first] != quoted[name]
                 )
             seen[resolved] = name
-        return MockTypes(
-            {
-                name: _parse_type(label, name, value, dialect, empty=True)
-                for name, value in types.items()
-            },
-            (),
-        )
-    columns = list(rows[0])
+        return TypeLinks({name: name for name in names}, ())
     resolved_column = {column: normalize_column(column, dialect) for column in columns}
     links = (
         lambda name, column: name == column,
         lambda name, column: bare[name] == resolved_column[column],
         lambda name, column: quoted[name] == resolved_column[column],
     )
-    applied: dict[str, str] = {}  # row column -> the `types` name for it
+    applied: dict[str, str] = {}  # column -> the name that types it
+    used: set[str] = set()  # the names in `applied`
     for link in links:
-        for name in types:
-            if name in applied.values():
+        for name in names:
+            if name in used:
                 continue
             for column in columns:
                 if column not in applied and link(name, column):
                     applied[column] = name
+                    used.add(name)
                     break
-    used = set(applied.values())
-    for name in types:
+    for name in names:
         if name in used:
             continue
         for column, winner in applied.items():
@@ -423,16 +517,49 @@ def match_types(
                 bare[name] == bare[winner] and quoted[name] == quoted[winner]
             ):
                 raise _same_column(label, winner, name, bare[name], dialect, False)
-    return MockTypes(
-        {
-            column: _parse_type(
-                label, applied[column], types[applied[column]], dialect, empty=False
-            )
-            for column in columns
-            if column in applied
-        },
-        tuple(name for name in types if name not in used),
+    return TypeLinks(
+        {column: applied[column] for column in columns if column in applied},
+        tuple(name for name in names if name not in used),
     )
+
+
+def _distinct_names(value: object, argument: str) -> list[str]:
+    """`value`, an argument of `link_types`, as a list, checked to be
+    distinct non-empty strings."""
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
+        raise TypeError(
+            f"link_types: `{argument}` must be a sequence of strings, such as a "
+            f"list, not {type(value).__name__}."
+        )
+    checked: list[str] = []
+    seen: set[str] = set()
+    for name in value:
+        if not isinstance(name, str):
+            raise TypeError(
+                f"link_types: `{argument}` holds {name!r}; names must be strings."
+            )
+        if not name:
+            raise ValueError(
+                f"link_types: `{argument}` holds an empty name; names must be "
+                "non-empty strings."
+            )
+        if name in seen:
+            raise ValueError(f"link_types: `{argument}` holds {name!r} twice.")
+        seen.add(name)
+        checked.append(name)
+    return checked
+
+
+def _require_dialect(dialect: str) -> None:
+    """Raise `ValueError` unless `dialect`, an argument of `link_types`, is one
+    sqlglot knows. sqlglot reads None and a blank name as its own generic
+    dialect, whose folding is no database's, so those are refused here;
+    `analyze` never gets this far with any of them (`check_dialect`)."""
+    if not dialect or (
+        isinstance(dialect, str) and not dialect.split(",", 1)[0].strip()
+    ):
+        raise ValueError(f"link_types: `dialect` must be a dialect, not {dialect!r}.")
+    Dialect.get_or_raise(dialect)
 
 
 def _same_column(

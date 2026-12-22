@@ -88,7 +88,10 @@ registry with distinct columns `"Bb"` and `bb`, written `{"Bb": ..., "bb":
 only when one of them can't apply: with rows, when they read the same bare and
 quoted (`x` and `X` on DuckDB); with no rows, when they read the same bare,
 since both would be emitted as that column. The row key's spelling is the
-column's name.
+column's name. The rule is `mocks.link_types`, which links names to columns
+without looking at a type; `mocks.match_types` calls it, then parses the
+entries it linked. `link_types` and `normalize_column` are a contract with the
+R bridge, not user API (`docs/adr/0012-link-types-is-a-contract-with-the-r-bridge.md`).
 
 **Mock shape** — the ordered columns and resolved types a Mock resolves to,
 after coherence checks. Columns come from the first row (or from `types`, when
@@ -182,9 +185,11 @@ results because the intended substitution never happened. Reported by
 **Normalized name** — the canonical qualified-name string used to match tables
 against mock keys, produced by `matching.normalize_table` /
 `normalize_key` (public as `querytest.normalize_key`, for wrappers that need
-to match keys as querytest does). Folds case per dialect (e.g. Postgres lowercases unquoted
-identifiers) and joins catalog/db/table with dots. All four `RewritePlan`
-name sets report names in this form.
+to match keys as querytest does; column names have no public counterpart, see
+`docs/adr/0012-link-types-is-a-contract-with-the-r-bridge.md`). Folds case
+per dialect (e.g. Postgres lowercases unquoted identifiers) and joins
+catalog/db/table with dots. All four `RewritePlan` name sets report names in
+this form.
 
 **Mock key** — a key of `mocks`: exactly one table name,
 `[catalog.][schema.]table`, quoting any part that isn't a plain identifier.

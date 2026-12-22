@@ -72,6 +72,9 @@ a translation gap for a type on a table the test never mocked.
   they read the same bare and quoted (`x` and `X` on DuckDB), not when they
   name different columns quoted (`"Bb"` and `bb` on Postgres); with no rows,
   when they read the same bare, since both would be emitted as that column.
+  (Amended: the rule is `mocks.link_types`, which links names to columns
+  with no types involved; `match_types` calls it, and the R bridge is to
+  call it too. ADR 0012 records it as a contract with the bridge.)
 - **Only the entries that apply are read as types.** Matching comes first,
   and then only the matched entries are parsed (all of them for a mock with
   no rows). A registry entry may name a column whose type querytest can't
