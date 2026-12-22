@@ -7,6 +7,8 @@ break).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
 ### Breaking
 
 - **The `schemas` argument is removed** from `run_mocked`, `render_mocked`,
