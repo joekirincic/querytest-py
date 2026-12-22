@@ -200,9 +200,10 @@ unknown one raises its `ValueError`.
 `tests/test_link_types.py` pins the signatures, the field names, the error
 classes, the examples of the rule, of the errors and of `normalize_column`
 above, that neither function is exported, and that `match_types` goes through
-`link_types`. A change that would break R fails there first. Two kinds of change that are allowed fail there too, and have to
-edit the tests: an addition, since the signatures and fields are pinned
-exactly (check it against the list above), and new wording for a message.
+`link_types`. A change that would break R fails there first. Two kinds of
+change that are allowed fail there too, and have to edit the tests: an
+addition, since the signatures and fields are pinned exactly (check it against
+the list above), and new wording for a message.
 
 ### What this leaves out
 
