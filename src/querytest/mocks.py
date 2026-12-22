@@ -379,8 +379,8 @@ class TypeLinks(NamedTuple):
 
     columns: dict[str, str]
     """Each column a name types, mapped to that name, in the order of the
-    mock's columns; with no rows, each name mapped to itself, in the order
-    given."""
+    mock's columns; for a mock whose columns come from the names, each name
+    mapped to itself, in the order given."""
 
     ignored: tuple[str, ...]
     """The names that type no column, in the order given."""
@@ -397,9 +397,9 @@ def link_types(
     Not part of querytest's user API: a contract with the R package's bridge
     (``docs/adr/0012-link-types-is-a-contract-with-the-r-bridge.md``), which
     checks the types itself and needs only the links. Its name, module,
-    signature, return shape and errors change only with that ADR. It is
-    `match_types`' rule, the one `mock_table`'s Notes describe; `match_types`
-    calls it and then parses the entries it links.
+    signature, result and errors change only as that ADR allows. It is the
+    rule `mock_table`'s Notes describe; `match_types` calls it and then parses
+    the entries it links.
 
     A name types a column, in this order of preference:
 
@@ -412,24 +412,26 @@ def link_types(
        ``'"createdAt"'`` on Postgres.
 
     Each name types at most one column and each column takes at most one
-    name, taken in that order, the earlier names and columns first; a name
-    that types none is ignored. Every link is one the query could make: the
-    name, read bare or quoted, resolves to that column.
+    name. Every name is tried by 1 before any is tried by 2, and so on, the
+    earlier names and columns first; a name that types none is ignored. Every
+    link is one the query could make: the name, read bare or quoted, resolves
+    to that column.
 
     Parameters
     ----------
     label
         The mock's key as written, for error messages.
     columns
-        The mock's column names, in order; None for a mock with no rows,
-        whose columns are `names`. An empty sequence is a mock with rows but
-        no columns: every name is ignored.
+        The mock's column names, in order, or None when its columns are
+        `names`: a mock with no rows, unless the caller knows its columns, as
+        R does for a data frame with no rows. An empty sequence is a mock
+        with rows but no columns: every name is ignored.
     names
         The `types` names, in order.
     dialect
-        The source dialect as `analyze` uses it once its option is applied:
-        a dialect name, with settings after a comma or not, or a sqlglot
-        `Dialect`. It must be given: `querytest.options` is not read here.
+        The source dialect: a dialect name, with settings after a comma or
+        not, or a sqlglot `Dialect`. It must be given: `querytest.options` is
+        not read here.
 
     Returns
     -------
@@ -445,8 +447,7 @@ def link_types(
         For two names of which only one could apply: with columns, a name
         that lost its column to another that reads the same bare and quoted
         (``x`` and ``X`` on DuckDB); with `columns` None, two names that read
-        the same bare, since both would be emitted as that column. The
-        message is `match_types`'.
+        the same bare, since both would be emitted as that column.
     TypeError
         If `label` isn't a string, or `columns` (unless None) or `names`
         isn't a sequence of strings, such as a list. A lone string is
@@ -454,10 +455,24 @@ def link_types(
         length-1 R vector as one).
     ValueError
         If a column or name is empty, or appears twice: a mock's columns and
-        its `types` names are each distinct. Also if `dialect` is None,
-        blank or not one sqlglot knows. `InvalidSchemasError` is a
-        `ValueError` too, so catch it, or `QuerytestError`, first to tell the
-        two apart.
+        its `types` names are each distinct. Also if `dialect` is None or
+        blank, or sqlglot doesn't know its name or settings.
+        `InvalidSchemasError` is a `ValueError` too, so catch it, or
+        `QuerytestError`, first to tell the two apart.
+
+    Examples
+    --------
+    >>> from querytest.mocks import link_types
+    >>> links = link_types(
+    ...     "orders",
+    ...     ["amount", '"createdAt"'],
+    ...     ["AMOUNT", "createdAt", "status"],
+    ...     "postgres",
+    ... )
+    >>> links.columns
+    {'amount': 'AMOUNT', '"createdAt"': 'createdAt'}
+    >>> links.ignored
+    ('status',)
     """
     if not isinstance(label, str):
         raise TypeError(f"link_types: `label` must be a string, not {label!r}.")

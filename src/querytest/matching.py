@@ -63,11 +63,11 @@ def normalize_column(name: str, dialect: str) -> str:
     """The name the mock column `name` resolves to in `dialect`: folded as the
     dialect folds a column name, honoring quoting where the dialect does.
 
-    A column of a mock's `types` matches a column of its rows when the two
-    give the same name, which is when the query would resolve both names to
-    the same column: on Postgres `Amount` and `amount` match, on Snowflake
-    `AMOUNT` and `amount`; a quoted `'"Amount"'` matches only `Amount` on
-    either, but matches `amount` on DuckDB, which folds quoted names too.
+    Two names that give the same name are ones the query would resolve to the
+    same column: on Postgres `Amount` and `amount`, on Snowflake `AMOUNT` and
+    `amount`. A quoted `'"Amount"'` is another column on either, but the same
+    one on DuckDB, which folds quoted names too. It is the second of the three
+    ways a `types` name matches a row's column (`mocks.link_types`).
 
     This is `normalize_key`'s folding, from sqlglot, with one exception: the
     MySQL family (MySQL, Doris, StarRocks, SingleStore). sqlglot treats its
@@ -79,7 +79,7 @@ def normalize_column(name: str, dialect: str) -> str:
     user API: its name, module, signature and result change only as
     ``docs/adr/0012-link-types-is-a-contract-with-the-r-bridge.md`` allows.
     `dialect` is not checked: sqlglot reads None or a blank name as its own
-    generic dialect.
+    generic dialect, and raises `ValueError` for one it doesn't know.
     """
     ident = mock_column_identifier(name)
     if _case_insensitive_columns(dialect):
