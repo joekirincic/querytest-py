@@ -12,7 +12,7 @@ from sqlglot import exp
 
 import querytest
 import querytest.types
-from querytest import QueryTestType, run_mocked
+from querytest import QueryTestType, mock_table, run_mocked
 
 
 def test_package_is_marked_typed() -> None:
@@ -54,7 +54,19 @@ def test_read_only_mappings_are_accepted() -> None:
         "SELECT a FROM t",
         MappingProxyType({"t": (MappingProxyType({"a": 1}),)}),
         "duckdb",
-        schemas=MappingProxyType({"t": MappingProxyType({"a": "BIGINT"})}),
+    )
+    assert rows == [{"a": 1}]
+    rows = run_mocked(
+        "SELECT a FROM t",
+        MappingProxyType(
+            {
+                "t": mock_table(
+                    (MappingProxyType({"a": 1}),),
+                    types=MappingProxyType({"a": "BIGINT"}),
+                )
+            }
+        ),
+        "duckdb",
     )
     assert rows == [{"a": 1}]
 

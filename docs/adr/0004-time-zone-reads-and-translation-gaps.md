@@ -34,7 +34,9 @@ target's type does not.
   in each value's own offset; DuckDB's `TIMESTAMPTZ` keeps only the instant.
   That is one gap, for the type, reported whenever the query (a `CAST` or
   typed literal) or a mock's schema uses it, whatever later reads it, and not
-  when the target type keeps an offset too.
+  when the target type keeps an offset too. (Amended for #109: a mock's
+  types are its `mock_table` `types`, and an entry ignored because the rows
+  lack its column reaches no SQL, so it is no gap; see ADR 0010.)
 
 ## Consequences
 

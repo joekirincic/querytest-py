@@ -42,9 +42,8 @@ def author(dialect: str = "postgres") -> dict[str, dict]:
             # source dialect. This is the ground-truth query for the engine.
             truth_sql = render_mocked(
                 case.sql,
-                case.mocks,
+                case.typed_mocks,
                 source_dialect=case.dialect,
-                schemas=case.schemas,
             )
             with conn.cursor() as cur:
                 cur.execute(truth_sql)  # ty: ignore[no-matching-overload]

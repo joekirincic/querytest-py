@@ -1,10 +1,7 @@
 from datetime import date
 from decimal import Decimal
 
-SCHEMAS = {
-    "shop.orders": {"created_at": "TIMESTAMPTZ", "amount": "NUMERIC(10, 2)"},
-    "shop.refunds": {"order_id": "INTEGER", "amount": "NUMERIC(10, 2)"},
-}
+from tables import typed
 
 
 def order(id, created_at, amount, status="paid"):
@@ -14,46 +11,46 @@ def order(id, created_at, amount, status="paid"):
 def test_revenue_is_net_of_refunds(check_sql):
     check_sql(
         "daily_revenue",
-        mocks={
-            "shop.orders": [
+        mocks=typed(
+            "shop.orders",
+            [
                 order(1, "2024-03-01 09:00:00+00", "20.00"),
                 order(2, "2024-03-01 17:00:00+00", "5.00"),
                 order(3, "2024-03-01 18:00:00+00", "99.00", status="pending"),
             ],
-            "shop.refunds": [
+        )
+        | typed(
+            "shop.refunds",
+            [
                 {"order_id": 1, "amount": "1.50"},
                 {"order_id": 1, "amount": "1.00"},
             ],
-        },
+        ),
         expected=[{"day": date(2024, 3, 1), "revenue": Decimal("22.50")}],
-        schemas=SCHEMAS,
     )
 
 
 def test_days_are_utc_days(check_sql):
     check_sql(
         "daily_revenue",
-        mocks={
-            "shop.orders": [order(1, "2024-03-01 23:30:00+00", "10.00")],
-            "shop.refunds": [],
-        },
+        mocks=typed("shop.orders", [order(1, "2024-03-01 23:30:00+00", "10.00")])
+        | typed("shop.refunds", []),
         expected=[{"day": date(2024, 3, 1), "revenue": Decimal("10.00")}],
-        schemas=SCHEMAS,
     )
 
 
 def test_refunds_are_summed_per_order(check_sql):
     check_sql(
         "daily_revenue",
-        mocks={
-            "shop.orders": [order(1, "2024-03-01 09:00:00+00", "20.00")],
-            "shop.refunds": [
+        mocks=typed("shop.orders", [order(1, "2024-03-01 09:00:00+00", "20.00")])
+        | typed(
+            "shop.refunds",
+            [
                 {"order_id": 1, "amount": "1.50"},
                 {"order_id": 1, "amount": "1.00"},
             ],
-        },
+        ),
         expected=[{"order_id": 1, "refunded": Decimal("2.50")}],
-        schemas=SCHEMAS,
         select_cte="refunds_by_order",
     )
 
@@ -61,9 +58,6 @@ def test_refunds_are_summed_per_order(check_sql):
 def test_rewritten_sql(snapshot):
     snapshot(
         "daily_revenue",
-        mocks={
-            "shop.orders": [order(1, "2024-03-01 09:00:00+00", "20.00")],
-            "shop.refunds": [{"order_id": 1, "amount": "1.50"}],
-        },
-        schemas=SCHEMAS,
+        mocks=typed("shop.orders", [order(1, "2024-03-01 09:00:00+00", "20.00")])
+        | typed("shop.refunds", [{"order_id": 1, "amount": "1.50"}]),
     )
