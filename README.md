@@ -594,7 +594,9 @@ and makes a zero divisor raise, as it does in Postgres (DuckDB would return
 Other differences querytest fixes for a DuckDB target: a `DECIMAL` without a
 precision gets the source engine's default instead of DuckDB's `DECIMAL(18,3)`
 (BigQuery `NUMERIC` is `DECIMAL(38, 9)`); division by zero raises for
-Snowflake and BigQuery too; BigQuery's and Snowflake's date arithmetic and
+Snowflake, BigQuery, Databricks (ANSI mode on), and T-SQL (`ANSI_WARNINGS`
+on) too. Spark translation assumes ANSI mode off and MySQL SELECT division by
+zero returns NULL. BigQuery's and Snowflake's date arithmetic and
 truncation on a `DATE` return a `DATE`; and BigQuery's Sunday-based `WEEK` is
 kept in `EXTRACT` and `DATE_TRUNC`. Differences it can detect but not fix are
 reported as translation gaps: Postgres and Redshift division with a `NUMERIC`
