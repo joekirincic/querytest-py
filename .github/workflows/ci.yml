@@ -94,7 +94,8 @@ jobs:
 
   example:
     # The user guide is built from examples/pytest-suite; this keeps its code
-    # running against the querytest in this repository (a uv path source).
+    # running against the querytest in this repository. A copy of the example
+    # installs querytest from PyPI, so the first step points it here instead.
     name: Example project (examples/pytest-suite)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -116,7 +117,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: uv sync
+      - name: Use the querytest in this repository
+        run: uv add --dev --editable ../..
       - name: Run the example's tests, warnings as errors
         run: uv run pytest -W error
         env:
