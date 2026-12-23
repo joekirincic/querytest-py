@@ -98,7 +98,7 @@ def test_splice_replaces_mocked_leaves_passthrough() -> None:
         tree,
         mocked_order=["a"],
         norm_mocks={"a": [{"x": 1}]},
-        norm_schemas={},
+        norm_types={},
     )
     # 'a' became a mock CTE (so it's no longer a real table); 'b' passed through.
     assert _mangle("a") in _cte_names(spliced)
@@ -113,7 +113,7 @@ def test_splice_adds_one_cte_per_mock_in_order() -> None:
         tree,
         mocked_order=["a", "b"],
         norm_mocks={"a": [{"id": 1}], "b": [{"id": 1}]},
-        norm_schemas={},
+        norm_types={},
     )
     assert _cte_names(spliced) == [_mangle("a"), _mangle("b")]
 
@@ -124,7 +124,7 @@ def test_splice_prepends_before_existing_cte() -> None:
         tree,
         mocked_order=["bar"],
         norm_mocks={"bar": [{"a": 1}]},
-        norm_schemas={},
+        norm_types={},
     )
     # Mock CTE comes first, existing 'foo' CTE is preserved after it.
     assert _cte_names(spliced) == [_mangle("bar"), "foo"]
@@ -136,7 +136,7 @@ def test_splice_preserves_alias() -> None:
         tree,
         mocked_order=["events"],
         norm_mocks={"events": [{"id": 1}]},
-        norm_schemas={},
+        norm_types={},
     )
     # The rewritten FROM reference points at the mock CTE but keeps alias 'e'.
     ref = next(t for t in spliced.find_all(exp.Table) if t.name == _mangle("events"))
@@ -149,7 +149,7 @@ def test_splice_is_pure_original_tree_untouched() -> None:
         tree,
         mocked_order=["events"],
         norm_mocks={"events": [{"id": 1}]},
-        norm_schemas={},
+        norm_types={},
     )
     # The input tree still references the real table and has no WITH clause:
     # `_splice_mock_ctes` copies before rewriting, so the marked original is

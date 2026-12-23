@@ -11,7 +11,13 @@ import sqlite3
 import duckdb
 import pytest
 
-from querytest import ExecutionError, QuerytestError, render_mocked, run_mocked
+from querytest import (
+    ExecutionError,
+    QuerytestError,
+    mock_table,
+    render_mocked,
+    run_mocked,
+)
 from querytest._execution import ExecutionInfo, hints, translate_mock_names
 
 
@@ -63,15 +69,14 @@ def test_the_sql_is_the_translated_sql() -> None:
     assert "CAST(a AS TEXT)" in str(excinfo.value.sql)
 
 
-def test_the_partial_schema_case_from_32() -> None:
-    # An empty mock takes its columns from the schema; the query reads one
-    # the schema lacks.
+def test_the_partial_types_case_from_32() -> None:
+    # An empty mock takes its columns from `types`; the query reads one
+    # `types` lacks.
     with pytest.raises(ExecutionError) as excinfo:
         run_mocked(
             "SELECT amount_cents FROM t",
-            {"t": []},
+            {"t": mock_table([], types={"id": "INT"})},
             "duckdb",
-            schemas={"t": {"id": "INT"}},
         )
 
     assert excinfo.value.hint == (

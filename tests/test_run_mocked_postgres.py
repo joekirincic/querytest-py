@@ -14,7 +14,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from querytest import QueryTestType, run_mocked
+from querytest import QueryTestType, mock_table, run_mocked
 
 pytestmark = pytest.mark.postgres
 
@@ -41,13 +41,15 @@ def test_non_finite_floats_round_trip(pg_conn: object) -> None:
     rows = run_mocked(
         "SELECT i, x FROM t ORDER BY i",
         mocks={
-            "t": [
-                {"i": 1, "x": float("nan")},
-                {"i": 2, "x": float("inf")},
-                {"i": 3, "x": float("-inf")},
-            ]
+            "t": mock_table(
+                [
+                    {"i": 1, "x": float("nan")},
+                    {"i": 2, "x": float("inf")},
+                    {"i": 3, "x": float("-inf")},
+                ],
+                types={"x": QueryTestType.DOUBLE},
+            )
         },
-        schemas={"t": {"x": QueryTestType.DOUBLE}},
         source_dialect="postgres",
         connection=pg_conn,
     )
@@ -93,8 +95,8 @@ def test_a_quoted_mock_column_key_is_case_sensitive(pg_conn: object) -> None:
     assert rows == [{"OrderId": 1, "plain": 2}]
 
 
-def test_values_without_a_schema_take_their_type(pg_conn: object) -> None:
-    # #41: dates, datetimes, Decimals and floats need no schema entry.
+def test_values_without_a_type_take_their_type(pg_conn: object) -> None:
+    # #41: dates, datetimes, Decimals and floats need no type given.
     import datetime as dt
     from decimal import Decimal
 
@@ -125,8 +127,7 @@ def test_values_without_a_schema_take_their_type(pg_conn: object) -> None:
 def test_none_in_an_array_mock_is_null(pg_conn: object) -> None:
     rows = run_mocked(
         "SELECT tags, tags[2] IS NULL AS second_is_null FROM t",
-        mocks={"t": [{"tags": ["a", None]}]},
-        schemas={"t": {"tags": "TEXT[]"}},
+        mocks={"t": mock_table([{"tags": ["a", None]}], types={"tags": "TEXT[]"})},
         source_dialect="postgres",
         connection=pg_conn,
     )

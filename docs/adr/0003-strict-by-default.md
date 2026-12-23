@@ -15,7 +15,9 @@ public R and Python APIs are meant to be identical (ADR 0001).
 
 - **`strict=True` is the default** on `run_mocked` and `render_mocked`.
   `strict=False` allows unused mocks and schemas, for a fixture dict shared
-  by many tests.
+  by many tests. (Amended for #109: `schemas` is removed and column types go
+  with their mock, so `strict` governs mocks only, and a dict of types for
+  many tables needs no flag; see ADR 0010.)
 - **Suggestions follow the R package's rules** and are exposed as
   `RewritePlan.suggestions`: for each unused mock, the passthrough tables
   with the same name, else the same name ignoring case, else a name a few

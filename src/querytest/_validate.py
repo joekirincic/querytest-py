@@ -3,25 +3,26 @@ querytest's own errors instead of whatever Python or sqlglot trips over first.
 
 The classes follow the R package's: `InvalidArgumentError` for a wrong type or
 an unknown dialect name (with the R package's suggestions), `InvalidMocksError`
-and `InvalidSchemasError` for containers of the wrong shape, and
-`MockShapeError` for a mock's column names.
+for mocks of the wrong shape, and `MockShapeError` for a mock's column names.
+A mock's `types` are checked by `mock_table` (`mocks.py`).
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 import sqlglot.dialects
 from sqlglot.dialects.dialect import Dialect
 
+from ._frames import frame_records, frame_values
 from ._suggest import edit_distance
 from .errors import (
     InvalidArgumentError,
     InvalidMocksError,
-    InvalidSchemasError,
     MockShapeError,
+    UnsupportedColumnError,
 )
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -63,10 +64,83 @@ def check_sql(sql: object, mocks: object) -> None:
     )
 
 
-def check_mocks(mocks: object) -> None:
-    """`mocks` is a mapping of table name to a sequence (not a string) of row
-    mappings, each keyed by column name. Keys are checked later, as table
-    names (`MockKeyError`)."""
+def columns_hint(value: Mapping[Any, Any]) -> str | None:
+    """For a dict given where rows were wanted, whose values are all lists:
+    the hint that it is one list per column, which wrapping it in a list
+    would not fix. None for any other dict, which is taken for one row."""
+    values = list(value.values())
+    if not values or not all(isinstance(v, (list, tuple)) for v in values):
+        return None
+    example = (
+        f"`[{dict(zip(value, (v[0] for v in values)))!r}, ...]`"
+        if all(values)
+        else "`[{...}, {...}]`"
+    )
+    return (
+        " It holds a list of values per column; give one dict per row "
+        f"instead, as in {example}."
+    )
+
+
+def read_rows(
+    rows: object, label: str
+) -> tuple[Sequence[Mapping[str, Any]], str | None]:
+    """`rows` as a sequence of row mappings, and the DataFrame library they
+    came from, or None. `rows` is a sequence (not a string) of mappings keyed
+    by non-empty strings, or a pandas or polars DataFrame. The values are as
+    given: `convert_rows` makes them Python values. `label` names the rows in
+    a message, such as ``"mock table 'orders'"``."""
+    records = frame_records(rows, label, MockShapeError)
+    library = None
+    if records is not None:
+        rows, library = records
+    elif isinstance(rows, (str, bytes)) or not isinstance(rows, Sequence):
+        hint = ""
+        if isinstance(rows, Mapping):
+            hint = columns_hint(rows) or " Wrap it in a list: `[{...}]`."
+        raise InvalidMocksError(
+            f"{label} must be a list of row dicts or a DataFrame, not "
+            f"{_describe(rows)}.{hint}"
+        )
+    checked = cast(Sequence[Mapping[str, Any]], rows)
+    for i, row in enumerate(checked):
+        if not isinstance(row, Mapping):
+            raise InvalidMocksError(
+                f"{label} row {i} must be a dict of column values, not "
+                f"{_describe(row)}."
+            )
+        for column in row:
+            if not isinstance(column, str) or not column:
+                raise MockShapeError(
+                    f"{label} row {i} has the column name {column!r}; column "
+                    "names must be non-empty strings."
+                )
+    return checked, library
+
+
+def convert_rows(
+    rows: Sequence[Mapping[str, Any]], library: str | None, label: str
+) -> Sequence[Mapping[str, Any]]:
+    """`rows`, from `read_rows`, with numpy and pandas values as Python
+    values (#91), by a DataFrame's rules when they came from one (`library`):
+    pandas' missing values as None. A numpy array in a cell raises
+    `UnsupportedColumnError`, naming `label`, the row and the column."""
+    return frame_values(rows, library, label, _unsupported_value)
+
+
+def check_mocks(
+    mocks: object,
+) -> tuple[dict[Any, Sequence[Mapping[str, Any]]], dict[Any, Mapping[str, Any]]]:
+    """`mocks` is a mapping of table name to rows (see `read_rows`) or to a
+    `MockTable`. Keys are checked later, as table names (`MockKeyError`).
+
+    Returns the rows of each mock, each DataFrame replaced by its rows, with
+    numpy and pandas values, in a DataFrame or a list of rows, as Python
+    values (#91), and the `types` of each mock that has any. A `MockTable`'s
+    rows were checked when it was made, and are converted here, where the
+    mock's key can name them in a message."""
+    from .mocks import MockTable  # mocks imports this module
+
     if not isinstance(mocks, Mapping):
         hint = ""
         if isinstance(mocks, (list, tuple)) and mocks and isinstance(mocks[0], Mapping):
@@ -75,38 +149,25 @@ def check_mocks(mocks: object) -> None:
             hint = " Did you swap `sql` and `mocks`?"
         raise InvalidMocksError(
             "`mocks` must be a dict mapping each table name to a list of row "
-            f"dicts, not {_describe(mocks)}.{hint}"
+            f"dicts, a DataFrame or a mock_table(...), not {_describe(mocks)}."
+            f"{hint}"
         )
-    for key, rows in mocks.items():
-        if isinstance(rows, (str, bytes)) or not isinstance(rows, Sequence):
-            hint = " Wrap it in a list: `[{...}]`." if isinstance(rows, Mapping) else ""
-            raise InvalidMocksError(
-                f"mock table {key!r} must be a list of row dicts, not "
-                f"{_describe(rows)}.{hint}"
-            )
-        for i, row in enumerate(rows):
-            if not isinstance(row, Mapping):
-                raise InvalidMocksError(
-                    f"mock table {key!r} row {i} must be a dict of column "
-                    f"values, not {_describe(row)}."
-                )
-            for column in row:
-                if not isinstance(column, str) or not column:
-                    raise MockShapeError(
-                        f"mock table {key!r} row {i} has the column name "
-                        f"{column!r}; column names must be non-empty strings."
-                    )
+    rows: dict[Any, Sequence[Mapping[str, Any]]] = {}
+    types: dict[Any, Mapping[str, Any]] = {}
+    for key, value in mocks.items():
+        label = f"mock table {key!r}"
+        if isinstance(value, MockTable):
+            rows[key] = convert_rows(value.rows, value._library, label)
+            if value.types:
+                types[key] = value.types
+        else:
+            rows[key] = convert_rows(*read_rows(value, label), label)
+    return rows, types
 
 
-def check_schemas(schemas: object) -> None:
-    """`schemas` is None or a mapping of table name to column types. Each
-    table's own entry is checked as it is resolved (`SchemaTypeError`)."""
-    if schemas is None or isinstance(schemas, Mapping):
-        return
-    raise InvalidSchemasError(
-        "`schemas` must be a dict mapping each table name to a dict of column "
-        "types, e.g. {'orders': {'id': 'INT', 'placed': 'DATE'}}, not "
-        f"{_describe(schemas)}."
+def _unsupported_value(message: str, column: Any, value: Any) -> Exception:
+    return UnsupportedColumnError(
+        message, column=column, column_class=type(value).__name__
     )
 
 
