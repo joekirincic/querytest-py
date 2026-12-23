@@ -39,6 +39,8 @@ jobs:
           # The changelog page comes from GitHub Releases. Without a token, a
           # rate-limited request drops the page and the build still passes.
           GITHUB_TOKEN: ${{ github.token }}
+      - name: Check the links between pages
+        run: python3 .github/check_site_links.py great-docs/_site
       - uses: actions/upload-pages-artifact@v5
         with:
           path: great-docs/_site
