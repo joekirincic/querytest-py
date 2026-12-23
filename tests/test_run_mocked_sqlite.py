@@ -12,6 +12,7 @@ from querytest import (
     MockTooLargeError,
     QueryTestType,
     analyze,
+    mock_table,
     render_mocked,
     run_mocked,
 )
@@ -40,17 +41,17 @@ def test_sqlite_connection(conn: sqlite3.Connection) -> None:
     assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
 
 
-def test_sqlite_with_schema_cast(conn: sqlite3.Connection) -> None:
+def test_sqlite_with_types_cast(conn: sqlite3.Connection) -> None:
     rows = run_mocked(
         "SELECT id, name FROM users ORDER BY id",
         mocks={
-            "users": [
-                {"id": 1, "name": "a"},
-                {"id": 2, "name": "b"},
-            ],
-        },
-        schemas={
-            "users": {"id": QueryTestType.INT, "name": QueryTestType.TEXT},
+            "users": mock_table(
+                [
+                    {"id": 1, "name": "a"},
+                    {"id": 2, "name": "b"},
+                ],
+                types={"id": QueryTestType.INT, "name": QueryTestType.TEXT},
+            ),
         },
         source_dialect="sqlite",
         connection=conn,
@@ -58,11 +59,15 @@ def test_sqlite_with_schema_cast(conn: sqlite3.Connection) -> None:
     assert rows == [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
 
 
-def test_sqlite_infinity_with_schema(conn: sqlite3.Connection) -> None:
+def test_sqlite_infinity_with_types(conn: sqlite3.Connection) -> None:
     rows = run_mocked(
         "SELECT i, x FROM t ORDER BY i",
-        mocks={"t": [{"i": 1, "x": float("inf")}, {"i": 2, "x": float("-inf")}]},
-        schemas={"t": {"x": QueryTestType.DOUBLE}},
+        mocks={
+            "t": mock_table(
+                [{"i": 1, "x": float("inf")}, {"i": 2, "x": float("-inf")}],
+                types={"x": QueryTestType.DOUBLE},
+            )
+        },
         source_dialect="sqlite",
         connection=conn,
     )
@@ -151,8 +156,12 @@ def test_a_timestamp_mock_keeps_its_date_on_sqlite(
     # DATE() gave -4707-06-09. pyproject.toml's floor excludes those versions.
     rows = run_mocked(
         "SELECT DATE(event_ts) AS d FROM e",
-        mocks={"e": [{"event_ts": "2024-03-01 08:00:00+00:00"}]},
-        schemas={"e": {"event_ts": "TIMESTAMP"}},
+        mocks={
+            "e": mock_table(
+                [{"event_ts": "2024-03-01 08:00:00+00:00"}],
+                types={"event_ts": "TIMESTAMP"},
+            )
+        },
         source_dialect=source,
         connection=conn,
         strict_translation=False,

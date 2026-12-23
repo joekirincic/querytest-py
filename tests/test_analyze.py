@@ -7,9 +7,17 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from querytest import QueryTestType, RewritePlan, analyze, run_mocked
+from querytest import (
+    QueryTestType,
+    RewritePlan,
+    analyze,
+    mock_table,
+    render_mocked,
+    run_mocked,
+)
 from querytest._ast import _mangle
 from querytest.errors import (
+    InvalidSchemasError,
     MissingSchemaError,
     MockKeyError,
     MultipleStatementsError,
@@ -92,7 +100,7 @@ def test_to_sql_target_dialect_and_repeatable() -> None:
 
 
 def test_analyze_is_lazy_over_mock_rows() -> None:
-    # An empty mock without a schema can't build a CTE, but analysis only
+    # An empty mock without types can't build a CTE, but analysis only
     # needs matching — so `analyze` succeeds and the error surfaces at to_sql.
     plan = analyze("SELECT * FROM t", {"t": []}, source_dialect="postgres")
     assert plan.mocked == frozenset({"t"})
@@ -115,26 +123,21 @@ def test_partial_mock_assertion_workflow() -> None:
         "GROUP BY d.is_weekend ORDER BY d.is_weekend"
     )
     mocks = {
-        "analytics.events": [
-            {"event_date": "2024-01-06", "user_id": 1},
-            {"event_date": "2024-01-08", "user_id": 2},
-        ]
-    }
-    schemas = {
-        "analytics.events": {
-            "event_date": QueryTestType.DATE,
-            "user_id": QueryTestType.BIGINT,
-        }
+        "analytics.events": mock_table(
+            [
+                {"event_date": "2024-01-06", "user_id": 1},
+                {"event_date": "2024-01-08", "user_id": 2},
+            ],
+            types={"event_date": QueryTestType.DATE, "user_id": QueryTestType.BIGINT},
+        )
     }
 
-    plan = analyze(sql, mocks, source_dialect="duckdb", schemas=schemas)
+    plan = analyze(sql, mocks, source_dialect="duckdb")
     assert plan.mocked == frozenset({"analytics.events"})
     assert plan.passthrough == frozenset({"dim_date"})
     assert not plan.unused_mocks
 
-    rows = run_mocked(
-        sql, mocks, source_dialect="duckdb", schemas=schemas, connection=conn
-    )
+    rows = run_mocked(sql, mocks, source_dialect="duckdb", connection=conn)
     assert rows == [{"is_weekend": False, "n": 1}, {"is_weekend": True, "n": 1}]
 
 
@@ -145,13 +148,13 @@ def test_analyze_rejects_a_malformed_mock_key() -> None:
         analyze("SELECT * FROM raw.orders", {"raw orders": []}, "postgres")
 
 
-def test_analyze_rejects_a_malformed_schemas_key() -> None:
-    with pytest.raises(MockKeyError, match="schemas key 'raw.orders AS o'"):
+def test_analyze_rejects_a_malformed_key_of_a_typed_mock() -> None:
+    # Types travel with the mock, so their table is the mock key's (#109).
+    with pytest.raises(MockKeyError, match="mocks key 'raw.orders AS o'"):
         analyze(
             "SELECT * FROM raw.orders",
-            {"raw.orders": [{"x": 1}]},
+            {"raw.orders AS o": mock_table([{"x": 1}], types={"x": "INT"})},
             "postgres",
-            schemas={"raw.orders AS o": {"x": QueryTestType.INT}},
         )
 
 
@@ -170,14 +173,29 @@ def test_mock_keys_folding_to_one_name_raise() -> None:
     )
 
 
-def test_schemas_keys_folding_to_one_name_raise() -> None:
-    with pytest.raises(MockKeyError, match="schemas keys 'a.T' and 'A.t'"):
+def test_types_names_folding_to_one_column_raise() -> None:
+    # Only one of them could apply, so neither silently wins (#109).
+    with pytest.raises(InvalidSchemasError) as excinfo:
         analyze(
             "SELECT * FROM a.t",
-            {"a.t": [{"x": 1}]},
+            {"a.t": mock_table([{"x": 1}], types={"x": "INT", "X": "BIGINT"})},
             source_dialect="duckdb",
-            schemas={"a.T": {"x": QueryTestType.INT}, "A.t": {"x": QueryTestType.INT}},
         )
+    assert str(excinfo.value) == (
+        "mock table 'a.t': `types` names 'x' and 'X' are the same column in "
+        "duckdb, 'x'; keep only one of them."
+    )
+    assert not isinstance(excinfo.value, SchemaTypeError)
+
+
+def test_types_names_distinct_after_quoting_are_not_duplicates() -> None:
+    # On Postgres a quoted "X" and a bare x are different columns.
+    plan = analyze(
+        "SELECT * FROM t",
+        {"t": mock_table([{"x": 1, '"X"': 2}], types={"x": "INT", '"X"': "BIGINT"})},
+        source_dialect="postgres",
+    )
+    assert 'CAST(2 AS BIGINT) AS "X"' in plan.to_sql()
 
 
 def test_keys_distinct_after_quoting_are_not_duplicates() -> None:
@@ -231,45 +249,47 @@ def test_one_statement_with_stray_semicolons_and_comments_is_rewritten(
     assert duckdb.sql(plan.to_sql()).fetchall() == [(1,)]
 
 
-# --- #10: schema values are validated eagerly -------------------------------
+# --- #10: types are validated eagerly ---------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("value", "shown"),
-    [("not a type", "'not a type'"), ("", "''"), (42, "42"), (None, "None")],
-)
-def test_invalid_schema_type_raises_naming_table_column_and_value(
-    value: object, shown: str
+@pytest.mark.parametrize("value", ["not a type", "nope"])
+def test_a_string_that_is_not_a_type_raises_naming_table_column_and_value(
+    value: str,
 ) -> None:
+    # Whether a string is a type depends on the source dialect, so it is
+    # checked by analyze, which knows the mock's key.
+    table = mock_table([{"x": 1}], types={"x": value})
     with pytest.raises(SchemaTypeError) as excinfo:
-        analyze(
-            "SELECT * FROM t",
-            {"t": [{"x": 1}]},
-            source_dialect="postgres",
-            schemas={"T": {"x": value}},  # ty: ignore[invalid-argument-type]
-        )
+        analyze("SELECT * FROM t", {"T": table}, source_dialect="postgres")
     assert str(excinfo.value).startswith(
-        f"schemas key 'T' column 'x': {shown} is not a SQL type"
+        f"mock table 'T', `types` column 'x': {value!r} is not a SQL type"
     )
     assert issubclass(SchemaTypeError, ValueError)
 
 
-def test_schema_that_is_not_a_mapping_raises() -> None:
-    with pytest.raises(SchemaTypeError, match="schemas key 't' must map"):
-        analyze(
-            "SELECT * FROM t",
-            {"t": [{"x": 1}]},
-            source_dialect="postgres",
-            schemas={"t": ["x"]},  # ty: ignore[invalid-argument-type]
-        )
+@pytest.mark.parametrize(
+    ("value", "shown"), [("", "''"), ("  ", "'  '"), (42, "42"), (None, "None")]
+)
+def test_a_value_that_is_not_a_type_raises_from_mock_table(
+    value: object, shown: str
+) -> None:
+    with pytest.raises(SchemaTypeError) as excinfo:
+        mock_table([{"x": 1}], types={"x": value})  # ty: ignore[invalid-argument-type]
+    assert str(excinfo.value).startswith(
+        f"`types` of mock_table, column 'x': {shown} is not a SQL type"
+    )
 
 
-def test_parameterized_schema_type_renders_verbatim() -> None:
+def test_types_that_are_not_a_mapping_raise() -> None:
+    with pytest.raises(SchemaTypeError, match="`types` of mock_table must map"):
+        mock_table([{"x": 1}], types=["x"])  # ty: ignore[invalid-argument-type]
+
+
+def test_parameterized_type_renders_verbatim() -> None:
     plan = analyze(
         "SELECT * FROM t",
-        {"t": [{"x": "0.0001"}]},
+        {"t": mock_table([{"x": "0.0001"}], types={"x": "NUMERIC(18, 4)"})},
         source_dialect="postgres",
-        schemas={"t": {"x": "NUMERIC(18, 4)"}},
     )
     assert "CAST('0.0001' AS DECIMAL(18, 4))" in plan.to_sql("duckdb")
 
@@ -285,32 +305,31 @@ def test_mock_key_error_carries_argument_and_keys() -> None:
     with pytest.raises(MockKeyError) as dup:
         analyze(
             "SELECT * FROM t",
-            {"t": [{"x": 1}]},
+            {"Orders": [{"x": 1}], "orders": mock_table([], types={"x": "INT"})},
             source_dialect="postgres",
-            schemas={"Orders": {}, "orders": {}},
         )
-    assert (dup.value.argument, dup.value.keys) == ("schemas", ("Orders", "orders"))
-    assert str(dup.value).startswith("schemas keys 'Orders' and 'orders'")
+    assert (dup.value.argument, dup.value.keys) == ("mocks", ("Orders", "orders"))
+    assert str(dup.value).startswith("mocks keys 'Orders' and 'orders'")
 
 
 def test_schema_type_error_carries_key_column_and_value() -> None:
     with pytest.raises(SchemaTypeError) as bad:
         analyze(
             "SELECT * FROM t",
-            {"t": [{"x": 1}]},
+            {"T": mock_table([{"x": 1}], types={"x": "nope"})},
             source_dialect="postgres",
-            schemas={"T": {"x": "nope"}},
         )
     assert (bad.value.key, bad.value.column, bad.value.value) == ("T", "x", "nope")
 
+    # mock_table checks what it can before there is a key.
+    with pytest.raises(SchemaTypeError) as not_a_type:
+        mock_table([{"x": 1}], types={"x": 42})  # ty: ignore[invalid-argument-type]
+    assert (not_a_type.value.key, not_a_type.value.column) == (None, "x")
+    assert not_a_type.value.value == 42
+
     with pytest.raises(SchemaTypeError) as not_a_dict:
-        analyze(
-            "SELECT * FROM t",
-            {"t": [{"x": 1}]},
-            source_dialect="postgres",
-            schemas={"t": ["x"]},  # ty: ignore[invalid-argument-type]
-        )
-    assert not_a_dict.value.key == "t"
+        mock_table([{"x": 1}], types=["x"])  # ty: ignore[invalid-argument-type]
+    assert not_a_dict.value.key is None
     assert not_a_dict.value.column is None
     assert not_a_dict.value.value == ["x"]
 
@@ -326,44 +345,51 @@ def test_error_attributes_survive_pickling() -> None:
     assert (str(err2), err2.key, err2.column, err2.value) == ("m", "t", "c", 1)
 
 
-def test_all_null_columns_report_every_mock_and_schema_hint():
-    from querytest import MissingSchemaError, render_mocked
-
+def test_all_null_columns_report_every_mock_and_type_hint() -> None:
     mocks = {"Orders": [{"id": None, "code": None}], "items": [{"sku": None}]}
     with pytest.raises(MissingSchemaError) as caught:
         render_mocked("SELECT * FROM Orders JOIN items ON 1=1", mocks, "postgres")
     message = str(caught.value)
     assert "'Orders'" in message and "'items'" in message
     assert "'id'" in message and "'code'" in message and "'sku'" in message
-    assert "schemas=" in message
+    assert (
+        "mocks={'Orders': mock_table(rows, types={'id': '<TYPE>', 'code': '<TYPE>'}), "
+        "'items': mock_table(rows, types={'sku': '<TYPE>'})}"
+    ) in message
+    assert caught.value.columns == ("id", "code", "sku")
+    assert "schemas=" not in message
 
 
-def test_all_null_schema_hint_skips_typed_columns_and_unused_mocks():
-    from querytest import MissingSchemaError, render_mocked
-
-    mocks = {"t": [{"a": None, "b": None}], "unused": [{"c": None}]}
+def test_all_null_hint_skips_typed_columns_and_unused_mocks() -> None:
+    mocks = {
+        "t": mock_table([{"a": None, "b": None}], types={"a": "INT"}),
+        "unused": [{"c": None}],
+    }
     with pytest.raises(MissingSchemaError) as caught:
-        render_mocked(
-            "SELECT * FROM t",
-            mocks,
-            "postgres",
-            schemas={"t": {"a": "INT"}},
-            strict=False,
-        )
+        render_mocked("SELECT * FROM t", mocks, "postgres", strict=False)
     message = str(caught.value)
     assert "'b'" in message
     assert "'a'" not in message
     assert "'unused'" not in message
 
 
-def test_all_null_error_preserves_columns_when_pickled():
+def test_all_null_error_preserves_columns_when_pickled() -> None:
     import pickle
 
     from querytest.cte import resolve_mock
-    from querytest.errors import MissingSchemaError
 
     with pytest.raises(MissingSchemaError) as caught:
         resolve_mock("t", [{"a": None, "b": None}])
     restored = pickle.loads(pickle.dumps(caught.value))
     assert restored.columns == ("a", "b")
     assert str(restored) == str(caught.value)
+
+
+def test_all_null_error_keeps_the_hint_for_a_later_column() -> None:
+    rows = [{"id": 2, "amount": None, "started_at": None}]
+    mock = mock_table(rows, types={"id": "INT", "start_at": "DATE"})
+    with pytest.raises(MissingSchemaError) as caught:
+        render_mocked("SELECT * FROM t", {"t": mock}, "postgres")
+    message = str(caught.value)
+    assert "'amount'" in message and "'started_at'" in message
+    assert "`start_at`" in message

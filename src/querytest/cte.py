@@ -9,7 +9,7 @@ from typing import Any, NamedTuple
 from sqlglot import exp
 
 from ._body import MOCK_BODY, TEXT_BODY_MIN_ROWS, encode_body
-from ._suggest import describe_with_suggestions, near_names
+from ._suggest import near_names
 from .errors import (
     AmbiguousTypeError,
     MissingSchemaError,
@@ -17,6 +17,7 @@ from .errors import (
     MockTooLargeError,
     UnsupportedColumnError,
 )
+from .matching import mock_column_identifier
 from .types import QueryTestType
 
 ColumnType = QueryTestType | exp.DataType
@@ -68,9 +69,9 @@ def _column_identifier(name: str, dialect: str | None) -> exp.Identifier:
     identifier, case-sensitive where the engine is (#12), the way a quoted
     mock key names a quoted table. A doubled quote inside stands for one.
     """
-    if len(name) > 2 and name[0] == name[-1] == '"':
-        return exp.to_identifier(name[1:-1].replace('""', '"'), quoted=True)
-    ident = exp.to_identifier(name)
+    ident = mock_column_identifier(name)
+    if ident.args.get("quoted"):
+        return ident
     if dialect == "sqlite" and name.upper() in _SQLITE_KEYWORDS:
         ident.set("quoted", True)
     return ident
@@ -174,17 +175,18 @@ def _render(
         raise UnsupportedColumnError(
             f"{where}value {value!r} of type {name} cannot be written as SQL: "
             "querytest writes a value as a literal, or as its text under a "
-            f"schema's CAST, and a {name} has no text that means its value. "
-            "Convert it first (to a str, an int or a list, say) and add a "
-            "schema entry if the type matters.",
+            f"CAST to the column's type, and a {name} has no text that means "
+            "its value. Convert it first (to a str, an int or a list, say) and "
+            "give the column a type with mock_table(rows, types=...) if the "
+            "type matters.",
             column=column,
             column_class=name,
         )
     if strict:
         raise AmbiguousTypeError(
             f"{where}cannot render value {value!r} of type "
-            f"{type(value).__name__} as a SQL literal without a schema. "
-            "Provide a schema entry for this column."
+            f"{type(value).__name__} as a SQL literal without a type for its "
+            "column. Give the column a type with mock_table(rows, types=...)."
         )
     # Under a CAST to an ARRAY or STRUCT type, a list or dict is written as an
     # array or struct literal, element by element, so that None inside it is
@@ -329,46 +331,49 @@ def resolve_mock(
     name: str,
     rows: Sequence[Mapping[str, Any]],
     schema: Mapping[str, ColumnType] | None = None,
+    ignored: Sequence[str] = (),
 ) -> list[Column]:
     """Resolve a Mock's *shape*: its ordered columns and their types.
 
     Columns come from ``rows[0]`` when there are rows, otherwise from ``schema``.
     A column's type is its ``schema`` entry, or ``None`` when it is to be
-    inferred as a bare literal. `name` is used only for diagnostics.
+    inferred as a bare literal. `schema` is keyed by the mock's own column
+    names: the mock's `types` already matched to its rows (see
+    `mocks.match_types`), and `ignored` the `types` columns that matched
+    none of them. `name` is used only for diagnostics.
 
-    Owns the two shape errors: :class:`MockShapeError` when rows and schema
-    disagree (a row's keys don't match the column set, or the schema names a
-    column the rows lack), and :class:`MissingSchemaError` when a type can't be
-    inferred (zero rows without a schema, or an all-NULL unschema'd column).
-    Whether a *value* can actually render is a separate question, raised as
-    :class:`AmbiguousTypeError` at emission time — not here.
+    Owns the two shape errors: :class:`MockShapeError` when rows and types
+    disagree (a row's keys don't match the column set, or `types` matched
+    none of the columns), and :class:`MissingSchemaError` when a type can't
+    be inferred (zero rows without types, or an all-NULL column with no
+    type). Whether a *value* can actually render is a separate question,
+    raised as :class:`AmbiguousTypeError` at emission time — not here.
     """
     schema = schema or {}
 
     if not rows and not schema:
         raise MissingSchemaError(
-            f"mock table {name!r} has zero rows; a schema is required so the "
-            "CTE has known columns and types."
+            f"mock table {name!r} has zero rows, so querytest cannot tell its "
+            "columns or their types. Give them with mock_table, for example "
+            f"`{{{name!r}: mock_table([], types={{'<column>': '<TYPE>'}})}}`."
         )
 
     if rows:
         columns = list(rows[0].keys())
-        extra = [col for col in schema if col not in columns]
-        if extra:
-            # Usually a typo in `schemas`: name each column and the mock
-            # column it was probably meant for, as the R package does.
-            near = {col: tuple(near_names(col, columns)) for col in extra}
-            near = {col: n for col, n in near.items() if n}
+        if ignored and not schema:
+            # A registry entry always overlaps the rows it describes, so
+            # nothing in common means the wrong table's types, or names
+            # written another way.
             raise MockShapeError(
-                "`schemas` gives a type for "
-                + ("a column" if len(extra) == 1 else "columns")
-                + f" that mock `{name}` does not have: "
-                + ", ".join(describe_with_suggestions(extra, near))
+                f"`types` of mock `{name}` names none of its columns: "
+                + ", ".join(f"`{c}`" for c in ignored)
                 + ". Its columns are "
                 + ", ".join(f"`{c}`" for c in columns)
-                + ".",
+                + ". Check that these are this table's types, and that each "
+                "name is one the source dialect resolves to the column, case "
+                "included.",
                 table=name,
-                columns=tuple(extra),
+                columns=tuple(ignored),
             )
     else:
         columns = list(schema.keys())
@@ -380,17 +385,13 @@ def resolve_mock(
                 f"expected {sorted(columns)}."
             )
 
-    missing = tuple(
-        col
+    nulls = [
+        (name, col, ignored)
         for col in columns
         if col not in schema and rows and all(row[col] is None for row in rows)
-    )
-    if missing:
-        raise MissingSchemaError(
-            f"mock table {name!r} column {missing[0]!r} is all NULL; provide "
-            "a schema entry to pin its type.",
-            columns=missing,
-        )
+    ]
+    if nulls:
+        raise missing_schema_error(nulls)
 
     return [
         Column(
@@ -442,7 +443,7 @@ def _decimal_type(values: list[Any]) -> exp.DataType | None:
 
 
 def infer_type(values: list[Any]) -> exp.DataType | None:
-    """The type a column with no schema entry takes from its values (#41), or
+    """The type a column with no given type takes from its values (#41), or
     None when its values are bare literals that type themselves.
 
     A value that a bare literal would mistype, or that has no literal at all,
@@ -450,7 +451,7 @@ def infer_type(values: list[Any]) -> exp.DataType | None:
     DuckDB and a NUMERIC in Postgres), a ``date`` a DATE, a naive ``datetime``
     a TIMESTAMP, an aware one a TIMESTAMPTZ, and a ``Decimal`` the narrowest
     DECIMAL that holds every value. Integers mixed in are fine; any other mix
-    stays untyped, and an unrenderable value then needs a schema entry.
+    stays untyped, and an unrenderable value then needs a type in `types`.
     """
     present = [v for v in values if v is not None]
     classes = {_value_class(v) for v in present}
@@ -476,18 +477,19 @@ def needs_schema(
     label: str,
     rows: Sequence[Mapping[str, Any]],
     schema: Mapping[str, ColumnType] | None,
+    ignored: Sequence[str] = (),
 ) -> list[tuple[str, Any]]:
     """The columns of a mock that no type can be inferred for, each with its
-    first value that has no literal but would render under a schema's CAST:
-    ``(column, value)``. Raises the mock's
-    shape errors, as rendering it would."""
+    first value that has no literal but would render under a CAST to a
+    given type: ``(column, value)``. Raises the mock's shape errors, as
+    rendering it would; `schema` and `ignored` are as for `resolve_mock`."""
     found = []
-    for col in resolve_mock(label, rows, schema):
+    for col in resolve_mock(label, rows, schema, ignored):
         if col.type is not None:
             continue
         for row in rows:
             value = row[col.name]
-            # A value with no text form is unsupported, schema or not: it is
+            # A value with no text form is unsupported, typed or not: it is
             # left for rendering to raise UnsupportedColumnError.
             if not _renders_bare(value) and not _has_no_text_form(value):
                 found.append((col.name, value))
@@ -495,26 +497,74 @@ def needs_schema(
     return found
 
 
+def _mock_types_example(columns: list[tuple[str, str]]) -> str:
+    types: dict[str, dict[str, str]] = {}
+    for label, col in columns:
+        types.setdefault(label, {})[col] = "<TYPE>"
+    return ", ".join(
+        f"{label!r}: mock_table(rows, types={cols!r})" for label, cols in types.items()
+    )
+
+
+def missing_schema_error(
+    nulls: Sequence[tuple[str, str, Sequence[str]]],
+) -> MissingSchemaError:
+    """Give one types example per table, keeping column-specific typo hints."""
+    columns = tuple(col for _, col, _ in nulls)
+    snippet = _mock_types_example([(label, col) for label, col, _ in nulls])
+    lines = []
+    for label, col, ignored in nulls:
+        # A near-miss in `types` is said here, where it explains an
+        # error, and nowhere else: a table may have both `start_at` and
+        # `started_at`.
+        near = near_names(col, ignored)
+        hint = (
+            " `types` has "
+            + " and ".join(f"`{n}`" for n in near)
+            + (
+                ", which matches no column of the rows; is it this column, misspelled?"
+                if len(near) == 1
+                else ", which match no column of the rows; is one of "
+                "them this column, misspelled?"
+            )
+            if near
+            else ""
+        )
+        line = f"mock table {label!r} column {col!r} is all NULL"
+        if len(nulls) == 1:
+            return MissingSchemaError(
+                f"{line}, so querytest cannot tell its type. "
+                "Give it one in the mock's `types` (added to any it already has), "
+                f"for example `{{{snippet}}}`." + hint,
+                columns=columns,
+            )
+        lines.append(line + "." + hint)
+    return MissingSchemaError(
+        "\n".join(lines)
+        + "\nGive each a type in its mock's `types` (added to any it already "
+        f"has), for example:\n  mocks={{{snippet}}}",
+        columns=columns,
+    )
+
+
 def raise_needs_schema(missing: list[tuple[str, str, Any]]) -> None:
     """Raise one AmbiguousTypeError for every ``(mock, column, value)`` that
-    needs a schema entry, with a `schemas` argument to start from."""
+    needs a type, with the `mock_table` calls to start from."""
     if not missing:
         return
     lines = [
         f"  mock table {label!r} column {col!r}: {value!r} ({type(value).__name__})"
         for label, col, value in missing
     ]
-    snippet: dict[str, dict[str, str]] = {}
-    for label, col, _ in missing:
-        snippet.setdefault(label, {})[col] = "<TYPE>"
+    snippet = _mock_types_example([(label, col) for label, col, _ in missing])
     n = len(missing)
     raise AmbiguousTypeError(
         f"{n} mock column{'s' if n > 1 else ''} cannot be rendered without a "
-        "schema entry, because querytest cannot tell the SQL type of "
+        "type, because querytest cannot tell the SQL type of "
         f"{'their' if n > 1 else 'its'} values:\n"
         + "\n".join(lines)
-        + "\nAdd a type for each to `schemas` (merged with any entries you "
-        f"already pass), for example:\n  schemas={snippet!r}"
+        + "\nGive each a type in its mock's `types` (added to any it already "
+        f"has), for example:\n  mocks={{{snippet}}}"
     )
 
 
@@ -522,19 +572,21 @@ def build_cte(
     name: str,
     rows: Sequence[Mapping[str, Any]],
     schema: Mapping[str, ColumnType] | None = None,
+    ignored: Sequence[str] = (),
     *,
     label: str | None = None,
     dialect: str | None = None,
     text_body: bool = False,
     escape_percent: bool = False,
 ) -> exp.CTE:
-    """Build the mock CTE named `name` from `rows` (and optional `schema`).
+    """Build the mock CTE named `name` from `rows` (and the column types in
+    `schema`, with `ignored` as for :func:`resolve_mock`).
 
     `name` is the CTE's alias in the emitted SQL. `label` is how errors refer
     to the mock — the mock key as the user wrote it — and defaults to `name`.
     The two differ when splicing: the alias is the mangled mock CTE name, which
     the user never wrote. `dialect` is the target the CTE will be rendered
-    in; it picks the spelling of NaN and infinity in a schema'd column.
+    in; it picks the spelling of NaN and infinity in a typed column.
 
     Resolves the mock's shape via :func:`resolve_mock`, then emits it: one
     ``SELECT`` per row UNION'd together, or — for an empty mock — a single
@@ -551,7 +603,7 @@ def build_cte(
     :func:`_render`).
     """
     label = name if label is None else label
-    columns = resolve_mock(label, rows, schema)
+    columns = resolve_mock(label, rows, schema, ignored)
 
     if dialect == "sqlite" and len(rows) > SQLITE_MAX_ROWS:
         raise MockTooLargeError(
@@ -599,7 +651,7 @@ def build_cte(
     if not selects:
         # Empty rows: emit a SELECT WHERE FALSE so the CTE has the right
         # columns/types but no rows. resolve_mock guarantees every column has a
-        # type here (no rows ⇒ columns came from schema); reuse the encoder for
+        # type here (no rows ⇒ columns came from types); reuse the encoder for
         # a single synthetic NULL row to pin each column's type.
         projections = [
             exp.alias_(

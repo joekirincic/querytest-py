@@ -24,6 +24,7 @@ from querytest import (
     SchemaTypeError,
     UnsupportedColumnError,
     analyze,
+    mock_table,
     render_mocked,
     run_mocked,
 )
@@ -255,10 +256,10 @@ def test_a_column_name_that_is_not_a_non_empty_string(name: Any) -> None:
 @pytest.mark.parametrize(
     "value", [b"x", bytearray(b"x"), {1, 2}, frozenset({1}), object(), NoText()]
 )
-@pytest.mark.parametrize("schemas", [None, {"t": {"a": "VARCHAR"}}])
-def test_a_value_with_no_text_form_is_unsupported(value: Any, schemas: Any) -> None:
+@pytest.mark.parametrize("types", [None, {"a": "VARCHAR"}])
+def test_a_value_with_no_text_form_is_unsupported(value: Any, types: Any) -> None:
     with pytest.raises(UnsupportedColumnError) as excinfo:
-        render_mocked(SQL, {"t": [{"a": value}]}, "duckdb", schemas=schemas)
+        render_mocked(SQL, {"t": mock_table([{"a": value}], types=types)}, "duckdb")
 
     assert excinfo.value.column == "a"
     assert excinfo.value.column_class == type(value).__name__
@@ -270,7 +271,7 @@ def test_unsupported_in_a_large_mock_too() -> None:
     rows = [{"a": i} for i in range(100)] + [{"a": b"x"}]
 
     with pytest.raises(UnsupportedColumnError) as excinfo:
-        render_mocked(SQL, {"t": rows}, "duckdb", schemas={"t": {"a": "VARCHAR"}})
+        render_mocked(SQL, {"t": mock_table(rows, types={"a": "VARCHAR"})}, "duckdb")
 
     assert excinfo.value.column == "a"
 
@@ -284,55 +285,57 @@ def test_analysis_stays_lazy_over_values() -> None:
         plan.to_sql()
 
 
-def test_values_with_a_text_form_still_need_only_a_schema() -> None:
-    # A list is ambiguous without a schema, not unsupported: with one, its
+def test_values_with_a_text_form_still_need_only_a_type() -> None:
+    # A list is ambiguous without a type, not unsupported: with one, its
     # text is a literal the engine can read.
     with pytest.raises(AmbiguousTypeError):
         render_mocked(SQL, {"t": [{"a": [1, 2]}]}, "duckdb")
 
     rows = run_mocked(
-        SQL, {"t": [{"a": [1, 2]}]}, "duckdb", schemas={"t": {"a": "INT[]"}}
+        SQL, {"t": mock_table([{"a": [1, 2]}], types={"a": "INT[]"})}, "duckdb"
     )
     assert rows == [{"a": [1, 2]}]
 
 
-# --- A schema column the mock lacks (the R package's wording) ------------------
+# --- `types` columns the mock lacks (#109) -------------------------------------
 
 
-def test_a_schema_column_the_mock_lacks_suggests_the_column() -> None:
-    mocks = {"billing.orders": [{"amount": 1, "order_id": 1, "status": "a"}]}
+def test_types_matching_no_column_of_the_rows_raise() -> None:
+    # Before #109 any `schemas` column the rows lacked raised. Now the rows
+    # decide the columns and the rest are ignored, unless none match: then
+    # they are likely another table's types.
+    rows = [{"amount": 1, "order_id": 1, "status": "a"}]
 
     with pytest.raises(MockShapeError) as excinfo:
         render_mocked(
             "SELECT amount FROM billing.orders",
-            mocks,
+            {"billing.orders": mock_table(rows, types={"amont": "INT", "id": "INT"})},
             "postgres",
-            schemas={"billing.orders": {"amont": "INT"}},
         )
 
     assert str(excinfo.value) == (
-        "`schemas` gives a type for a column that mock `billing.orders` does not "
-        "have: `amont` (did you mean `amount`?). Its columns are `amount`, "
-        "`order_id`, `status`."
+        "`types` of mock `billing.orders` names none of its columns: `amont`, "
+        "`id`. Its columns are `amount`, `order_id`, `status`. Check that these "
+        "are this table's types, and that each name is one the source dialect "
+        "resolves to the column, case included."
     )
     assert excinfo.value.table == "billing.orders"
-    assert excinfo.value.columns == ("amont",)
+    assert excinfo.value.columns == ("amont", "id")
 
 
-def test_every_schema_column_the_mock_lacks_is_named() -> None:
-    with pytest.raises(MockShapeError) as excinfo:
-        render_mocked(
-            "SELECT a FROM t",
-            {"t": [{"a": 1}]},
-            "postgres",
-            schemas={"t": {"zzz": "INT", "a": "INT", "yyy": "INT"}},
-        )
-
-    assert str(excinfo.value) == (
-        "`schemas` gives a type for columns that mock `t` does not have: `zzz`, "
-        "`yyy`. Its columns are `a`."
+def test_types_columns_the_mock_lacks_are_ignored() -> None:
+    plan = analyze(
+        "SELECT a FROM t",
+        {
+            "t": mock_table(
+                [{"a": 1}], types={"zzz": "INT", "a": "BIGINT", "yyy": "INT"}
+            )
+        },
+        "postgres",
     )
-    assert excinfo.value.columns == ("zzz", "yyy")
+
+    assert "CAST(1 AS BIGINT) AS a" in plan.to_sql()
+    assert dict(plan.ignored_types) == {"t": ("zzz", "yyy")}
 
 
 def test_mock_shape_error_pickles_with_its_attributes() -> None:
@@ -342,27 +345,39 @@ def test_mock_shape_error_pickles_with_its_attributes() -> None:
     assert (copy.table, copy.columns, str(copy)) == ("t", ("x",), "m")
 
 
-# --- schemas ------------------------------------------------------------------
+# --- types ------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("schemas", [["x"], "orders", 3])
-def test_schemas_not_a_dict(schemas: Any) -> None:
-    with pytest.raises(InvalidSchemasError, match="`schemas` must be a dict"):
-        render_mocked(SQL, MOCKS, "duckdb", schemas=schemas)
+def test_schemas_of_any_shape_is_the_removed_argument(schemas: Any) -> None:
+    # Before #109 a malformed `schemas` was an InvalidSchemasError; now any
+    # `schemas` is an argument that no longer exists.
+    with pytest.raises(InvalidArgumentError, match="no longer takes `schemas`"):
+        render_mocked(SQL, MOCKS, "duckdb", **{"schemas": schemas})
 
 
-def test_a_bad_schema_type_is_an_invalid_schemas_error() -> None:
+def test_a_bad_type_is_an_invalid_schemas_error() -> None:
+    table = mock_table([{"a": 1}], types={"a": "NOT A TYPE"})
     with pytest.raises(InvalidSchemasError):
-        render_mocked(SQL, MOCKS, "duckdb", schemas={"t": {"a": "NOT A TYPE"}})
+        render_mocked(SQL, {"t": table}, "duckdb")
 
 
-def test_a_table_schema_that_is_not_a_dict() -> None:
+@pytest.mark.parametrize("types", [["INT"], "INT", 3])
+def test_types_that_are_not_a_dict(types: Any) -> None:
     with pytest.raises(SchemaTypeError):
-        render_mocked(SQL, MOCKS, "duckdb", schemas=_bad({"t": ["INT"]}))
+        mock_table([{"a": 1}], types=_bad(types))
 
 
-def test_schema_types_are_unchanged() -> None:
-    out = render_mocked(SQL, MOCKS, "duckdb", schemas={"t": {"a": QueryTestType.INT}})
+@pytest.mark.parametrize("name", [1, ""])
+def test_a_types_column_name_that_is_not_a_non_empty_string(name: Any) -> None:
+    with pytest.raises(MockShapeError, match="non-empty strings"):
+        mock_table([], types=_bad({name: "INT"}))
+
+
+def test_types_are_unchanged() -> None:
+    out = render_mocked(
+        SQL, {"t": mock_table([{"a": 1}], types={"a": QueryTestType.INT})}, "duckdb"
+    )
 
     assert "CAST(1 AS INT)" in out
 

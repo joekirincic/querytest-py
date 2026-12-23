@@ -7,12 +7,13 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from querytest import QueryTestType, analyze, render_mocked
+from querytest import QueryTestType, analyze, mock_table, render_mocked
 from querytest._ast import _find_real_tables, _mangle
 from querytest.errors import (
     AmbiguousTypeError,
     MissingSchemaError,
     MockShapeError,
+    SchemaTypeError,
     UnmockedTableError,
 )
 from querytest.matching import normalize_table
@@ -114,12 +115,11 @@ def test_to_sql_transpiles_to_another_dialect() -> None:
     assert _mangle("events") in ctes
 
 
-def test_schema_emits_cast() -> None:
+def test_types_emit_cast() -> None:
     out = render_mocked(
         "SELECT * FROM t",
-        {"t": [{"id": 1}]},
+        {"t": mock_table([{"id": 1}], types={"id": QueryTestType.BIGINT})},
         source_dialect="postgres",
-        schemas={"t": {"id": QueryTestType.BIGINT}},
     )
     assert "CAST(1 AS BIGINT)" in out
 
@@ -154,45 +154,43 @@ def test_rendering_is_linear_in_row_count() -> None:
 # --- #3: mock errors name the mock key the user wrote, not the mock CTE ------
 
 
-# The schema-column error uses the R package's wording, which quotes names
-# with backticks; the others quote the key as Python does.
+# The types-match-nothing error uses the R package's wording, which quotes
+# names with backticks; the others quote the key as Python does.
 @pytest.mark.parametrize(
-    ("mocks", "schemas", "error", "named"),
+    ("mocks", "error", "named"),
     [
-        (
-            {"Analytics.Events": [{"x": None}]},
-            None,
-            MissingSchemaError,
-            "'Analytics.Events'",
-        ),
-        ({"Analytics.Events": []}, None, MissingSchemaError, "'Analytics.Events'"),
+        ({"Analytics.Events": [{"x": None}]}, MissingSchemaError, "'Analytics.Events'"),
+        ({"Analytics.Events": []}, MissingSchemaError, "'Analytics.Events'"),
         (
             {"Analytics.Events": [{"x": 1}, {"y": 2}]},
-            None,
             MockShapeError,
             "'Analytics.Events'",
         ),
         (
-            {"Analytics.Events": [{"x": 1}]},
-            {"Analytics.Events": {"ghost": QueryTestType.INT}},
+            {
+                "Analytics.Events": mock_table(
+                    [{"x": 1}], types={"ghost": QueryTestType.INT}
+                )
+            },
             MockShapeError,
             "`Analytics.Events`",
         ),
         (
             {"Analytics.Events": [{"x": UUID_VALUE}]},
-            None,
             AmbiguousTypeError,
+            "'Analytics.Events'",
+        ),
+        (
+            {"Analytics.Events": mock_table([{"x": 1}], types={"x": "nope"})},
+            SchemaTypeError,
             "'Analytics.Events'",
         ),
     ],
 )
-def test_mock_errors_name_the_users_mock_key(mocks, schemas, error, named) -> None:
+def test_mock_errors_name_the_users_mock_key(mocks, error, named) -> None:
     with pytest.raises(error) as excinfo:
         render_mocked(
-            "SELECT * FROM analytics.events",
-            mocks,
-            source_dialect="postgres",
-            schemas=schemas,
+            "SELECT * FROM analytics.events", mocks, source_dialect="postgres"
         )
     message = str(excinfo.value)
     assert named in message

@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from querytest import QueryTestType as T
+from querytest import mock_table
 
 
 @dataclass(frozen=True)
@@ -31,8 +32,18 @@ class Case:
     sql: str
     mocks: dict[str, list[dict[str, Any]]]
     note: str
-    schemas: dict[str, dict[str, Any]] = field(default_factory=dict)
+    types: dict[str, dict[str, Any]] = field(default_factory=dict)  # by table
     ordered: bool = False  # True -> compare row order too (case carries ORDER BY)
+
+    @property
+    def typed_mocks(self) -> dict[str, Any]:
+        """`mocks`, each table with `types` wrapped in `mock_table`."""
+        return {
+            table: mock_table(rows, types=self.types[table])
+            if table in self.types
+            else rows
+            for table, rows in self.mocks.items()
+        }
 
 
 # A Sunday, so Postgres/Redshift DOW=0 vs any Monday-based numbering diverges.
@@ -47,7 +58,7 @@ CASES: list[Case] = [
         "SELECT EXTRACT(DOW FROM ts) AS dow FROM t",
         {"t": [{"ts": _SUNDAY}]},
         "Sunday: Postgres DOW numbers Sunday=0; a Monday-based mapping would differ.",
-        schemas={"t": {"ts": T.TIMESTAMP}},
+        types={"t": {"ts": T.TIMESTAMP}},
     ),
     Case(
         "pg_date_trunc_month",
@@ -56,7 +67,7 @@ CASES: list[Case] = [
         "SELECT date_trunc('month', ts) AS m FROM t",
         {"t": [{"ts": _SUNDAY}]},
         "Truncation to month start; format/type must survive translation.",
-        schemas={"t": {"ts": T.TIMESTAMP}},
+        types={"t": {"ts": T.TIMESTAMP}},
     ),
     Case(
         "pg_to_char_date",
@@ -65,7 +76,7 @@ CASES: list[Case] = [
         "SELECT to_char(ts, 'YYYY-MM-DD') AS s FROM t",
         {"t": [{"ts": _SUNDAY}]},
         "Postgres format string must map to DuckDB strftime, not pass through.",
-        schemas={"t": {"ts": T.TIMESTAMP}},
+        types={"t": {"ts": T.TIMESTAMP}},
     ),
     Case(
         "rs_dateadd_month_end",
@@ -74,7 +85,7 @@ CASES: list[Case] = [
         "SELECT DATEADD(month, 1, ts) AS d FROM t",
         {"t": [{"ts": datetime.datetime(2024, 1, 31, 0, 0, 0)}]},
         "Jan 31 + 1 month: month-end clamping (Feb 29, leap 2024) is dialect-specific.",
-        schemas={"t": {"ts": T.TIMESTAMP}},
+        types={"t": {"ts": T.TIMESTAMP}},
     ),
     Case(
         "rs_datediff_day",
@@ -90,7 +101,7 @@ CASES: list[Case] = [
             ]
         },
         "2h apart across midnight: DATEDIFF(day) counts boundary crossings = 1.",
-        schemas={"t": {"a": T.TIMESTAMP, "b": T.TIMESTAMP}},
+        types={"t": {"a": T.TIMESTAMP, "b": T.TIMESTAMP}},
     ),
     Case(
         "rs_date_part_dow",
@@ -99,7 +110,7 @@ CASES: list[Case] = [
         "SELECT DATE_PART(dow, ts) AS dow FROM t",
         {"t": [{"ts": _SUNDAY}]},
         "Redshift DATE_PART(dow) Sunday=0; DuckDB dayofweek numbering must match.",
-        schemas={"t": {"ts": T.TIMESTAMP}},
+        types={"t": {"ts": T.TIMESTAMP}},
     ),
     # ---- Family 2: null / conditional ---------------------------------------
     Case(
@@ -109,7 +120,7 @@ CASES: list[Case] = [
         "SELECT NVL(a, 0) AS c FROM t",
         {"t": [{"a": None}, {"a": 5}]},
         "First row NULL: NVL must coalesce to 0, not leave NULL.",
-        schemas={"t": {"a": T.INT}},
+        types={"t": {"a": T.INT}},
     ),
     Case(
         "rs_decode",
@@ -118,7 +129,7 @@ CASES: list[Case] = [
         "SELECT DECODE(a, 1, 'one', 2, 'two', 'other') AS c FROM t",
         {"t": [{"a": 1}, {"a": 2}, {"a": 9}]},
         "DECODE is Redshift's CASE sugar incl. a default; 9 -> 'other'.",
-        schemas={"t": {"a": T.INT}},
+        types={"t": {"a": T.INT}},
     ),
     Case(
         "rs_nvl2",
@@ -127,7 +138,7 @@ CASES: list[Case] = [
         "SELECT NVL2(a, 'has', 'empty') AS c FROM t",
         {"t": [{"a": None}, {"a": 1}]},
         "NVL2 picks by NULL-ness of the first arg, not its truthiness.",
-        schemas={"t": {"a": T.INT}},
+        types={"t": {"a": T.INT}},
     ),
     Case(
         "pg_nullif",
@@ -136,7 +147,7 @@ CASES: list[Case] = [
         "SELECT NULLIF(a, 0) AS c FROM t",
         {"t": [{"a": 0}, {"a": 3}]},
         "NULLIF(0,0) -> NULL; guards against it being dropped in translation.",
-        schemas={"t": {"a": T.INT}},
+        types={"t": {"a": T.INT}},
     ),
     Case(
         "pg_is_distinct_from",
@@ -145,7 +156,7 @@ CASES: list[Case] = [
         "SELECT (a IS DISTINCT FROM b) AS c FROM t",
         {"t": [{"a": None, "b": None}, {"a": 1, "b": None}]},
         "NULL IS DISTINCT FROM NULL is FALSE — three-valued logic must survive.",
-        schemas={"t": {"a": T.INT, "b": T.INT}},
+        types={"t": {"a": T.INT, "b": T.INT}},
     ),
     # ---- Family 3: numeric ---------------------------------------------------
     Case(
@@ -155,7 +166,7 @@ CASES: list[Case] = [
         "SELECT a / b AS c FROM t",
         {"t": [{"a": 7, "b": 2}]},
         "7/2: Postgres integer division truncates to 3; DuckDB '/' gives 3.5.",
-        schemas={"t": {"a": T.INT, "b": T.INT}},
+        types={"t": {"a": T.INT, "b": T.INT}},
     ),
     Case(
         "pg_round_half",
@@ -176,7 +187,7 @@ CASES: list[Case] = [
         "SELECT MOD(a, b) AS c FROM t",
         {"t": [{"a": -7, "b": 3}]},
         "Sign of MOD with a negative dividend is dialect-sensitive.",
-        schemas={"t": {"a": T.INT, "b": T.INT}},
+        types={"t": {"a": T.INT, "b": T.INT}},
     ),
     # ---- Family 4: string ----------------------------------------------------
     Case(
@@ -186,7 +197,7 @@ CASES: list[Case] = [
         "SELECT LEN(col) AS n FROM t",
         {"t": [{"col": "abc"}]},
         "Redshift LEN maps to LENGTH; a passthrough would error on DuckDB.",
-        schemas={"t": {"col": T.TEXT}},
+        types={"t": {"col": T.TEXT}},
     ),
     Case(
         "rs_split_part",
@@ -195,7 +206,7 @@ CASES: list[Case] = [
         "SELECT SPLIT_PART(col, ',', 2) AS c FROM t",
         {"t": [{"col": "a,b,c"}]},
         "1-indexed 2nd field -> 'b'; off-by-one indexing would diverge.",
-        schemas={"t": {"col": T.TEXT}},
+        types={"t": {"col": T.TEXT}},
     ),
     Case(
         "pg_position",
@@ -204,7 +215,7 @@ CASES: list[Case] = [
         "SELECT POSITION('b' IN col) AS p FROM t",
         {"t": [{"col": "abc"}]},
         "POSITION is 1-indexed -> 2; a 0-indexed target would diverge.",
-        schemas={"t": {"col": T.TEXT}},
+        types={"t": {"col": T.TEXT}},
     ),
     Case(
         "pg_concat_null",
@@ -213,7 +224,7 @@ CASES: list[Case] = [
         "SELECT (col || 'x') AS c FROM t",
         {"t": [{"col": None}, {"col": "a"}]},
         "NULL || 'x' is NULL in Postgres; concat null-handling must survive.",
-        schemas={"t": {"col": T.TEXT}},
+        types={"t": {"col": T.TEXT}},
     ),
     Case(
         "rs_listagg",
@@ -222,7 +233,7 @@ CASES: list[Case] = [
         "SELECT LISTAGG(col, ',') WITHIN GROUP (ORDER BY col) AS s FROM t",
         {"t": [{"col": "b"}, {"col": "a"}, {"col": "c"}]},
         "Ordered LISTAGG -> 'a,b,c'; maps to DuckDB string_agg with ORDER BY.",
-        schemas={"t": {"col": T.TEXT}},
+        types={"t": {"col": T.TEXT}},
     ),
     # ---- Family 5: semi-structured ------------------------------------------
     Case(
@@ -232,7 +243,7 @@ CASES: list[Case] = [
         "SELECT (j ->> 'k') AS v FROM t",
         {"t": [{"j": '{"k": "v1"}'}]},
         "Postgres ->> extracts a JSON field as text; operator must map to DuckDB.",
-        schemas={"t": {"j": T.JSON}},
+        types={"t": {"j": T.JSON}},
     ),
     Case(
         "pg_json_nested",
@@ -241,7 +252,7 @@ CASES: list[Case] = [
         "SELECT (j -> 'a' ->> 'b') AS v FROM t",
         {"t": [{"j": '{"a": {"b": "deep"}}'}]},
         "Chained -> then ->> for nested access -> 'deep'.",
-        schemas={"t": {"j": T.JSON}},
+        types={"t": {"j": T.JSON}},
     ),
     Case(
         "rs_json_extract_path_text",
@@ -250,7 +261,7 @@ CASES: list[Case] = [
         "SELECT JSON_EXTRACT_PATH_TEXT(col, 'k') AS v FROM t",
         {"t": [{"col": '{"k": "v2"}'}]},
         "Redshift JSON_EXTRACT_PATH_TEXT over a varchar JSON doc -> 'v2'.",
-        schemas={"t": {"col": T.TEXT}},
+        types={"t": {"col": T.TEXT}},
     ),
 ]
 
