@@ -1,13 +1,22 @@
 ---
 title: What a passing test shows
+description: What a green test doesn't cover, so you know where to look when production disagrees.
 ---
 
-querytest tests `SELECT` statements. A passing test shows one thing: for the
-mock rows you wrote, the query returned the rows you expected on the engine
-that ran it. That engine is
+A passing test shows one thing: for the mock rows you wrote, the query
+returned the rows you expected on the engine that ran it. That engine is
 usually DuckDB, running your query after translation from your dialect. This
 page lists what a green test does not cover, so you know where to look when
 production disagrees.
+
+## Only SELECT statements
+
+querytest tests SELECT statements: a `SELECT` (with or without `WITH`), a
+set operation such as `UNION`, or `VALUES`. `CREATE TABLE ... AS SELECT`,
+`INSERT`, `UPDATE`, `DELETE` and other statements raise
+`UnsupportedStatementError`; to test the `SELECT` a `CREATE TABLE ... AS` or
+`INSERT` runs, pass that `SELECT` on its own. A table-valued function in
+`FROM`, such as Postgres `generate_series`, is not a table and needs no mock.
 
 ## The engine that ran it
 
@@ -20,8 +29,8 @@ target:
 
 | Your dialect | Corrected | Reported as a gap |
 |---|---|---|
-| Postgres | integer division (`7 / 2` is `3`); division by zero raises | `NUMERIC` without a precision; one-argument `ROUND` on a value not known to be `numeric` or an integer; date formats DuckDB doesn't translate (`to_char(d, 'Mon YYYY')`) |
-| Redshift | integer division; division by zero raises; a bare `DECIMAL` is `DECIMAL(18, 0)` | |
+| Postgres | integer division (`7 / 2` is `3`); division by zero raises | `NUMERIC` without a precision; one-argument `ROUND` on a value not known to be `numeric` or an integer; division with a `NUMERIC` operand, a `DOUBLE` on DuckDB; date formats DuckDB doesn't translate (`to_char(d, 'Mon YYYY')`) |
+| Redshift | integer division; division by zero raises; a bare `DECIMAL` is `DECIMAL(18, 0)` | division with a `NUMERIC` operand, a `DOUBLE` on DuckDB |
 | BigQuery | division by zero raises; a bare `NUMERIC` is `NUMERIC(38, 9)`; `DATE_ADD`, `DATE_SUB` and `DATE_TRUNC` on a `DATE` return a `DATE`; `WEEK` starts on Sunday | `BIGNUMERIC`; a date function on a value whose type querytest can't see |
 | Snowflake | division by zero raises; `DATEADD` and `DATE_TRUNC` on a `DATE` return a `DATE` | `TIMESTAMP_TZ`, which keeps each value's offset; `FLATTEN`; a date function on a value whose type querytest can't see |
 | SQL Server, MySQL, Spark | a bare `DECIMAL` takes the engine's default precision | SQL Server `DATETIMEOFFSET` |
@@ -37,7 +46,8 @@ Where those corrections come from matters too. The Postgres cases are checked
 against a real Postgres 16. The Redshift ones are checked against expected
 results written by hand. Every other engine's behaviour is taken from its
 documentation, not from running it. For a SQLite target only part of this
-applies: division by zero gives `NULL` there, where your engine may raise.
+applies: division by zero gives `NULL` there, where your engine may raise, and `AT TIME
+ZONE` is reported as a gap.
 
 How far this goes depends on the dialect: see
 [How well each dialect is supported](dialects.qmd#how-well-each-dialect-is-supported),
