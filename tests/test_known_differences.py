@@ -180,6 +180,74 @@ def test_a_date_function_on_an_operand_of_unknown_type_is_a_gap() -> None:
     assert any("on an operand of unknown type" in g for g in found)
 
 
+# --- Spark Unix timestamp conversion -------------------------------------------
+
+
+@pytest.mark.parametrize("function", ["unix_timestamp(ts)", "CAST(ts AS LONG)"])
+@pytest.mark.parametrize(
+    ("stamp", "seconds"),
+    [("2024-03-05 00:00:00", 1709596800), ("1969-12-31 23:59:59", -1)],
+)
+def test_databricks_timestamp_to_unix_seconds(
+    function: str, stamp: str, seconds: int
+) -> None:
+    rows = run_mocked(
+        f"SELECT {function} AS s FROM t",
+        {"t": mock_table([{"ts": stamp}], types={"ts": "TIMESTAMP"})},
+        "databricks",
+    )
+    assert rows == [{"s": seconds}]
+    assert isinstance(rows[0]["s"], int)
+
+
+def test_databricks_unix_timestamp_string_is_integer() -> None:
+    rows = run_mocked(
+        "SELECT unix_timestamp('2024-03-05 00:00:00') AS s", {}, "databricks"
+    )
+    assert rows == [{"s": 1709596800}]
+    assert isinstance(rows[0]["s"], int)
+
+
+def test_databricks_unix_conversions_differ_before_epoch_for_fractional_time() -> None:
+    rows = run_mocked(
+        "SELECT unix_timestamp(ts) AS u, CAST(ts AS LONG) AS c FROM t",
+        {
+            "t": mock_table(
+                [{"ts": "1969-12-31 23:59:59.500"}], types={"ts": "TIMESTAMP"}
+            )
+        },
+        "databricks",
+    )
+    assert rows == [{"u": 0, "c": -1}]
+
+
+def test_databricks_unix_timestamp_with_custom_string_format_and_null() -> None:
+    rows = run_mocked(
+        "SELECT unix_timestamp(ts, 'yyyy/MM/dd') AS u FROM t",
+        {"t": [{"ts": "2024/03/05"}, {"ts": None}]},
+        "databricks",
+    )
+    assert rows == [{"u": 1709596800}, {"u": None}]
+
+
+def test_databricks_cast_integer_as_long_is_unchanged() -> None:
+    assert run_mocked("SELECT CAST(7 AS LONG) AS x", {}, "databricks") == [{"x": 7}]
+
+
+def test_databricks_unix_timestamp_with_no_argument_returns_integer() -> None:
+    rows = run_mocked("SELECT unix_timestamp() AS u", {}, "databricks")
+    assert isinstance(rows[0]["u"], int)
+
+
+def test_databricks_unix_timestamp_null_typed_timestamp() -> None:
+    rows = run_mocked(
+        "SELECT unix_timestamp(ts) AS u, CAST(ts AS LONG) AS c FROM t",
+        {"t": mock_table([{"ts": None}], types={"ts": "TIMESTAMP"})},
+        "databricks",
+    )
+    assert rows == [{"u": None, "c": None}]
+
+
 # --- BigQuery weeks ---------------------------------------------------------------
 
 
