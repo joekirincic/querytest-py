@@ -153,13 +153,36 @@ else:
         "QueryTestType",
         {t.name: t for t in exp.DataType.Type},
     )
-    QueryTestType.__doc__ = (
-        "The SQL types `types` can name, as enum members: "
-        "``QueryTestType.DATE``.\n\n"
-        "One member per type, named in upper case (``BIGINT``, ``DECIMAL``, "
-        "``TIMESTAMPTZ``, ...). A member carries no parameters: for "
-        "``DECIMAL(18, 2)`` or ``VARCHAR(10)``, give the type as a string."
-    )
+    # What `help` and the reference site show.
+    QueryTestType.__doc__ = """The SQL types `types` can name, as enum members: ``QueryTestType.DATE``.
+
+One member per type, named in upper case (``BIGINT``, ``DECIMAL``,
+``TIMESTAMPTZ``, ...). A member carries no parameters: for ``DECIMAL(18, 2)``
+or ``VARCHAR(10)``, give the type as a string.
+
+The common ones, and the Python values to write under each. Those
+marked *inferred* are the type a column gets from its values, with
+nothing in `types`:
+
+| Member | Python values |
+|---|---|
+| `BIGINT`, `INT` | `int` |
+| `DOUBLE` | `float` (inferred) |
+| `DECIMAL` | `Decimal`, or a string such as `"19.99"` |
+| `VARCHAR`, `TEXT` | `str` |
+| `BOOLEAN` | `bool` |
+| `DATE` | `datetime.date` (inferred), or `"2024-01-31"` |
+| `TIMESTAMP` | `datetime.datetime` without a time zone (inferred), or a string |
+| `TIMESTAMPTZ` | `datetime.datetime` with a time zone (inferred), or a string |
+| `TIME` | `datetime.time` |
+| `INTERVAL` | `datetime.timedelta` |
+| `UUID` | `uuid.UUID`, or a string |
+| `JSON` | a string of JSON |
+
+A `Decimal` column is inferred as the narrowest `DECIMAL` that holds
+its values. A list or dict needs its full type as a string, such as
+``"INT[]"``.
+"""  # noqa: E501
 
 SchemaType = QueryTestType | str
 """What a mock's `types` may give as a column's type.

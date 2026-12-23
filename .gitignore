@@ -24,6 +24,7 @@ htmlcov/
 
 # Documentation build output
 great-docs/
+.great-docs-cache/
 
 # Local scratch notes / specs (not tracked; archived elsewhere if kept)
 .scratch/

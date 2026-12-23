@@ -2,7 +2,35 @@ import sqlglot.errors as _sqlglot_errors
 
 
 class QuerytestError(Exception):
-    """Base class for every error querytest raises."""
+    """Base class for every error querytest raises.
+
+    ``except QuerytestError`` catches them all. Some are also built-in
+    exceptions, so code that catches those works too.
+
+    | Error | Raised when | Also a |
+    |---|---|---|
+    | `ParseError` | the SQL can't be parsed | ``sqlglot.errors.ParseError`` |
+    | `MultipleStatementsError` | the SQL is more than one statement | |
+    | `UnsupportedStatementError` | the SQL isn't a query | |
+    | `UnknownCTEError` | `select_cte` names no CTE of the query | |
+    | `InvalidArgumentError` | an argument is wrong, or a dialect unknown | `ValueError`, `TypeError` |
+    | `InvalidMocksError` | `mocks` has the wrong shape | `ValueError` |
+    | `MockKeyError` | a key of `mocks` isn't one table name | `ValueError` |
+    | `MockShapeError` | a mock's rows and types don't fit together | |
+    | `MockTooLargeError` | a mock has too many rows for the engine | |
+    | `UnsupportedColumnError` | a value can't be written as SQL | `TypeError` |
+    | `AmbiguousTypeError` | a value needs a type in `types` | |
+    | `MissingSchemaError` | a mock with no rows, or a column of only `None`, needs a type | |
+    | `InvalidSchemasError` | a mock's `types` can't be used | `ValueError` |
+    | `SchemaTypeError` | an entry of `types` isn't a SQL type | `InvalidSchemasError`, `ValueError` |
+    | `UnmockedTableError` | a mock matches no table, in strict mode | |
+    | `PassthroughError` | a table has no mock, and there is no connection | |
+    | `UnfaithfulTranslationError` | the translation has gaps, with `strict_translation=True` | |
+    | `ExecutionError` | the database rejects the rewritten query | |
+
+    `TranslationGapWarning` and `LargeMockWarning` are warnings, not errors:
+    the query still runs.
+    """  # noqa: E501
 
 
 def _rebuild(cls, message, attrs):
@@ -27,8 +55,10 @@ class UnmockedTableError(QuerytestError):
     message suggests the table each key was probably meant for (see
     `RewritePlan.suggestions`).
 
-    Attributes:
-        unused: the unused mock keys, normalized and sorted.
+    Attributes
+    ----------
+    unused
+        The unused mock keys, normalized and sorted.
     """
 
     def __init__(self, message: str, *, unused: tuple[str, ...] = ()) -> None:
@@ -50,8 +80,10 @@ class PassthroughError(QuerytestError):
     table exists. The message suggests the mock each table was probably
     meant to get.
 
-    Attributes:
-        passthrough: the tables with no mock, normalized and sorted.
+    Attributes
+    ----------
+    passthrough
+        The tables with no mock, normalized and sorted.
     """
 
     def __init__(self, message: str, *, passthrough: tuple[str, ...] = ()) -> None:
@@ -72,9 +104,12 @@ class ExecutionError(QuerytestError):
     The driver's exception is ``__cause__``. The rewritten SQL is also added
     as a note, so tracebacks and pytest failures show it.
 
-    Attributes:
-        sql: the rewritten SQL that failed.
-        hint: the hints, possibly empty.
+    Attributes
+    ----------
+    sql
+        The rewritten SQL that failed.
+    hint
+        The hints, possibly empty.
     """
 
     def __init__(
@@ -109,10 +144,13 @@ class MockShapeError(QuerytestError):
     some of them is not an error: the rest are ignored (see
     `RewritePlan.ignored_types`).
 
-    Attributes:
-        table: when `types` matched no column, the mock key as written; else
-            None.
-        columns: those `types` columns; else empty.
+    Attributes
+    ----------
+    table
+        When `types` matched no column, the mock key as written; else
+        None.
+    columns
+        Those `types` columns; else empty.
     """
 
     def __init__(
@@ -173,10 +211,13 @@ class MockKeyError(QuerytestError, ValueError):
     no alias, nothing else), or two keys normalize to the same name, so one
     would silently replace the other. Also a `ValueError`.
 
-    Attributes:
-        argument: the argument the key is in, ``"mocks"``.
-        keys: the offending keys as the user wrote them — one malformed key,
-            or the two keys that normalize to the same name.
+    Attributes
+    ----------
+    argument
+        The argument the key is in, ``"mocks"``.
+    keys
+        The offending keys as the user wrote them — one malformed key,
+        or the two keys that normalize to the same name.
     """
 
     def __init__(
@@ -225,9 +266,12 @@ class InvalidArgumentError(QuerytestError, ValueError, TypeError):
     instead. Also a `ValueError` and a `TypeError`, the exceptions such input
     raised before.
 
-    Attributes:
-        argument: the name of the argument at fault, e.g. ``"source_dialect"``.
-        dialect: the dialect as given, for a dialect error; else None.
+    Attributes
+    ----------
+    argument
+        The name of the argument at fault, e.g. ``"source_dialect"``.
+    dialect
+        The dialect as given, for a dialect error; else None.
     """
 
     def __init__(
@@ -285,9 +329,12 @@ class UnsupportedColumnError(QuerytestError, TypeError):
     ``.tolist()`` makes it a list. In `expected`, such an array raises
     `InvalidArgumentError`.
 
-    Attributes:
-        column: the mock column holding the value.
-        column_class: the name of the value's type, e.g. ``"bytes"``.
+    Attributes
+    ----------
+    column
+        The mock column holding the value.
+    column_class
+        The name of the value's type, e.g. ``"bytes"``.
     """
 
     def __init__(
@@ -334,13 +381,17 @@ class SchemaTypeError(InvalidSchemasError):
     ignored entry is never read. A subclass of `InvalidSchemasError`, and so
     also a `ValueError`.
 
-    Attributes:
-        key: the mock key (the table) as the user wrote it, when `analyze`
-            raised it; None from `mock_table`, which has no key.
-        column: the column whose type is invalid, or None when `types`
-            itself isn't a mapping.
-        value: the offending type value (or the whole of `types`, when
-            `column` is None).
+    Attributes
+    ----------
+    key
+        The mock key (the table) as the user wrote it, when `analyze`
+        raised it; None from `mock_table`, which has no key.
+    column
+        The column whose type is invalid, or None when `types`
+        itself isn't a mapping.
+    value
+        The offending type value (or the whole of `types`, when
+        `column` is None).
     """
 
     def __init__(

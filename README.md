@@ -149,10 +149,12 @@ run_mocked(
 Types are needed for a mock with zero rows, for a column whose values are all
 `None`, and for values querytest can't type: a `UUID`, a `timedelta`, a `list`
 or `dict` (for an `ARRAY` or `STRUCT` column), or a column mixing kinds, such
-as naive and aware datetimes. One `AmbiguousTypeError` names every such column
-and shows the `mock_table(rows, types={...})` calls to start from. Under an
-`ARRAY` or `STRUCT` type, a list or dict is written as an array or struct
-literal, so `None` inside it is `NULL`.
+as naive and aware datetimes. For values it can't type, one
+`AmbiguousTypeError` names every such column and shows the
+`mock_table(rows, types={...})` calls to start from. A mock with no rows or an
+all-`None` column raises `MissingSchemaError`, for one of them at a time.
+Under an `ARRAY` or `STRUCT` type, a list or dict is written as an array or
+struct literal, so `None` inside it is `NULL`.
 
 `mock_table` replaces the `schemas` argument of querytest 0.3: the
 [changelog](https://github.com/joekirincic/querytest-py/blob/main/CHANGELOG.md)
@@ -530,7 +532,9 @@ unknown dialect (with a suggestion: `"pg"` gives *Did you mean "postgres"?*),
 `UnsupportedColumnError` for a mock value querytest can't write as
 SQL, `PassthroughError` for a table with no mock when there is no
 connection, and `ExecutionError` when the database rejects the rewritten
-query. The R package raises the same classes, as `querytest_parse_error` and so
+query. The [`QuerytestError`
+reference](https://joekirincic.github.io/querytest-py/reference/QuerytestError.html)
+lists every error, and which are also a `ValueError` or `TypeError`. The R package raises the same classes, as `querytest_parse_error` and so
 on.
 
 ## How it works

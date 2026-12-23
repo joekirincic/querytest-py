@@ -81,6 +81,7 @@ reference:
       - analyze
       - mock_table
       - options
+      - Options
       - normalize_key
 
   - title: Mock tables
@@ -96,12 +97,18 @@ reference:
   - title: Rewrite plan
     desc: The lazy result of analysing a query — which tables were mocked or passed through, which mocks went unused, which types matched no column, plus its rendered SQL.
     contents:
-      - RewritePlan
+      # The docstring describes the attributes; list only the methods, so that
+      # they are not shown twice.
+      - name: RewritePlan
+        members:
+          - to_sql
+          - translation_gaps
 
   - title: Types
     desc: Type vocabulary for the column types given to mock_table.
     contents:
-      - QueryTestType
+      - name: QueryTestType
+        members: false
       - SchemaType
 
   - title: Exceptions
@@ -131,11 +138,11 @@ reference:
 
 # Site Settings
 # -------------
-# site:
-#   theme: flatly              # Quarto theme (default: flatly)
-#   toc: true                  # Show table of contents (default: true)
-#   toc-depth: 2               # TOC heading depth (default: 2)
-#   toc-title: On this page    # TOC title (default: "On this page")
+# docs-site.css: long code and tables on a narrow screen.
+quarto:
+  format:
+    html:
+      css: docs-site.css
 
 # Agent Skill
 # -----------

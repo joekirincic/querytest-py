@@ -30,23 +30,27 @@ def git(*args: str) -> str:
     ).stdout
 
 
+def is_docstring(node: ast.AST) -> bool:
+    """Any bare string, since one under an attribute is that attribute's
+    docstring, or an assignment to `__doc__`."""
+    if isinstance(node, ast.Expr):
+        return isinstance(node.value, ast.Constant) and isinstance(
+            node.value.value, str
+        )
+    return isinstance(node, ast.Assign) and any(
+        isinstance(target, ast.Attribute) and target.attr == "__doc__"
+        for target in node.targets
+    )
+
+
 def without_docstrings(source: str) -> str:
     """The code as a syntax tree: no comments, layout or docstrings."""
     tree = ast.parse(source)
     for node in ast.walk(tree):
-        body = getattr(node, "body", None)
-        if isinstance(body, list):
-            # Any bare string, not only the first: one under an attribute is
-            # that attribute's docstring.
-            node.body = [  # ty: ignore[unresolved-attribute]
-                s
-                for s in body
-                if not (
-                    isinstance(s, ast.Expr)
-                    and isinstance(s.value, ast.Constant)
-                    and isinstance(s.value.value, str)
-                )
-            ]
+        for name in ("body", "orelse"):
+            block = getattr(node, name, None)
+            if isinstance(block, list):
+                setattr(node, name, [s for s in block if not is_docstring(s)])
     return ast.dump(tree)
 
 

@@ -4,9 +4,7 @@ The project behind the [Testing with
 pytest](https://joekirincic.github.io/querytest-py/user-guide/testing-with-pytest.html)
 guide.
 
-It runs against the querytest code in this repository: `[tool.uv.sources]` in
-`pyproject.toml` points at `../..`. When you copy it into your own project,
-delete that table, so querytest comes from PyPI.
+Copy it as a starting point, then:
 
 ```bash
 uv lock          # once; commit uv.lock in your own project
@@ -15,3 +13,11 @@ uv run pytest
 
 The tests in `tests/test_on_postgres.py` run only when `DATABASE_URL` points
 at a Postgres database; otherwise they are skipped.
+
+To run it against the querytest code in this repository instead of the latest
+release, as CI does, run this first (it edits `pyproject.toml`; don't commit
+that):
+
+```bash
+uv add --dev --editable ../..
+```

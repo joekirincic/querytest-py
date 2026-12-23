@@ -72,7 +72,8 @@ def test_the_release_itself(repo: Repo) -> None:
 
 def test_docs_and_docstring_changes_are_published(repo: Repo) -> None:
     docs = repo.commit(
-        '# A comment.\ndef f():\n    """New."""\n    return 1\n', readme="new"
+        '# A comment.\ndef f():\n    """New."""\n    return 1\nf.__doc__ = "x"\n',
+        readme="new",
     )
     assert site_root() == docs
 
