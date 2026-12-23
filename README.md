@@ -152,7 +152,9 @@ or `dict` (for an `ARRAY` or `STRUCT` column), or a column mixing kinds, such
 as naive and aware datetimes. One `AmbiguousTypeError` names every such column
 and shows the `mock_table(rows, types={...})` calls to start from. Under an
 `ARRAY` or `STRUCT` type, a list or dict is written as an array or struct
-literal, so `None` inside it is `NULL`.
+literal, so `None` inside it is `NULL`. For Snowflake `VARIANT` and `OBJECT` columns
+run on DuckDB, provide a JSON string or a JSON-compatible dict or list. Nested
+`None` values become JSON nulls.
 
 `mock_table` replaces the `schemas` argument of querytest 0.3: the
 [changelog](https://github.com/joekirincic/querytest-py/blob/main/CHANGELOG.md)
