@@ -238,6 +238,26 @@ def test_an_untranslated_format_element_is_a_gap() -> None:
     )
 
 
+def test_spark_strict_date_tokens_do_not_report_spurious_gaps() -> None:
+    rows = run(
+        "SELECT date_format(dd, 'yyyy-MM-dd HH:mm:ss') AS s FROM t",
+        {"t": mock_table([{"dd": "2024-03-05 12:34:56"}], types={"dd": "TIMESTAMP"})},
+        "databricks",
+    )
+    assert rows == [{"s": "2024-03-05 12:34:56"}]
+
+
+def test_spark_date_format_still_reports_unknown_elements_cleanly() -> None:
+    found = gaps(
+        "SELECT date_format(dd, 'yyyy-MM-dd QQQ') AS s FROM t",
+        {"t": mock_table([{"dd": "2024-03-05"}], types={"dd": "DATE"})},
+        "databricks",
+    )
+    assert found == frozenset(
+        {"date format '%Y-%m-%d QQQ': QQQ not translated; duckdb prints it as written"}
+    )
+
+
 def test_bigquery_format_letters_are_literal_text_already() -> None:
     assert gaps(
         "SELECT FORMAT_DATE('Week %U', DATE '2024-03-09') AS s", {}, "bigquery"
