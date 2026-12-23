@@ -586,6 +586,11 @@ def _check_statement(statement: exp.Expression) -> None:
     a ``CREATE TABLE ... AS SELECT`` came out as ``WITH ... CREATE ...``, which
     no engine parses, and ``UPDATE ... FROM`` or ``DELETE ... USING`` were left
     unmocked (#39)."""
+    if any(select.args.get("into") for select in statement.find_all(exp.Select)):
+        raise UnsupportedStatementError(
+            "querytest tests SELECT statements, and SELECT INTO creates a table."
+            " To test the SELECT it runs, pass that SELECT on its own."
+        )
     if isinstance(statement, (exp.Query, exp.Values)):
         return
     if isinstance(statement, exp.Command):
