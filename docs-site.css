@@ -1,0 +1,10 @@
+/* Great Docs 0.18 keeps inline code, signatures and table cells on one line, so
+   a long one makes the whole page scroll sideways on a phone. */
+
+main :is(p, li, dt, dd, td, th, h1, h2, h3) code,
+main dt,
+main h1.title,
+main h1.title span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
