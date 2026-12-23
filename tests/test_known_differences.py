@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from querytest import UnfaithfulTranslationError, analyze, run_mocked
+from querytest import UnfaithfulTranslationError, analyze, mock_table, run_mocked
 
 
 def run(sql: str, mocks: dict[str, Any], source: str, **kw: Any) -> list[dict]:
@@ -33,9 +33,8 @@ def gaps(
 def test_bigquery_numeric_keeps_nine_decimal_places() -> None:
     rows = run(
         "SELECT SUM(x) AS s FROM t",
-        {"t": [{"x": "0.1234"}, {"x": "0.0004"}]},
+        {"t": mock_table([{"x": "0.1234"}, {"x": "0.0004"}], types={"x": "NUMERIC"})},
         "bigquery",
-        schemas={"t": {"x": "NUMERIC"}},
     )
     assert rows == [{"s": Decimal("0.1238")}]
 
@@ -47,16 +46,11 @@ def test_bigquery_numeric_in_a_query_cast() -> None:
 
 def test_the_precision_reaches_a_mock_written_as_text() -> None:
     # Mocks of 20 rows or more are written as text, not as a tree.
-    mock = [{"x": "0.0001"} for _ in range(30)]
-    rows = run(
-        "SELECT SUM(x) AS s FROM t",
-        {"t": mock},
-        "bigquery",
-        schemas={"t": {"x": "NUMERIC"}},
-    )
+    mock = mock_table([{"x": "0.0001"} for _ in range(30)], types={"x": "NUMERIC"})
+    rows = run("SELECT SUM(x) AS s FROM t", {"t": mock}, "bigquery")
     assert rows == [{"s": Decimal("0.003")}]
     assert "DECIMAL(38, 9)" in analyze(
-        "SELECT x FROM t", {"t": mock}, "bigquery", schemas={"t": {"x": "NUMERIC"}}
+        "SELECT x FROM t", {"t": mock}, "bigquery"
     ).to_sql("duckdb")
 
 
@@ -115,9 +109,13 @@ def test_division_by_zero_raises_as_in_the_source(source: str) -> None:
 def test_a_null_divisor_still_gives_null_and_others_divide() -> None:
     rows = run(
         "SELECT a / b AS q FROM t ORDER BY a",
-        {"t": [{"a": 1.0, "b": 4.0}, {"a": 2.0, "b": None}]},
+        {
+            "t": mock_table(
+                [{"a": 1.0, "b": 4.0}, {"a": 2.0, "b": None}],
+                types={"a": "DOUBLE", "b": "DOUBLE"},
+            )
+        },
         "snowflake",
-        schemas={"t": {"a": "DOUBLE", "b": "DOUBLE"}},
     )
     assert rows == [{"q": 0.25}, {"q": None}]
 
@@ -127,9 +125,8 @@ def test_integer_division_by_zero_raises_too() -> None:
     with pytest.raises(Exception, match="division by zero"):
         run(
             "SELECT a / b AS q FROM t",
-            {"t": [{"a": 7, "b": 0}]},
+            {"t": mock_table([{"a": 7, "b": 0}], types={"a": "INT", "b": "INT"})},
             "postgres",
-            schemas={"t": {"a": "INT", "b": "INT"}},
         )
 
 
@@ -162,9 +159,8 @@ def test_a_date_function_on_a_date_returns_a_date(
 ) -> None:
     rows = run(
         f"SELECT {expr} AS v FROM t",
-        {"t": [{"d": "2024-03-09"}]},
+        {"t": mock_table([{"d": "2024-03-09"}], types={"d": "DATE"})},
         source,
-        schemas={"t": {"d": "DATE"}},
     )
     assert rows == [{"v": expected}]
     assert type(rows[0]["v"]) is dt.date
@@ -173,9 +169,8 @@ def test_a_date_function_on_a_date_returns_a_date(
 def test_a_sub_day_unit_still_returns_a_timestamp() -> None:
     rows = run(
         "SELECT DATEADD(hour, 1, d) AS v FROM t",
-        {"t": [{"d": "2024-03-09"}]},
+        {"t": mock_table([{"d": "2024-03-09"}], types={"d": "DATE"})},
         "snowflake",
-        schemas={"t": {"d": "DATE"}},
     )
     assert rows == [{"v": dt.datetime(2024, 3, 9, 1, 0)}]
 
@@ -226,9 +221,8 @@ def test_bigquery_date_trunc_week(unit: str, expected: dt.date) -> None:
 def test_an_untranslated_format_element_is_a_gap() -> None:
     found = gaps(
         "SELECT to_char(d, 'Mon YYYY') AS s FROM t",
-        {"t": [{"d": "2024-03-09"}]},
+        {"t": mock_table([{"d": "2024-03-09"}], types={"d": "DATE"})},
         "postgres",
-        schemas={"t": {"d": "DATE"}},
     )
     assert found == frozenset(
         {"date format 'Mon %Y': Mon not translated; duckdb prints it as written"}
@@ -237,11 +231,30 @@ def test_an_untranslated_format_element_is_a_gap() -> None:
     assert (
         gaps(
             "SELECT to_char(d, 'YYYY-MM-DD') AS s FROM t",
-            {"t": [{"d": "2024-03-09"}]},
+            {"t": mock_table([{"d": "2024-03-09"}], types={"d": "DATE"})},
             "postgres",
-            schemas={"t": {"d": "DATE"}},
         )
         == frozenset()
+    )
+
+
+def test_spark_strict_date_tokens_do_not_report_spurious_gaps() -> None:
+    rows = run(
+        "SELECT date_format(dd, 'yyyy-MM-dd HH:mm:ss') AS s FROM t",
+        {"t": mock_table([{"dd": "2024-03-05 12:34:56"}], types={"dd": "TIMESTAMP"})},
+        "databricks",
+    )
+    assert rows == [{"s": "2024-03-05 12:34:56"}]
+
+
+def test_spark_date_format_still_reports_unknown_elements_cleanly() -> None:
+    found = gaps(
+        "SELECT date_format(dd, 'yyyy-MM-dd QQQ') AS s FROM t",
+        {"t": mock_table([{"dd": "2024-03-05"}], types={"dd": "DATE"})},
+        "databricks",
+    )
+    assert found == frozenset(
+        {"date format '%Y-%m-%d QQQ': QQQ not translated; duckdb prints it as written"}
     )
 
 
@@ -254,9 +267,8 @@ def test_bigquery_format_letters_are_literal_text_already() -> None:
 def test_postgres_round_of_a_double_is_a_gap() -> None:
     found = gaps(
         "SELECT ROUND(f) AS r FROM t",
-        {"t": [{"f": 2.5}]},
+        {"t": mock_table([{"f": 2.5}], types={"f": "DOUBLE PRECISION"})},
         "postgres",
-        schemas={"t": {"f": "DOUBLE PRECISION"}},
     )
     assert any(
         g.startswith("ROUND(f): postgres rounds a double precision") for g in found
@@ -268,9 +280,8 @@ def test_postgres_round_of_a_numeric_or_integer_is_not() -> None:
         assert (
             gaps(
                 "SELECT ROUND(f) AS r FROM t",
-                {"t": [{"f": 2}]},
+                {"t": mock_table([{"f": 2}], types={"f": type_})},
                 "postgres",
-                schemas={"t": {"f": type_}},
             )
             == frozenset()
         )
@@ -316,8 +327,12 @@ def test_same_dialect_renders_are_untouched() -> None:
 # --- Decimal division ------------------------------------------------------------
 
 NUMERIC_GAP = "stays NUMERIC, while duckdb divides a DECIMAL as a DOUBLE"
-NUM_SCHEMA = {"t": {"amount": "NUMERIC(12, 2)", "n": "INT", "f": "DOUBLE PRECISION"}}
-NUM_ROWS = {"t": [{"amount": "10.00", "n": 3, "f": 1.5}]}
+NUM_ROWS = {
+    "t": mock_table(
+        [{"amount": "10.00", "n": 3, "f": 1.5}],
+        types={"amount": "NUMERIC(12, 2)", "n": "INT", "f": "DOUBLE PRECISION"},
+    )
+}
 
 
 @pytest.mark.parametrize("source", ["postgres", "redshift"])
@@ -325,7 +340,7 @@ NUM_ROWS = {"t": [{"amount": "10.00", "n": 3, "f": 1.5}]}
     "expr", ["amount / 3", "amount / n", "n / amount", "amount / amount"]
 )
 def test_a_numeric_division_is_a_gap(source: str, expr: str) -> None:
-    found = gaps(f"SELECT {expr} AS q FROM t", NUM_ROWS, source, schemas=NUM_SCHEMA)
+    found = gaps(f"SELECT {expr} AS q FROM t", NUM_ROWS, source)
     assert [g for g in found if NUMERIC_GAP in g] == [
         f"division {expr}: a NUMERIC divided in {source} stays NUMERIC, while "
         "duckdb divides a DECIMAL as a DOUBLE, so the digits after the 15th or "
@@ -343,7 +358,7 @@ def test_a_numeric_division_is_a_gap(source: str, expr: str) -> None:
     ],
 )
 def test_other_divisions_are_not(sql: str, source: str) -> None:
-    found = gaps(sql, NUM_ROWS, source, schemas=NUM_SCHEMA)
+    found = gaps(sql, NUM_ROWS, source)
     assert not [g for g in found if NUMERIC_GAP in g]
 
 
@@ -358,32 +373,7 @@ def test_an_operand_of_unknown_type_is_not_reported() -> None:
 def test_the_issue_case_runs_as_a_double_and_is_strict() -> None:
     sql = "SELECT amount / 3 AS q FROM t"
     with pytest.warns(Warning, match="stays NUMERIC"):
-        rows = run_mocked(sql, NUM_ROWS, "postgres", schemas=NUM_SCHEMA)
+        rows = run_mocked(sql, NUM_ROWS, "postgres")
     assert rows == [{"q": 10 / 3}]
     with pytest.raises(UnfaithfulTranslationError, match="stays NUMERIC"):
-        run(sql, NUM_ROWS, "postgres", schemas=NUM_SCHEMA)
-
-
-def test_spark_strict_date_tokens_do_not_report_spurious_gaps() -> None:
-    from querytest import run_mocked
-
-    rows = run_mocked(
-        "SELECT date_format(dd, 'yyyy-MM-dd HH:mm:ss') AS s FROM t",
-        {"t": [{"dd": "2024-03-05 12:34:56"}]},
-        "databricks",
-        schemas={"t": {"dd": "TIMESTAMP"}},
-        strict_translation=True,
-    )
-    assert rows == [{"s": "2024-03-05 12:34:56"}]
-
-
-def test_spark_date_format_still_reports_unknown_elements_cleanly() -> None:
-    found = gaps(
-        "SELECT date_format(dd, 'yyyy-MM-dd QQQ') AS s FROM t",
-        {"t": [{"dd": "2024-03-05"}]},
-        "databricks",
-        schemas={"t": {"dd": "DATE"}},
-    )
-    assert found == frozenset(
-        {"date format '%Y-%m-%d QQQ': QQQ not translated; duckdb prints it as written"}
-    )
+        run(sql, NUM_ROWS, "postgres")

@@ -148,8 +148,8 @@ def annotate_column_types(tree: exp.Expression, dialect: str) -> None:
 
     sqlglot's generator flags constructs that may not keep their meaning in
     the target (EXTRACT from a TIMESTAMPTZ, say) only when it can see the
-    operand's type. A column of a mock CTE has a known type — its schema's
-    CAST, or its literal — but the generator can't see it on the unqualified
+    operand's type. A column of a mock CTE has a known type — the CAST to
+    its given type, or its literal — but the generator can't see it on the unqualified
     tree it renders. So the types are resolved on a *qualified copy* (as
     :func:`fix_integer_division` does, cut down by :func:`_typing_copy`), and
     carried back to the rendered
@@ -238,7 +238,7 @@ def fix_integer_division(
 # DATETIMEOFFSET, and Trino's, Presto's, Athena's and Oracle's TIMESTAMP WITH
 # TIME ZONE. DuckDB's TIMESTAMPTZ keeps only the instant, so translating the
 # type itself loses the offset, whatever later reads it. That is one gap, for
-# the type, reported whenever the query or a mock's schema uses it.
+# the type, reported whenever the query or a mock's `types` uses it.
 
 # sqlglot's DuckDB generator flags every EXTRACT from a TIMESTAMPTZ or
 # TIMESTAMPLTZ with this message, and no other construct with the same
@@ -307,22 +307,24 @@ def _uses_timestamptz(node: exp.Expression) -> bool:
 
 def zoned_value_gaps(
     tree: exp.Expression,
-    schema_types: list[exp.DataType],
+    mock_types: list[exp.DataType],
     source_dialect: str,
     target_dialect: str,
 ) -> frozenset[str]:
     """The gap for a source type that keeps each value's own UTC offset, when
-    the query (`tree`, as parsed in the source dialect) or a mock's schema
-    (`schema_types`) uses it and the target's type does not keep one.
+    the query (`tree`, as parsed in the source dialect) or a mocked column's
+    given type (`mock_types`) uses it and the target's type does not keep
+    one.
 
     Types are seen where they are written: a CAST or typed literal in the
-    query, or a schema entry. A passthrough column of such a type is not."""
+    query, or a mock's `types` entry for a column its rows have. A
+    passthrough column of such a type is not."""
     source = Dialect.get_or_raise(source_dialect)
     target = Dialect.get_or_raise(target_dialect)
     name = _zoned_type_name(source)
     if source == target or name is None or _zoned_type_name(target) is not None:
         return frozenset()
-    if not (_uses_timestamptz(tree) or any(map(_uses_timestamptz, schema_types))):
+    if not (_uses_timestamptz(tree) or any(map(_uses_timestamptz, mock_types))):
         return frozenset()
     return frozenset(
         {

@@ -1,6 +1,6 @@
 """Near-miss suggestions: the table an unused mock was probably meant for, and
-the mock an unused schema key was probably meant for. The rules are the R
-package's, so the two packages suggest the same names.
+the `types` name an all-NULL mock column was probably meant to have. The rules
+are the R package's, so the two packages suggest the same names.
 """
 
 from __future__ import annotations
@@ -80,20 +80,6 @@ def mock_suggestions(
             if hit:
                 out[unused] = tuple(key_for(p, dialect) for p in hit)
                 break
-    return out
-
-
-def schema_suggestions(
-    unused_schemas: Iterable[str], mock_labels: Mapping[str, str]
-) -> dict[str, tuple[str, ...]]:
-    """For each unused schema key (a normalized name), the mock keys, as
-    written, a few edits away. `mock_labels` maps each normalized mock name
-    to its key as written. Keys with no suggestion are left out."""
-    out: dict[str, tuple[str, ...]] = {}
-    for unused in sorted(unused_schemas):
-        near = near_names(unused, mock_labels)
-        if near:
-            out[unused] = tuple(dict.fromkeys(mock_labels[n] for n in near))
     return out
 
 

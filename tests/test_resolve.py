@@ -37,13 +37,18 @@ def test_partial_schema_unschemaed_all_null_still_errors() -> None:
         )
 
 
-def test_schema_with_unknown_column_errors() -> None:
+def test_types_matching_no_column_error() -> None:
+    # #109: `types` columns the rows lack are ignored (`schema` holds the
+    # matched ones), but when none of them match it is an error.
     with pytest.raises(MockShapeError):
-        resolve_mock(
-            "t",
-            [{"id": 1}],
-            schema={"id": QueryTestType.BIGINT, "ghost": QueryTestType.TEXT},
-        )
+        resolve_mock("t", [{"id": 1}], schema={}, ignored=("ghost",))
+
+
+def test_types_some_of_which_match_are_fine() -> None:
+    cols = resolve_mock(
+        "t", [{"id": 1}], schema={"id": QueryTestType.BIGINT}, ignored=("ghost",)
+    )
+    assert cols == [Column("id", QueryTestType.BIGINT)]
 
 
 # --- positive resolution: the returned shape --------------------------------

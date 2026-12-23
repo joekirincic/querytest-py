@@ -1,3 +1,5 @@
+from tables import typed
+
 ORDERS = [
     {"id": 1, "customer_id": 7, "status": "paid", "created_at": "2024-03-01"},
     {"id": 2, "customer_id": 7, "status": "cancelled", "created_at": "2024-03-02"},
@@ -9,8 +11,7 @@ ORDERS = [
 def test_one_customers_orders_newest_first(check_sql):
     check_sql(
         "customer_orders",
-        mocks={"shop.orders": ORDERS},
+        mocks=typed("shop.orders", ORDERS),
         expected=[{"id": 3, "status": "pending"}, {"id": 1, "status": "paid"}],
-        schemas={"shop.orders": {"created_at": "TIMESTAMP"}},
         params={"customer_id": 7},
     )

@@ -153,25 +153,25 @@ def _fix_decimals(
             dt.replace(fixed)
 
 
-def fix_schema_decimals(
-    schemas: dict[str, dict[str, exp.DataType]],
+def fix_mock_decimals(
+    types: dict[str, dict[str, exp.DataType]],
     source_dialect: str,
     target_dialect: str,
 ) -> tuple[dict[str, dict[str, exp.DataType]], frozenset[str]]:
-    """Mock schemas with the source's default DECIMAL precision written out,
-    for a DuckDB target. Done before the mocks are spliced, so that a mock
-    written as text carries it too."""
+    """Mock column types with the source's default DECIMAL precision written
+    out, for a DuckDB target. Done before the mocks are spliced, so that a
+    mock written as text carries it too."""
     source = Dialect.get_or_raise(source_dialect)
     target = Dialect.get_or_raise(target_dialect)
     if source == target or not isinstance(target, DuckDB):
-        return schemas, frozenset()
+        return types, frozenset()
     gaps: set[str] = set()
     name = source_dialect.split(",")[0].strip()
     fixed = {
         table: {
             col: fix_decimal_type(dt, source, gaps, name) for col, dt in cols.items()
         }
-        for table, cols in schemas.items()
+        for table, cols in types.items()
     }
     return fixed, frozenset(gaps)
 

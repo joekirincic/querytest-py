@@ -38,11 +38,20 @@ same name by the existing rule (`querytest_unfaithful_translation_error` is
   both classes. `MockKeyError` is not a subclass of either invalid-argument
   class: it is raised for both `mocks` and `schemas` keys, and its
   `argument` attribute says which, the field R uses to choose the class.
+  (Amended for #109: `schemas` is removed, so `MockKeyError` is raised for
+  `mocks` keys only and `argument` is always `"mocks"`; `InvalidSchemasError`
+  and `SchemaTypeError` now concern a mock's `types`, and `UnusedSchemaError`
+  is gone, which keeps to this rule since Python can no longer meet the
+  situation. See ADR 0010.)
 - **An unsupported value is one with no text that means its value**: bytes,
   sets, and objects whose type defines neither `__str__` nor `__repr__`.
   R's unsupported classes are R column classes; in Python the boundary is
   where querytest's write-it-as-text rule breaks. Lists, dicts, UUIDs, numpy
-  scalars and the like keep working under a schema.
+  scalars and the like keep working under a schema. (Amended for #91: a
+  numpy array is unsupported too, as its text, `[1 2]`, is not its value. A
+  numpy or pandas scalar is first made the Python value it stands for when
+  one means exactly the same, and is otherwise written as its text, as
+  before.)
 - The Python class names are what the R bridge maps by name, so its
   existing mapping (`ParseError` to `querytest_parse_error`) still holds.
 

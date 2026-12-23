@@ -5,7 +5,12 @@ import sqlglot
 from sqlglot import exp
 
 from querytest import MockKeyError, QuerytestError
-from querytest.matching import normalize_key, normalize_table
+from querytest.matching import (
+    normalize_column,
+    normalize_key,
+    normalize_quoted_column,
+    normalize_table,
+)
 
 
 def _table_of(sql: str, dialect: str) -> exp.Table:
@@ -68,9 +73,10 @@ def test_mock_key_error_is_a_value_error() -> None:
     assert issubclass(MockKeyError, QuerytestError)
 
 
-def test_schemas_key_error_names_the_schemas_argument() -> None:
-    with pytest.raises(MockKeyError, match="schemas key 'raw orders'"):
-        normalize_key("raw orders", "postgres", argument="schemas")
+def test_key_error_names_the_argument_given() -> None:
+    # For a wrapper whose own argument holds the keys.
+    with pytest.raises(MockKeyError, match="fixtures key 'raw orders'"):
+        normalize_key("raw orders", "postgres", argument="fixtures")
 
 
 @pytest.mark.parametrize(
@@ -90,5 +96,54 @@ def test_valid_mock_keys_still_normalize(key: str, dialect: str, expected: str) 
 
 def test_normalize_key_error_attributes() -> None:
     with pytest.raises(MockKeyError) as excinfo:
-        normalize_key("a b", "postgres", argument="schemas")
-    assert (excinfo.value.argument, excinfo.value.keys) == ("schemas", ("a b",))
+        normalize_key("a b", "postgres", argument="fixtures")
+    assert (excinfo.value.argument, excinfo.value.keys) == ("fixtures", ("a b",))
+
+
+# --- #109: mock column names fold as the query's identifiers do -------------
+
+
+@pytest.mark.parametrize(
+    ("name", "dialect", "expected"),
+    [
+        ("Amount", "postgres", "amount"),
+        ('"Amount"', "postgres", "Amount"),
+        ("amount", "snowflake", "AMOUNT"),
+        ("AMOUNT", "snowflake", "AMOUNT"),
+        ('"amount"', "snowflake", "amount"),
+        ('"Amount"', "duckdb", "amount"),
+        ("Amount", "duckdb, normalization_strategy = case_sensitive", "Amount"),
+        ("order id", "postgres", "order id"),
+        ('"a""b"', "postgres", 'a"b'),
+        # Column names in the MySQL family are case-insensitive, quoted or
+        # not, though sqlglot folds its identifiers as case-sensitive.
+        ("Amount", "mysql", "amount"),
+        ('"Amount"', "mysql", "amount"),
+        ("AMOUNT", "doris", "amount"),
+        ("AMOUNT", "starrocks", "amount"),
+        ("AMOUNT", "singlestore", "amount"),
+        ("Amount", "mysql, normalization_strategy = case_sensitive", "amount"),
+        # ClickHouse and Fabric keep the case.
+        ("Amount", "clickhouse", "Amount"),
+        ("Amount", "fabric", "Amount"),
+    ],
+)
+def test_normalize_column(name: str, dialect: str, expected: str) -> None:
+    assert normalize_column(name, dialect) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "dialect", "expected"),
+    [
+        # The exact name, as information_schema lists it.
+        ("createdAt", "postgres", "createdAt"),
+        ("amount", "snowflake", "amount"),
+        ('"createdAt"', "postgres", "createdAt"),
+        ('a"b', "postgres", 'a"b'),
+        # Where quoted names fold too, it folds.
+        ("createdAt", "duckdb", "createdat"),
+        ("createdAt", "mysql", "createdat"),
+    ],
+)
+def test_normalize_quoted_column(name: str, dialect: str, expected: str) -> None:
+    assert normalize_quoted_column(name, dialect) == expected
