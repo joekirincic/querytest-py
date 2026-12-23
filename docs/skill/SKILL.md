@@ -57,9 +57,10 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
   `Decimal` the narrowest DECIMAL); a string is text. Give the real types by
   wrapping that mock's rows: `{"orders": mock_table(rows, types={"amount":
   "NUMERIC(10, 2)", "created_at": "TIMESTAMPTZ"})}`, read in
-  `source_dialect`. Required for a mock with no rows, an all-`None` column,
-  and values querytest can't type (a UUID, a dict): `AmbiguousTypeError`
-  names every such column. `schemas=` was removed in favour of
+  `source_dialect`. Required for values querytest can't type (a UUID, a
+  dict), where `AmbiguousTypeError` names every such column, and for a mock
+  with no rows or an all-`None` column, where `MissingSchemaError` names one
+  at a time. `schemas=` was removed in favour of
   `mock_table`; passing it raises `InvalidArgumentError`.
 - **A registry of types.** `types` entries for columns the rows lack are
   ignored, so a table's whole entry from one dict of warehouse types can be

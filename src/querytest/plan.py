@@ -74,44 +74,59 @@ class RewritePlan:
     upper case for Snowflake), quoted parts as written, joined with dots, as
     in ``"analytics.events"``; `normalize_key` gives a mock key's name in
     this form. Printing a plan lists all of the above.
+
+    Attributes
+    ----------
+    mocked
+        Tables of the query that a mock replaces.
+    passthrough
+        Tables of the query with no mock, left to resolve against the
+        database the query runs on.
+    unused_mocks
+        Mock keys that match no table in the query, usually a typo.
+        `strict=True` raises `UnmockedTableError` for them.
+    ignored_types
+        The `types` names of each mock that match no column of its rows, as
+        written: ``{"sales.orders": ("id", "status")}``. They are ignored, so
+        that a table's full set of types can be passed for a mock with only
+        some of its columns; a misspelled name is ignored too, and shows up
+        here. Mocks with nothing ignored are left out. Read-only.
+    cte_names
+        The query's top-level CTEs, in declaration order: the names
+        `select_cte` accepts.
+    suggestions
+        For each unused mock, the tables of the query it was probably meant
+        for, as mock keys you could write: ``{"invoices":
+        ("billing.invoices",)}`` when the query reads ``billing.invoices``. A
+        suggestion is a table of the same name, the same name in another case,
+        or a name a few edits away. Unused mocks with none are left out. The
+        strict-mode errors use it.
+    mock_cte_names
+        For each mocked table, the name of the CTE the rewrite injects for it:
+        ``{"analytics.orders": "__qt_mock__analytics__orders"}``. An engine
+        error mentions this name when it rejects the rewritten SQL. Read-only.
     """
 
     mocked: frozenset[str]
     """Tables of the query that a mock replaces."""
 
     passthrough: frozenset[str]
-    """Tables of the query with no mock, left to resolve against the database
-    the query runs on."""
+    """Tables of the query with no mock."""
 
     unused_mocks: frozenset[str]
-    """Mock keys that match no table in the query, usually a typo. `strict=True`
-    raises `UnmockedTableError` for them."""
+    """Mock keys that match no table in the query, usually a typo."""
 
     ignored_types: Mapping[str, tuple[str, ...]]
-    """The `types` names of each mock that match no column of its rows.
-
-    ``{"sales.orders": ("id", "status")}``: for each mock with such names,
-    the names as written. They are ignored, so that a table's full set of
-    types can be passed for a mock with only some of its columns; a
-    misspelled name is ignored too, and shows up here. Mocks with nothing
-    ignored are left out. Keyed by normalized name, like `unused_mocks`.
-    Read-only."""
+    """The `types` names of each mock that match no column of its rows."""
 
     cte_names: tuple[str, ...]
-    """The query's top-level CTEs, in declaration order: the names `select_cte`
-    accepts."""
+    """The query's top-level CTEs: the names `select_cte` accepts."""
 
     suggestions: dict[str, tuple[str, ...]]
-    """For each unused mock, the tables of the query it was probably meant for,
-    as mock keys you could write: a table of the same name, the same name in
-    another case, or a name a few edits away. ``{"invoices":
-    ("billing.invoices",)}`` when the query reads ``billing.invoices``. Unused
-    mocks with no suggestion are left out. The strict-mode errors use it."""
+    """For each unused mock, the tables it was probably meant for."""
 
     mock_cte_names: Mapping[str, str]
-    """For each mocked table, the name of the CTE the rewrite injects for it,
-    such as ``{"analytics.orders": "__qt_mock__analytics__orders"}``: the name
-    an engine error mentions when it rejects the rewritten SQL. Read-only."""
+    """For each mocked table, the name of the CTE that replaces it."""
 
     _tree: exp.Expression
     _mock_labels: dict[str, str]
