@@ -26,4 +26,6 @@ comes back aware and equal. A naive `datetime` has no R counterpart.
 - The same fixture, built in each language from the same instant, is a
   `TIMESTAMP` in R and a `TIMESTAMPTZ` in Python. Each package's docs say so
   where a user picks a fixture's type.
-- A schema entry pins the type in either package, as before.
+- A schema entry pins the type in either package, as before. (Amended for
+  #109: in Python the type is given with `mock_table(rows, types=...)`, as
+  the `schemas` argument is removed; see ADR 0010.)

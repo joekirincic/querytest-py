@@ -79,16 +79,27 @@ reference:
       - assert_query_result
       - render_mocked
       - analyze
+      - mock_table
       - options
       - normalize_key
 
+  - title: Mock tables
+    desc: A mock table's rows with the column types they need, made by mock_table and given as a value of mocks.
+    contents:
+      - MockTable
+
+  - title: Results
+    desc: The rows run_mocked and assert_query_result return, a list of row dicts that also knows its column names and converts to a pandas or polars DataFrame.
+    contents:
+      - Rows
+
   - title: Rewrite plan
-    desc: The lazy result of analysing a query — which tables were mocked or passed through, which mocks and schemas went unused, plus its rendered SQL.
+    desc: The lazy result of analysing a query — which tables were mocked or passed through, which mocks went unused, which types matched no column, plus its rendered SQL.
     contents:
       - RewritePlan
 
   - title: Types
-    desc: Type vocabulary for declaring optional schemas.
+    desc: Type vocabulary for the column types given to mock_table.
     contents:
       - QueryTestType
       - SchemaType
@@ -106,7 +117,6 @@ reference:
       - SchemaTypeError
       - MultipleStatementsError
       - UnsupportedStatementError
-      - UnusedSchemaError
       - UnknownCTEError
       - UnfaithfulTranslationError
       - ParseError
