@@ -385,33 +385,13 @@ def resolve_mock(
                 f"expected {sorted(columns)}."
             )
 
-    for col in columns:
-        if col in schema:
-            continue
-        if rows and all(row[col] is None for row in rows):
-            # A near-miss in `types` is said here, where it explains an
-            # error, and nowhere else: a table may have both `start_at` and
-            # `started_at`.
-            near = near_names(col, ignored)
-            hint = (
-                " `types` has "
-                + " and ".join(f"`{n}`" for n in near)
-                + (
-                    ", which matches no column of the rows; is it this "
-                    "column, misspelled?"
-                    if len(near) == 1
-                    else ", which match no column of the rows; is one of "
-                    "them this column, misspelled?"
-                )
-                if near
-                else ""
-            )
-            raise MissingSchemaError(
-                f"mock table {name!r} column {col!r} is all NULL, so querytest "
-                "cannot tell its type. Give it one in the mock's `types` "
-                "(added to any it already has), for example "
-                f"`{{{name!r}: mock_table(rows, types={{{col!r}: '<TYPE>'}})}}`." + hint
-            )
+    nulls = [
+        (name, col, ignored)
+        for col in columns
+        if col not in schema and rows and all(row[col] is None for row in rows)
+    ]
+    if nulls:
+        raise missing_schema_error(nulls)
 
     return [
         Column(
@@ -517,6 +497,56 @@ def needs_schema(
     return found
 
 
+def _mock_types_example(columns: list[tuple[str, str]]) -> str:
+    types: dict[str, dict[str, str]] = {}
+    for label, col in columns:
+        types.setdefault(label, {})[col] = "<TYPE>"
+    return ", ".join(
+        f"{label!r}: mock_table(rows, types={cols!r})" for label, cols in types.items()
+    )
+
+
+def missing_schema_error(
+    nulls: Sequence[tuple[str, str, Sequence[str]]],
+) -> MissingSchemaError:
+    """Give one types example per table, keeping column-specific typo hints."""
+    columns = tuple(col for _, col, _ in nulls)
+    snippet = _mock_types_example([(label, col) for label, col, _ in nulls])
+    lines = []
+    for label, col, ignored in nulls:
+        # A near-miss in `types` is said here, where it explains an
+        # error, and nowhere else: a table may have both `start_at` and
+        # `started_at`.
+        near = near_names(col, ignored)
+        hint = (
+            " `types` has "
+            + " and ".join(f"`{n}`" for n in near)
+            + (
+                ", which matches no column of the rows; is it this column, misspelled?"
+                if len(near) == 1
+                else ", which match no column of the rows; is one of "
+                "them this column, misspelled?"
+            )
+            if near
+            else ""
+        )
+        line = f"mock table {label!r} column {col!r} is all NULL"
+        if len(nulls) == 1:
+            return MissingSchemaError(
+                f"{line}, so querytest cannot tell its type. "
+                "Give it one in the mock's `types` (added to any it already has), "
+                f"for example `{{{snippet}}}`." + hint,
+                columns=columns,
+            )
+        lines.append(line + "." + hint)
+    return MissingSchemaError(
+        "\n".join(lines)
+        + "\nGive each a type in its mock's `types` (added to any it already "
+        f"has), for example:\n  mocks={{{snippet}}}",
+        columns=columns,
+    )
+
+
 def raise_needs_schema(missing: list[tuple[str, str, Any]]) -> None:
     """Raise one AmbiguousTypeError for every ``(mock, column, value)`` that
     needs a type, with the `mock_table` calls to start from."""
@@ -526,12 +556,7 @@ def raise_needs_schema(missing: list[tuple[str, str, Any]]) -> None:
         f"  mock table {label!r} column {col!r}: {value!r} ({type(value).__name__})"
         for label, col, value in missing
     ]
-    types: dict[str, dict[str, str]] = {}
-    for label, col, _ in missing:
-        types.setdefault(label, {})[col] = "<TYPE>"
-    snippet = ", ".join(
-        f"{label!r}: mock_table(rows, types={cols!r})" for label, cols in types.items()
-    )
+    snippet = _mock_types_example([(label, col) for label, col, _ in missing])
     n = len(missing)
     raise AmbiguousTypeError(
         f"{n} mock column{'s' if n > 1 else ''} cannot be rendered without a "

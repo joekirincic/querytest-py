@@ -40,9 +40,10 @@ from ._translate import (
     zoned_value_gaps,
 )
 from ._validate import check_dialect, check_mocks, check_sql, strip_ansi
-from .cte import needs_schema, raise_needs_schema
+from .cte import missing_schema_error, needs_schema, raise_needs_schema
 from .errors import (
     LargeMockWarning,
+    MissingSchemaError,
     MockKeyError,
     MultipleStatementsError,
     ParseError,
@@ -379,16 +380,26 @@ class RewritePlan:
         return result[0]
 
     def _check_renderable(self) -> None:
-        """Raise one AmbiguousTypeError naming every mocked column whose type
-        can't be inferred, rather than one column per attempt."""
-        missing = [
-            (label, col, value)
-            for name in self._mocked_order
-            for label in [self._mock_labels.get(name, name)]
-            for col, value in needs_schema(
-                label, self._norm_mocks[name], self._schema(name), self._ignored(name)
-            )
-        ]
+        """Report untyped columns across all used mocks in one attempt."""
+        missing = []
+        nulls = []
+        for name in self._mocked_order:
+            label = self._mock_labels.get(name, name)
+            try:
+                untyped = needs_schema(
+                    label,
+                    self._norm_mocks[name],
+                    self._schema(name),
+                    self._ignored(name),
+                )
+            except MissingSchemaError as exc:
+                if not exc.columns:  # A mock with no rows needs its own guidance.
+                    raise
+                nulls.extend((label, col, self._ignored(name)) for col in exc.columns)
+            else:
+                missing.extend((label, col, value) for col, value in untyped)
+        if nulls:
+            raise missing_schema_error(nulls)
         raise_needs_schema(missing)
 
     def _warn_large_mocks(self) -> None:

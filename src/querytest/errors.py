@@ -16,7 +16,18 @@ class MissingSchemaError(QuerytestError):
     give its type with ``mock_table(rows, types=...)`` so the CTE has a known
     type. When `types` names a column the rows don't have that is a few
     edits from the all-NULL one, the message suggests it.
+
+    Attributes:
+        columns: All-NULL columns without a type, in mock order. Empty for a
+            mock with no rows.
     """
+
+    def __init__(self, message: str, *, columns: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.columns = columns
+
+    def __reduce__(self):
+        return (_rebuild, (type(self), str(self), {"columns": self.columns}))
 
 
 class UnmockedTableError(QuerytestError):

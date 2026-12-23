@@ -7,7 +7,14 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from querytest import QueryTestType, RewritePlan, analyze, mock_table, run_mocked
+from querytest import (
+    QueryTestType,
+    RewritePlan,
+    analyze,
+    mock_table,
+    render_mocked,
+    run_mocked,
+)
 from querytest._ast import _mangle
 from querytest.errors import (
     InvalidSchemasError,
@@ -336,3 +343,53 @@ def test_error_attributes_survive_pickling() -> None:
         pickle.dumps(SchemaTypeError("m", key="t", column="c", value=1))
     )
     assert (str(err2), err2.key, err2.column, err2.value) == ("m", "t", "c", 1)
+
+
+def test_all_null_columns_report_every_mock_and_type_hint() -> None:
+    mocks = {"Orders": [{"id": None, "code": None}], "items": [{"sku": None}]}
+    with pytest.raises(MissingSchemaError) as caught:
+        render_mocked("SELECT * FROM Orders JOIN items ON 1=1", mocks, "postgres")
+    message = str(caught.value)
+    assert "'Orders'" in message and "'items'" in message
+    assert "'id'" in message and "'code'" in message and "'sku'" in message
+    assert (
+        "mocks={'Orders': mock_table(rows, types={'id': '<TYPE>', 'code': '<TYPE>'}), "
+        "'items': mock_table(rows, types={'sku': '<TYPE>'})}"
+    ) in message
+    assert caught.value.columns == ("id", "code", "sku")
+    assert "schemas=" not in message
+
+
+def test_all_null_hint_skips_typed_columns_and_unused_mocks() -> None:
+    mocks = {
+        "t": mock_table([{"a": None, "b": None}], types={"a": "INT"}),
+        "unused": [{"c": None}],
+    }
+    with pytest.raises(MissingSchemaError) as caught:
+        render_mocked("SELECT * FROM t", mocks, "postgres", strict=False)
+    message = str(caught.value)
+    assert "'b'" in message
+    assert "'a'" not in message
+    assert "'unused'" not in message
+
+
+def test_all_null_error_preserves_columns_when_pickled() -> None:
+    import pickle
+
+    from querytest.cte import resolve_mock
+
+    with pytest.raises(MissingSchemaError) as caught:
+        resolve_mock("t", [{"a": None, "b": None}])
+    restored = pickle.loads(pickle.dumps(caught.value))
+    assert restored.columns == ("a", "b")
+    assert str(restored) == str(caught.value)
+
+
+def test_all_null_error_keeps_the_hint_for_a_later_column() -> None:
+    rows = [{"id": 2, "amount": None, "started_at": None}]
+    mock = mock_table(rows, types={"id": "INT", "start_at": "DATE"})
+    with pytest.raises(MissingSchemaError) as caught:
+        render_mocked("SELECT * FROM t", {"t": mock}, "postgres")
+    message = str(caught.value)
+    assert "'amount'" in message and "'started_at'" in message
+    assert "`start_at`" in message
