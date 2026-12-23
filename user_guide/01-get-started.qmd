@@ -1,0 +1,128 @@
+---
+title: Get started
+description: From a query with a bug to a passing test, in one file.
+---
+
+This page takes a query with a bug to a passing test. It needs one file and no
+database. Install querytest and pytest first:
+
+```bash
+uv add --dev "querytest[duckdb]" pytest
+```
+
+Without uv, that is `pip install "querytest[duckdb]" pytest`.
+
+## A query with a bug
+
+This query should list every customer with their number of orders:
+
+```sql
+SELECT c.name, COUNT(*) AS orders
+FROM shop.customers AS c
+LEFT JOIN shop.orders AS o ON o.customer_id = c.id
+GROUP BY c.name
+ORDER BY c.name
+```
+
+It runs without an error, and for most customers it is right. For a customer
+with no orders it is wrong.
+
+## Write the rows that expose it
+
+Two customers are enough: Ann with two orders, and Bo with none. Save this as
+`test_orders.py`:
+
+{{< include ../examples/get-started/test_orders.py >}}
+
+Each entry of `mocks` is a **mock**: a few rows that stand in for one table of
+the query. Its key is the table's name as the query writes it, so
+`shop.orders` here, not `orders`. A mock needs only the columns the query
+reads.
+
+`source_dialect` is the **source dialect**, the kind of SQL the query is
+written in. querytest never guesses it. The [Dialects](dialects.qmd) page lists
+the names.
+
+## Run it
+
+```bash
+uv run pytest test_orders.py
+```
+
+The test fails, and says where the rows differ:
+
+{{< include ../examples/get-started/failure.txt >}}
+
+Bo has one order in the result instead of none. The `LEFT JOIN` keeps Bo as a
+row with no order in it, and `COUNT(*)` counts that row.
+
+## Fix the query
+
+Count orders instead of rows. In the query, change `COUNT(*)` to
+`COUNT(o.id)`, which skips the row where `o.id` is `NULL`:
+
+```sql
+SELECT c.name, COUNT(o.id) AS orders
+```
+
+Run pytest again, and the test passes.
+
+## What querytest ran
+
+querytest turned each mock into a CTE at the top of the query, and pointed the
+query at those CTEs instead of the real tables. This is the fixed query as it
+ran:
+
+{{< include ../examples/get-started/rewritten.sql >}}
+
+With no `connection`, it ran on a new in-memory DuckDB database. The query is
+written for Postgres, so querytest translated it to DuckDB first. Now and then
+it can't promise that a part of a query keeps its meaning in translation. That
+is a **translation gap**, and querytest warns with the part's name.
+[Dialects](dialects.qmd#dialect-translation) says what to do about one.
+
+## When names don't match
+
+A typing mistake in a table name can't pass quietly:
+
+- A mock that matches no table in the query is an **unused mock**. By default
+  it is an error, which suggests the table you probably meant. That check is
+  called **strict**: `strict=False` turns it off, for example to share one set
+  of mocks between several queries.
+- A table with no mock is a **passthrough table**: it stays in the query as it
+  is. On the in-memory database there is no such table, so querytest raises an
+  error. If you pass a `connection` to your own database, the query reads the
+  real table.
+
+## Test one step of a longer query
+
+A long query is often a chain of CTEs. With `select_cte`, the test checks the
+rows of one of them instead of the final result:
+
+{{< include ../examples/get-started/select_cte.py >}}
+
+## Common mistakes
+
+These give no error, or an error that doesn't say how to fix them:
+
+| What you see | What to do |
+|---|---|
+| The database can't compare text with a date, or finds no such date function | Write dates as `datetime.date` or `datetime.datetime`, not as strings. |
+| A query that uses `CURRENT_DATE` returns no rows | Set the mock's dates relative to today, such as `date.today() - timedelta(days=3)`. |
+| A test passes on some runs and fails on others | Add an `ORDER BY` to the query, or pass `ignore_row_order=True`. |
+| `MAX` or a sort puts `"9"` above `"10"` | Write numbers as numbers, not as strings. |
+| A missing value is not treated as `NULL` | Write `None`. A float `NaN` in a list of dicts stays a value. |
+| A column's type in `mock_table` has no effect | Look for a misspelled column name in `analyze(...).ignored_types`. |
+| An order placed near midnight is on the wrong day | Give the `datetime` a time zone. The in-memory database works in UTC. |
+| The test passes, but the query is wrong in production | Add rows that make it go wrong: a duplicate, a `NULL`, a row with no match. |
+
+## Where next
+
+- [Testing with pytest](testing-with-pytest.qmd): a suite for a project, with
+  queries in `.sql` files and CI.
+- [Mocks and column types](mocks-and-column-types.qmd): when a column needs a
+  type, and what querytest's errors mean.
+- [Recipes](recipes.qmd): get the rewritten SQL, set defaults for a project,
+  and more.
+- [What a passing test shows](what-a-passing-test-shows.qmd): what a green
+  test doesn't cover.

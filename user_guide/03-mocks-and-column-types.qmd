@@ -1,0 +1,157 @@
+---
+title: Mocks and column types
+description: When a mock's column needs a type and how to give it one, how column names match, and what querytest's errors mean.
+---
+
+## How a column gets its type
+
+Without types, a column's type comes from its values. Integers, strings
+and booleans are bare literals the engine types; a `float` is a `DOUBLE`, a
+`date` a `DATE`, a naive `datetime` a `TIMESTAMP`, an aware one a
+`TIMESTAMPTZ`, and a `Decimal` the narrowest `DECIMAL` that holds every value
+of its column, each written as a `CAST`.
+
+To give a column its type, wrap that mock's rows in `mock_table` with
+`types`. Every value of the column is then written as a `CAST` to the type. A
+type is a type string read in `source_dialect`, so a type copied from
+`information_schema` works as written, or a `QueryTestType` member. Mocks
+that need no types stay plain rows or DataFrames:
+
+```python
+from querytest import QueryTestType, mock_table, run_mocked
+
+run_mocked(
+    "SELECT o.amount, o.placed_on, c.region "
+    "FROM orders AS o JOIN customers AS c USING (id)",
+    mocks={
+        "orders": mock_table(
+            [{"id": 1, "amount": "19.99", "placed_on": "2024-01-31"}],
+            types={"amount": "NUMERIC(18, 2)", "placed_on": QueryTestType.DATE},
+        ),
+        "customers": [{"id": 1, "region": "EU"}],
+    },
+    source_dialect="postgres",
+)
+```
+
+Types are needed for a mock with zero rows, for a column whose values are all
+`None`, and for values querytest can't type: a `UUID`, a `timedelta`, a `list`
+or `dict` (for an `ARRAY` or `STRUCT` column), or a column mixing kinds, such
+as naive and aware datetimes. For values it can't type, one
+`AmbiguousTypeError` names every such column and shows the
+`mock_table(rows, types={...})` calls to start from. A mock with no rows or an
+all-`None` column raises `MissingSchemaError`, for one of them at a time.
+Under an `ARRAY` or `STRUCT` type, a list or dict is written as an array or
+struct literal, so `None` inside it is `NULL`.
+
+`mock_table` replaces the `schemas` argument of querytest 0.3: the
+[changelog](https://github.com/joekirincic/querytest-py/blob/main/CHANGELOG.md)
+shows how to move each use of it.
+
+The rows decide which columns a mock has, and `types` entries for other
+columns are ignored. So you can keep the types of your warehouse in one dict
+and pass a table's whole entry, for a mock that fills in only the columns a
+query reads. A small helper is all such a registry needs:
+
+```python
+from querytest import mock_table, run_mocked
+
+WAREHOUSE = {
+    "sales.orders": {
+        "id": "BIGINT",
+        "customer_id": "BIGINT",
+        "amount": "DECIMAL(12,2)",
+        "placed_at": "TIMESTAMP",
+        "status": "VARCHAR",
+    },
+}
+
+
+def typed(table, rows):
+    return {table: mock_table(rows, types=WAREHOUSE[table])}
+
+
+orders = [{"customer_id": 1, "amount": 10}, {"customer_id": 1, "amount": 5}]
+run_mocked(
+    "SELECT customer_id, SUM(amount) AS total FROM sales.orders GROUP BY customer_id",
+    mocks=typed("sales.orders", orders),
+    source_dialect="postgres",
+)
+# [{'customer_id': 1, 'total': Decimal('15.00')}]   amount is DECIMAL(12,2)
+```
+
+A `types` name types the column the query would resolve it to, so a registry
+copied from Snowflake in upper case (`AMOUNT`) types lower-case rows
+(`amount`). A mock with no rows takes every column in `types`, since it has
+nothing else to take them from: `typed("sales.orders", [])` is the whole
+table, empty. The [`mock_table`
+reference](../reference/mock_table.qmd)
+gives the full rule: quoted names, MySQL, names as `information_schema` lists
+them, and empty mocks.
+
+The cost of ignoring names is that a misspelled one is ignored too, and its
+column's type is inferred from its values. Printing the plan, or
+`analyze(...).ignored_types`, shows what each mock ignored:
+
+```python
+from querytest import analyze, mock_table
+
+analyze(
+    "SELECT customer_id, SUM(amount) AS total FROM orders GROUP BY customer_id",
+    {
+        "orders": mock_table(
+            [{"customer_id": 1, "amount": 10}],
+            types={"customer_id": "BIGINT", "amout": "DECIMAL(12,2)"},
+        ),
+    },
+    "postgres",
+)
+# <RewritePlan> source dialect: postgres
+#   unused mocks: (none)
+#   ignored types: `types` names that match no column of the mock's rows
+#     orders: amout
+#   mocked:       orders
+#   passthrough:  (none)
+#   CTEs:         (none)
+```
+
+When no name matches any of a mock's columns, it most likely has another
+table's types, and running or rendering the query raises `MockShapeError`.
+
+DataFrames follow the same rules, with a few of their own: see
+[DataFrames](testing-with-pytest.qmd#dataframes). The [`QueryTestType`
+reference](../reference/QueryTestType.qmd) has a table of common types and the
+Python values to write under each.
+
+## Quoted column names
+
+A mock column name is folded like an unquoted name in the query: on Postgres
+`OrderId` is `orderid`. To mean a case-sensitive, quoted name, write the
+double quotes into the key, as for a quoted table: `{'"OrderId"': 1}` is the
+column `"OrderId"`.
+
+## How large a mock can be
+
+Mocks are meant to be small. Every mock row becomes a line of SQL, so a
+handful of rows that exercise the logic is the intended use. Rendering stays
+fast well beyond that (10,000 rows take about a tenth of a second), but the
+engine still has to run the statement, and some engines cap its size: SQLite
+takes at most 500 rows in one mock (more raises `MockTooLargeError`), and
+Snowflake and BigQuery recommend statements under 1 MB, a few thousand rows.
+A mock of 100,000 rows or more draws a `LargeMockWarning`. To test against
+that much data, load it into a table and leave the table unmocked.
+
+## Errors
+
+Every error querytest raises is a `QuerytestError`, so one `except` clause
+catches every failure querytest can explain. Malformed input gets a specific
+class: `ParseError` for SQL that doesn't parse, `InvalidArgumentError` for an
+unknown dialect (with a suggestion: `"pg"` gives *Did you mean "postgres"?*),
+`InvalidMocksError` for mocks of the wrong shape, `SchemaTypeError` (an
+`InvalidSchemasError`) for a column type that isn't a SQL type,
+`UnsupportedColumnError` for a mock value querytest can't write as
+SQL, `PassthroughError` for a table with no mock when there is no
+connection, and `ExecutionError` when the database rejects the rewritten
+query. The [`QuerytestError`
+reference](../reference/QuerytestError.qmd)
+lists every error, and which are also a `ValueError` or `TypeError`.

@@ -1,8 +1,9 @@
 ---
 title: Testing with pytest
+description: "A test suite for a project: a shared conftest.py, queries in .sql files, column types in one place, and CI."
 ---
 
-The quick start runs one query against one set of mock rows. This page shows
+[Get started](get-started.qmd) tests one query in one file. This page shows
 how to turn that into a test suite a team can maintain: a `conftest.py` that
 every test shares, queries kept in `.sql` files, the column types of your
 tables kept in one place, and a GitHub Actions workflow that runs them.
@@ -323,9 +324,11 @@ Pass their values as `params`:
 {{< include ../examples/pytest-suite/tests/test_customer_orders.py >}}
 
 When `run_mocked` translates the query, it translates the placeholders too: on
-DuckDB, `%(customer_id)s` becomes `$customer_id` and `%s` becomes `?`. The
-values go to the driver as given, a dict for named placeholders and a list for
-positional ones.
+DuckDB, `%(customer_id)s` becomes `$customer_id` and `%s` becomes `?`; on
+SQLite, `%(customer_id)s` becomes `:customer_id`. The values go to the driver
+as given, a dict for named placeholders and a list for positional ones. On any
+other connection the query keeps the placeholders you wrote (see [Running on
+your own database](#running-on-your-own-database)).
 
 ## When a test fails
 

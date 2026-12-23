@@ -1,5 +1,6 @@
 ---
 title: Dialects
+description: The names of the dialects querytest reads, how a query is translated for the engine it runs on, and how well each dialect is supported.
 ---
 
 querytest reads your SQL in the dialect you name. Every function that takes
@@ -27,8 +28,61 @@ teradata    trino       tsql
 Name the dialect your SQL is written for, not the engine the test runs on.
 `run_mocked` translates the query to DuckDB when it runs on DuckDB, and to
 SQLite on a `sqlite3` connection (see
-[Dialect translation](../index.qmd#dialect-translation)). A name querytest
+[Dialect translation](#dialect-translation)). A name querytest
 doesn't know raises `InvalidArgumentError`, which suggests the nearest names.
+
+## Dialect translation
+
+The connection decides whether your query is translated:
+
+| `connection` | The query runs |
+|---|---|
+| none, or a DuckDB one | translated to DuckDB |
+| a `sqlite3` one | translated to SQLite |
+| any other | as you wrote it, in `source_dialect` |
+
+querytest recognizes only those two engines, because other drivers don't say
+which dialect their database speaks: `psycopg` reaches Postgres, Redshift and
+CockroachDB alike.
+
+[sqlglot](https://github.com/tobymao/sqlglot) does the translation, and
+querytest corrects it where it would change what a query means. In Postgres
+`7 / 2` is `3`, for instance, and in DuckDB it is `3.5`. When querytest can see
+that both sides are integers, from your mocks' types or rows, it writes `//`
+instead. It also makes division by zero raise an error, as Postgres does:
+
+```python
+from querytest import analyze
+
+plan = analyze(
+    "SELECT a / b AS q FROM t",
+    mocks={"t": [{"a": 7, "b": 2}]},
+    source_dialect="postgres",
+)
+plan.to_sql("duckdb")
+# "WITH __qt_mock__t AS (SELECT 7 AS a, 2 AS b) SELECT a // CASE WHEN b = 0
+#  THEN ERROR('division by zero') ELSE b END AS q FROM __qt_mock__t AS t"
+```
+
+Use `to_sql` like this to see a translation, or to translate a query yourself.
+[What a passing test shows](what-a-passing-test-shows.qmd#the-engine-that-ran-it)
+lists the other corrections.
+
+### Translation gaps
+
+A **translation gap** is a part of the query that may not keep its meaning in
+the other dialect. A division is one when querytest can't tell the types of its
+columns, because they come from a table with no mock. So is anything sqlglot
+reports it can't translate faithfully, such as Snowflake's seeded `RANDOM(42)`.
+
+querytest leaves a gap's SQL as sqlglot wrote it. `run_mocked` runs the query
+and gives one `TranslationGapWarning` that names every gap. You can also:
+
+- pass `strict_translation=True`, to raise `UnfaithfulTranslationError`
+  instead;
+- list the gaps without running anything, with
+  `analyze(...).translation_gaps("duckdb")`;
+- run the query on your own database, where nothing is translated.
 
 ## How well each dialect is supported
 

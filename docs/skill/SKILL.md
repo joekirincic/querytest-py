@@ -137,7 +137,10 @@ assert rows == [{"user_id": 1, "n": 2}, {"user_id": 2, "n": 1}]
 
 ## More
 
-- Guide: https://joekirincic.github.io/querytest-py/user-guide/testing-with-pytest.html
+- Get started: https://joekirincic.github.io/querytest-py/user-guide/get-started.html
+- Testing with pytest: https://joekirincic.github.io/querytest-py/user-guide/testing-with-pytest.html
+- Mocks and column types: https://joekirincic.github.io/querytest-py/user-guide/mocks-and-column-types.html
+- Recipes: https://joekirincic.github.io/querytest-py/user-guide/recipes.html
 - Dialect names: https://joekirincic.github.io/querytest-py/user-guide/dialects.html
 - What a passing test shows: https://joekirincic.github.io/querytest-py/user-guide/what-a-passing-test-shows.html
 - Reference: https://joekirincic.github.io/querytest-py/reference/

@@ -1,0 +1,171 @@
+---
+title: Recipes
+description: Get the rewritten SQL, see what a query would do before running it, set defaults for a project, see the SQL that ran, and change the time zone.
+---
+
+Each of these is a small task on its own. For a whole test suite, see
+[Testing with pytest](testing-with-pytest.qmd).
+
+## Get the rewritten SQL
+
+```python
+from querytest import render_mocked
+
+sql = render_mocked(
+    "SELECT * FROM analytics.events",
+    mocks={"analytics.events": [{"user_id": 1}]},
+    source_dialect="postgres",
+    pretty=True,
+)
+```
+
+`render_mocked` returns the rewritten query as a string, for example to hand it
+to your own engine. It does not translate: the SQL comes back in
+`source_dialect`. `pretty=True` lays it out over several lines, for reading or
+for a snapshot test.
+
+To get it in another dialect, such as DuckDB SQL to run yourself, ask the plan:
+`analyze(...).to_sql("duckdb")` (see
+[Dialect translation](dialects.qmd#dialect-translation)).
+
+## See which tables a query mocks
+
+```python
+from querytest import analyze
+
+plan = analyze(
+    "SELECT * FROM analytics.events e JOIN dim_date d ON e.d = d.d",
+    mocks={"analytics.events": [{"d": 1}]},
+    source_dialect="duckdb",
+)
+
+plan.mocked        # frozenset({'analytics.events'})
+plan.passthrough   # frozenset({'dim_date'})
+plan.unused_mocks  # frozenset()
+```
+
+`analyze` describes the rewrite without running it, as a `RewritePlan`:
+
+- `mocked`: the tables a mock replaces.
+- `passthrough`: the tables with no mock, which the query reads from your
+  connection.
+- `unused_mocks`: the mocks that matched no table, usually because of a typing
+  mistake.
+
+The [`RewritePlan` reference](../reference/RewritePlan.qmd) describes the rest,
+such as the name of the CTE that replaces each table, which an engine's error
+mentions. `querytest.normalize_key(key, dialect)` gives the normalized name a
+mock key matches by.
+
+Printing a plan shows all of it, with a suggestion for an unused mock:
+
+```python
+from querytest import analyze
+
+analyze("SELECT * FROM billing.invoices", {"invoices": [{"a": 1}]}, "postgres")
+# <RewritePlan> source dialect: postgres
+# ! unused mocks: invoices
+#   These mock keys matched no table in the query. Usually a typo.
+#   mock `invoices` matched no table; did you mean `billing.invoices`?
+#   mocked:       (none)
+#   passthrough:  billing.invoices
+#   CTEs:         (none)
+```
+
+`run_mocked` and `render_mocked` raise `UnmockedTableError` for an unused mock,
+rather than give a silently wrong result. Pass `strict=False` to allow one, say
+to pass one shared dict of mocks to many tests.
+
+A passthrough table needs a `connection`. Without one, the query runs on an
+empty in-memory database where no real table exists, so a table with no mock
+raises `PassthroughError` before anything runs.
+
+## Set defaults for a project
+
+```python
+import querytest
+
+querytest.options(source_dialect="postgres")
+```
+
+Put this at the top of pytest's `conftest.py`, and `source_dialect` can be left
+out of every call: `run_mocked(sql, mocks)`. An argument you pass always wins
+over its option.
+
+| Option | Default | What it sets |
+|---|---|---|
+| `source_dialect` | none | The dialect your SQL is written in. querytest never guesses it. |
+| `strict` | `True` | Whether an unused mock is an error. |
+| `strict_translation` | `False` | Whether a translation gap is an error instead of a warning. |
+| `connection` | a plain in-memory DuckDB in UTC | A function that returns the DuckDB connection to use when a call passes none. |
+
+`querytest.options` returns the previous values, so it also works as a context
+manager:
+
+```python
+import querytest
+
+with querytest.options(strict=False):
+    ...  # unused mocks are allowed in this block only
+```
+
+## See the SQL that ran
+
+```python
+import logging
+
+logging.getLogger("querytest").setLevel(logging.DEBUG)
+```
+
+`run_mocked` logs the SQL it is about to run at DEBUG level on the `querytest`
+logger. With this in your `conftest.py`, pytest prints it under "Captured log
+call" for every failing test. Pass `pretty=True` to `run_mocked` to log it over
+several lines.
+
+When the database rejects the query, you don't need the log. `run_mocked`
+raises `ExecutionError`, whose message uses your table names instead of
+querytest's internal ones, and adds a hint where it can. The traceback shows the
+SQL, which is also the error's `sql` attribute. The driver's own exception is
+`__cause__`.
+
+## Run in another time zone
+
+```python
+import duckdb
+
+from querytest import mock_table, run_mocked
+
+sql = "SELECT DATE(ts) AS d FROM e"
+mocks = {
+    "e": mock_table([{"ts": "2024-03-02 03:30:00+00"}], types={"ts": "TIMESTAMP"}),
+}
+
+run_mocked(sql, mocks, "bigquery")
+# [{'d': datetime.date(2024, 3, 2)}]   UTC, as in BigQuery
+
+con = duckdb.connect()
+con.execute("SET TimeZone = 'America/New_York'")
+run_mocked(sql, mocks, "bigquery", connection=con)
+# [{'d': datetime.date(2024, 3, 1)}]   22:30 on 1 March in New York
+```
+
+The default DuckDB connection works in UTC, whatever the machine's zone, so a
+test gives the same rows on a laptop and in CI. For another zone, pass your own
+DuckDB connection with that zone set. The query is translated to DuckDB just the
+same.
+
+The zone matters for timestamps that have one: DuckDB's `TIMESTAMPTZ`, which
+BigQuery `TIMESTAMP`, Postgres `TIMESTAMPTZ` and Snowflake `TIMESTAMP_TZ`
+translate to. `DATE(ts)`, `EXTRACT(HOUR FROM ts)` and `date_trunc` read them in
+the session's zone. A `TIMESTAMP` without a zone doesn't depend on it, until it
+is cast to `TIMESTAMPTZ`.
+
+querytest runs the query on the DuckDB connection itself, not on a `cursor()`,
+which would open a new session with default settings. So the connection's
+settings and `TEMP` tables apply. Any other connection you pass keeps the zone
+of its own session.
+
+Some types keep each value's own UTC offset, which DuckDB's `TIMESTAMPTZ` does
+not: Snowflake `TIMESTAMP_TZ`, SQL Server `DATETIMEOFFSET`, and `TIMESTAMP WITH
+TIME ZONE` in Trino, Presto, Athena and Oracle. querytest reports a translation
+gap wherever the query or a mock's `types` uses one.
