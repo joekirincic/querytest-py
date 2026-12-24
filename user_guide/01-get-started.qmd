@@ -116,6 +116,44 @@ These give no error, or an error that doesn't say how to fix them:
 | An order placed near midnight is on the wrong day | Give the `datetime` a time zone. The in-memory database works in UTC. |
 | The test passes, but the query is wrong in production | Add rows that make it go wrong: a duplicate, a `NULL`, a row with no match. |
 
+## Test a query from a SQL file
+
+To test the same file your application reads, move the fixed query
+(including `COUNT(o.id)`) into `sql/orders_per_customer.sql` next to
+`test_orders.py`:
+
+```text
+test_orders.py
+sql/
+  orders_per_customer.sql
+```
+
+Remove the inline query and replace the test with this version:
+
+```python
+from pathlib import Path
+
+from querytest import assert_query_result
+
+
+def test_orders_from_file():
+    path = Path(__file__).parent / "sql" / "orders_per_customer.sql"
+    assert_query_result(
+        path.read_text(encoding="utf-8"),
+        mocks={
+            "shop.customers": [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bo"}],
+            "shop.orders": [{"id": 10, "customer_id": 1}, {"id": 11, "customer_id": 1}],
+        },
+        expected=[{"name": "Ann", "orders": 2}, {"name": "Bo", "orders": 0}],
+        source_dialect="postgres",
+    )
+```
+
+Run `uv run pytest test_orders.py` again. The path starts at the test file,
+so it also works when you run pytest from another directory. For a few
+queries this is enough. Once tests share settings or fixtures, move those
+into [conftest.py](testing-with-pytest.qmd).
+
 ## Where next
 
 - [Testing with pytest](testing-with-pytest.qmd): a suite for a project, with
