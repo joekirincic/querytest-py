@@ -71,9 +71,14 @@ lists the other corrections.
 ### Translation gaps
 
 A **translation gap** is a part of the query that may not keep its meaning in
-the other dialect. A division is one when querytest can't tell the types of its
-columns, because they come from a table with no mock. So is anything sqlglot
-reports it can't translate faithfully, such as Snowflake's seeded `RANDOM(42)`.
+the other dialect. For example:
+
+- a division, when querytest can't tell the types of its columns because they
+  come from a table with no mock;
+- a Postgres or Redshift division of a `NUMERIC`, even when every table is
+  mocked: DuckDB gives a `DOUBLE`, so digits after about the 15th can differ;
+- anything sqlglot reports it can't translate faithfully, such as Snowflake's
+  seeded `RANDOM(42)`.
 
 querytest leaves a gap's SQL as sqlglot wrote it. `run_mocked` runs the query
 and gives one `TranslationGapWarning` that names every gap. You can also:
@@ -82,7 +87,10 @@ and gives one `TranslationGapWarning` that names every gap. You can also:
   instead;
 - list the gaps without running anything, with
   `analyze(...).translation_gaps("duckdb")`;
-- run the query on your own database, where nothing is translated.
+- run the query on your own database, where nothing is translated;
+- accept a gap in one test, after checking that it can't matter for your data:
+  see
+  [Accepting a translation gap](testing-with-pytest.qmd#accepting-a-translation-gap).
 
 ## How well each dialect is supported
 

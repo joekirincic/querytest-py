@@ -420,6 +420,12 @@ the gap in that one test, and say why:
 
 {{< include ../examples/pytest-suite/tests/test_customer_totals.py >}}
 
+In Postgres SQL, you will probably meet one other gap first: dividing a
+`NUMERIC`, as in `SUM(cents)::numeric(12, 2) / 100`. Postgres divides it
+exactly. DuckDB gives a `DOUBLE`, which is right to about 15 digits. That is
+enough for any amount under a trillion, to the cent, so you can usually accept
+it.
+
 The page [What a passing test shows](what-a-passing-test-shows.qmd) lists the
 gaps querytest reports, by dialect.
 
