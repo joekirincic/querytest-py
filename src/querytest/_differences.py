@@ -12,8 +12,9 @@ Fixed, for a DuckDB target:
   ``DECIMAL(18,3)``. Where the source engine's default is documented, the
   precision and scale are written out: BigQuery ``NUMERIC`` (38, 9), Redshift
   and SQL Server (18, 0), MySQL and Spark (10, 0).
-* Division by zero raises in Postgres, Redshift, Snowflake and BigQuery; in
-  DuckDB ``/`` returns infinity and ``//`` NULL. A divisor that can be zero
+* Division by zero raises in Postgres, Redshift, Snowflake, BigQuery,
+  Databricks (ANSI mode on) and SQL Server (``ANSI_WARNINGS`` on).
+  In DuckDB ``/`` returns infinity and ``//`` NULL. A divisor that can be zero
   is wrapped so that zero raises, when it is safe to write twice (columns,
   literals, arithmetic, deterministic functions, plain aggregates); any other
   divisor (a bind parameter, a subquery, ``RANDOM()``) is a gap instead,
@@ -50,6 +51,7 @@ from collections.abc import Callable
 
 from sqlglot import exp
 from sqlglot.dialects.bigquery import BigQuery
+from sqlglot.dialects.databricks import Databricks
 from sqlglot.dialects.dialect import Dialect
 from sqlglot.dialects.duckdb import DuckDB
 from sqlglot.dialects.mysql import MySQL
@@ -178,7 +180,13 @@ def fix_mock_decimals(
 
 # --- Division by zero --------------------------------------------------------
 
-_DIVISION_RAISES = (Postgres, Snowflake, BigQuery)  # Redshift is a Postgres
+_DIVISION_RAISES = (
+    Postgres,
+    Snowflake,
+    BigQuery,
+    Databricks,
+    TSQL,
+)  # Redshift is a Postgres
 
 
 def _nonzero_literal(node: exp.Expression) -> bool:

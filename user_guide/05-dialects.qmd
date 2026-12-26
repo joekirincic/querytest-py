@@ -131,8 +131,6 @@ current list.
 
 - The JSON path problem above, for `payload:plan` ([#79](https://github.com/joekirincic/querytest-py/issues/79)).
 - `percentile` and `percentile_approx` return each other's answer ([#80](https://github.com/joekirincic/querytest-py/issues/80)).
-- Division by zero returns infinity. Databricks returns `NULL` or raises,
-  depending on ANSI mode ([#81](https://github.com/joekirincic/querytest-py/issues/81)).
 - `unix_timestamp(ts)` on a timestamp column cannot run ([#87](https://github.com/joekirincic/querytest-py/issues/87)).
 - `date_format(d, 'yyyy-MM-dd')` reports a translation gap that is false, so
   it raises with `strict_translation=True` ([#88](https://github.com/joekirincic/querytest-py/issues/88)).

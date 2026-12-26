@@ -33,9 +33,15 @@ target:
 | Redshift | integer division; division by zero raises; a bare `DECIMAL` is `DECIMAL(18, 0)` | division with a `NUMERIC` operand, a `DOUBLE` on DuckDB |
 | BigQuery | division by zero raises; a bare `NUMERIC` is `NUMERIC(38, 9)`; `DATE_ADD`, `DATE_SUB` and `DATE_TRUNC` on a `DATE` return a `DATE`; `WEEK` starts on Sunday | `BIGNUMERIC`; a date function on a value whose type querytest can't see |
 | Snowflake | division by zero raises; `DATEADD` and `DATE_TRUNC` on a `DATE` return a `DATE` | `TIMESTAMP_TZ`, which keeps each value's offset; `FLATTEN`; a date function on a value whose type querytest can't see |
-| SQL Server, MySQL, Spark | a bare `DECIMAL` takes the engine's default precision | SQL Server `DATETIMEOFFSET` |
+| SQL Server | a bare `DECIMAL` takes the engine's default precision and division by zero raises | `DATETIMEOFFSET` |
+| Databricks | division by zero raises with ANSI mode on | |
+| MySQL, Spark | a bare `DECIMAL` takes the engine's default precision | |
 | Trino, Presto, Athena, Oracle | | `TIMESTAMP WITH TIME ZONE`, which keeps each value's offset |
 | any | | `HASH`, which every engine computes differently |
+
+For division, querytest assumes `ANSI_WARNINGS` is on for `tsql` and ANSI
+mode is on for `databricks` and off for `spark`. With a zero divisor,
+`try_divide` in Databricks and `/` in a Spark or MySQL `SELECT` return `NULL`.
 
 Division by zero raises only where querytest can evaluate the divisor twice,
 once to check it for zero. A divisor it can't repeat safely, such as a bind
