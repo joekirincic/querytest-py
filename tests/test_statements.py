@@ -118,3 +118,17 @@ def test_render_and_run_reject_it_too() -> None:
 )
 def test_queries_are_accepted(sql: str) -> None:
     analyze(sql, {"t": [{"a": 1}]}, "duckdb").to_sql()
+
+
+@pytest.mark.parametrize(
+    ("sql", "dialect"),
+    [
+        ("SELECT * INTO #tmp FROM t", "tsql"),
+        ("SELECT * INTO result_table FROM t", "postgres"),
+        ("WITH x AS (SELECT * FROM t) SELECT * INTO result_table FROM x", "postgres"),
+    ],
+)
+@pytest.mark.parametrize("entrypoint", [analyze, render_mocked, run_mocked])
+def test_select_into_is_rejected_before_execution(sql, dialect, entrypoint):
+    with pytest.raises(UnsupportedStatementError, match="pass that SELECT on its own"):
+        entrypoint(sql, {"t": [{"a": 1}]}, dialect)
