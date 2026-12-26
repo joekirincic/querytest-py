@@ -44,6 +44,11 @@ all-`None` column raises `MissingSchemaError`, for one of them at a time.
 Under an `ARRAY` or `STRUCT` type, a list or dict is written as an array or
 struct literal, so `None` inside it is `NULL`.
 
+For a Snowflake query running on DuckDB, a `VARIANT`, `OBJECT` or `JSON`
+column accepts a JSON string or a JSON-compatible Python dict or list.
+For example, `{"status": None}` stores a JSON null in the `status` field.
+Passing `None` for the whole column value gives SQL `NULL`.
+
 `mock_table` replaces the `schemas` argument of querytest 0.3: the
 [changelog](https://github.com/joekirincic/querytest-py/blob/main/CHANGELOG.md)
 shows how to move each use of it.
