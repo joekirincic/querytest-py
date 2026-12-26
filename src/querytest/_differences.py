@@ -448,14 +448,37 @@ def _strftime_native(source: Dialect) -> bool:
 def _format_gaps(tree: exp.Expression, source: Dialect, gaps: set[str]) -> None:
     if _strftime_native(source):
         return
+    # Spark's internal mapping distinguishes strict directives such as
+    # %mstrict from %m. DuckDB formats them the same, so consume the entire
+    # directive rather than reporting its suffix as untranslated text.
+    strict: list[str] = sorted(
+        (
+            value
+            for value in source.TIME_MAPPING.values()
+            if isinstance(value, str) and value.endswith("strict")
+        ),
+        key=lambda value: len(value),
+        reverse=True,
+    )
+    directives = re.compile(
+        r"%%|" + "|".join(re.escape(value) for value in strict) + r"|%[-#]?[A-Za-z]"
+        if strict
+        else _DIRECTIVE.pattern
+    )
     for node in tree.find_all(exp.TimeToStr, exp.StrToTime, exp.StrToDate):
         fmt = node.args.get("format")
         if not (isinstance(fmt, exp.Literal) and fmt.is_string):
             continue
-        left = _LETTERS.findall(_DIRECTIVE.sub("", fmt.this))
+        left = _LETTERS.findall(directives.sub("", fmt.this))
         if left:
+            display = directives.sub(
+                lambda match: (
+                    match.group()[:-6] if match.group() in strict else match.group()
+                ),
+                fmt.this,
+            )
             gaps.add(
-                f"date format {fmt.this!r}: {', '.join(dict.fromkeys(left))} "
+                f"date format {display!r}: {', '.join(dict.fromkeys(left))} "
                 "not translated; duckdb prints it as written"
             )
 
