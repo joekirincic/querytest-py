@@ -433,6 +433,46 @@ def _fix_bigquery_weeks(tree: exp.Expression, gaps: set[str]) -> None:
         trunc.replace(exp.paren(moved, copy=False))
 
 
+# --- Spark unix timestamp conversion -----------------------------------------
+
+_TIMESTAMP_TYPES = (
+    exp.DType.DATE,
+    exp.DType.TIMESTAMP,
+    exp.DType.TIMESTAMPNTZ,
+    exp.DType.TIMESTAMPTZ,
+    exp.DType.TIMESTAMPLTZ,
+    exp.DType.TIMESTAMP_S,
+    exp.DType.TIMESTAMP_MS,
+    exp.DType.TIMESTAMP_NS,
+)
+
+
+def _fix_spark_unix_time(tree: exp.Expression, annotate: Annotate) -> None:
+    unix_nodes = list(tree.find_all(exp.StrToUnix))
+    casts = [
+        node
+        for node in tree.find_all(exp.Cast)
+        if isinstance(node.args.get("to"), exp.DataType)
+        and node.args["to"].is_type(exp.DType.BIGINT)
+    ]
+    nodes = unix_nodes + casts
+    types = _types(tree, [node.this for node in nodes], "duckdb", annotate)
+    for node, input_type in zip(nodes, types):
+        is_temporal = input_type is not None and input_type.is_type(*_TIMESTAMP_TYPES)
+        if isinstance(node, exp.Cast) and not is_temporal:
+            continue
+        if isinstance(node, exp.StrToUnix) and not is_temporal:
+            # SQLGlot handles parsing strings; convert its floating result to
+            # the whole seconds returned by Spark.
+            seconds = node.copy()
+        else:
+            seconds = exp.TimeToUnix(this=node.this.copy())
+        rounding = exp.Floor if isinstance(node, exp.Cast) else exp.Trunc
+        node.replace(
+            exp.Cast(this=rounding(this=seconds), to=exp.DataType.build("BIGINT"))
+        )
+
+
 # --- Reported only -------------------------------------------------------------
 
 _DIRECTIVE = re.compile(r"%%|%[-#]?[A-Za-z]")
@@ -518,6 +558,8 @@ def fix_known_differences(
     gaps: set[str] = set()
     source_name = source_dialect.split(",")[0].strip()
     if isinstance(target, DuckDB):
+        if isinstance(source, Spark):
+            _fix_spark_unix_time(tree, annotate)
         _hash_gaps(tree, source_name, "duckdb", gaps)
         _format_gaps(tree, source, gaps)
         if isinstance(source, Postgres) and not isinstance(source, Redshift):
