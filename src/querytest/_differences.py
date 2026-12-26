@@ -24,6 +24,12 @@ Fixed, for a DuckDB target:
   on Monday: ``EXTRACT(WEEK ...)`` and ``DATE_TRUNC(..., WEEK)`` are
   rewritten. ``EXTRACT(ISOWEEK ...)``, which DuckDB rejects, becomes its
   ``WEEK``.
+* Spark's ``percentile`` interpolates between values, and its
+  ``percentile_approx`` and ``approx_percentile`` return a value from the
+  data. sqlglot renders the first as DuckDB's ``QUANTILE``, which returns a
+  value from the data, and the others as ``APPROX_QUANTILE``, which
+  interpolates: each got the other's answer. They are rewritten to
+  ``QUANTILE_CONT`` and ``QUANTILE_DISC``.
 
 Reported as gaps:
 
@@ -490,6 +496,24 @@ def _hash_gaps(
             return
 
 
+def _fix_percentiles(tree: exp.Expression) -> None:
+    """Rewrite Spark's percentile functions to the DuckDB ones with the same
+    semantics (#80).
+
+    ``percentile`` is exact and interpolates, so it becomes ``QUANTILE_CONT``.
+    ``percentile_approx`` and ``approx_percentile`` promise a value the data
+    holds, which ``QUANTILE_DISC`` returns exactly; their accuracy argument
+    has no DuckDB counterpart and is dropped.
+    """
+    for node in list(tree.find_all(exp.Quantile)):
+        name = (
+            "QUANTILE_DISC" if isinstance(node, exp.ApproxQuantile) else "QUANTILE_CONT"
+        )
+        node.replace(
+            exp.Anonymous(this=name, expressions=[node.this, node.args["quantile"]])
+        )
+
+
 def _flatten_gaps(tree: exp.Expression, gaps: set[str]) -> None:
     if any(True for _ in tree.find_all(exp.Explode)):
         gaps.add("FLATTEN is not translated to duckdb: the SQL it becomes does not run")
@@ -530,6 +554,8 @@ def fix_known_differences(
         if isinstance(source, BigQuery):
             _fix_bigquery_weeks(tree, gaps)
         _fix_decimals(tree, source, gaps, source_name)
+        if isinstance(source, Spark):
+            _fix_percentiles(tree)
         if isinstance(source, Postgres):  # Redshift is a Postgres
             _decimal_division_gaps(tree, source_name, target_dialect, gaps, annotate)
         if isinstance(source, _DIVISION_RAISES):
