@@ -39,8 +39,9 @@ Types are needed for a mock with zero rows, for a column whose values are all
 or `dict` (for an `ARRAY` or `STRUCT` column), or a column mixing kinds, such
 as naive and aware datetimes. For values it can't type, one
 `AmbiguousTypeError` names every such column and shows the
-`mock_table(rows, types={...})` calls to start from. A mock with no rows or an
-all-`None` column raises `MissingSchemaError`, for one of them at a time.
+`mock_table(rows, types={...})` calls to start from. For all-`None` columns
+without a type, one `MissingSchemaError` lists them all, grouped by table.
+A mock with no rows and no types raises its own `MissingSchemaError`.
 Under an `ARRAY` or `STRUCT` type, a list or dict is written as an array or
 struct literal, so `None` inside it is `NULL`.
 
