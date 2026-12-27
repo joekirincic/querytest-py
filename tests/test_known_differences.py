@@ -357,3 +357,19 @@ def test_the_issue_case_runs_as_a_double_and_is_strict() -> None:
     assert rows == [{"q": 10 / 3}]
     with pytest.raises(UnfaithfulTranslationError, match="stays NUMERIC"):
         run(sql, NUM_ROWS, "postgres")
+
+
+def test_redshift_integer_avg_reports_gap():
+    sql = "SELECT AVG(a) AS m FROM t"
+    rows = {"t": [{"a": 30}, {"a": 61}]}
+    assert any("AVG" in gap for gap in gaps(sql, rows, "redshift"))
+    with pytest.raises(UnfaithfulTranslationError):
+        run(sql, rows, "redshift")
+    assert run(sql, rows, "postgres") == [{"m": 45.5}]
+    assert run(sql, {"t": [{"a": 30.0}, {"a": 61.0}]}, "redshift") == [{"m": 45.5}]
+
+
+def test_redshift_bigint_window_avg_is_not_an_integer_aggregate():
+    sql = "SELECT AVG(CAST(a AS BIGINT)) OVER () AS m FROM t"
+    rows = {"t": [{"a": 30}, {"a": 61}]}
+    assert not any("AVG" in gap for gap in gaps(sql, rows, "redshift"))
