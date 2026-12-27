@@ -7,6 +7,10 @@ break).
 
 ## [Unreleased]
 
+### Fixed
+
+- Report a translation gap for Redshift integer AVG when DuckDB can return a fractional result (#156).
+
 ## [0.4.0] - 2026-12-22
 
 ### Breaking

@@ -460,6 +460,23 @@ def _format_gaps(tree: exp.Expression, source: Dialect, gaps: set[str]) -> None:
             )
 
 
+def _redshift_avg_gaps(
+    tree: exp.Expression, target_dialect: str, gaps: set[str], annotate: Annotate
+) -> None:
+    """Flag integer averages that can differ between Redshift and DuckDB."""
+    averages = list(tree.find_all(exp.Avg))
+    types = _types(tree, [a.this for a in averages], target_dialect, annotate)
+    for avg, dtype in zip(averages, types, strict=True):
+        if dtype is None or not dtype.is_type(*exp.DataType.INTEGER_TYPES):
+            continue
+        # The window function returns NUMERIC for BIGINT, unlike the aggregate.
+        if isinstance(avg.parent, exp.Window) and dtype.is_type(exp.DType.BIGINT):
+            continue
+        gaps.add(
+            "AVG: redshift returns BIGINT for integers; duckdb may return a fraction"
+        )
+
+
 def _round_gaps(
     tree: exp.Expression, target_dialect: str, gaps: set[str], annotate: Annotate
 ) -> None:
@@ -530,6 +547,8 @@ def fix_known_differences(
         if isinstance(source, BigQuery):
             _fix_bigquery_weeks(tree, gaps)
         _fix_decimals(tree, source, gaps, source_name)
+        if isinstance(source, Redshift):
+            _redshift_avg_gaps(tree, target_dialect, gaps, annotate)
         if isinstance(source, Postgres):  # Redshift is a Postgres
             _decimal_division_gaps(tree, source_name, target_dialect, gaps, annotate)
         if isinstance(source, _DIVISION_RAISES):
