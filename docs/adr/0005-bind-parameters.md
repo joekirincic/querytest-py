@@ -40,10 +40,10 @@ The workaround was to render the SQL and execute it by hand, which loses
 
 ## Consequences
 
-- A query written for a `pyformat` driver may hold `%%` in its own string
-  literals. When it is translated to DuckDB or SQLite, those stay `%%`, which
-  those engines read as two characters. Not handled here; it is a translation
-  question.
+- Amended for #149. When `run_mocked` translates `%s` or `%(name)s` with
+  `params` to DuckDB or SQLite, it reads each `%%` in the query as one `%`,
+  as the source driver would. This happens before parsing the query and
+  adding mock rows, so a mock value containing `%%` keeps both characters.
 - The R package gets the same argument (`params`, after `connection`), passed
   to `DBI::dbGetQuery(conn, sql, params = params)`. DBI drivers don't read
   `%`, so the doubling has no R counterpart.

@@ -91,6 +91,76 @@ def test_a_percent_in_a_mock_value_is_left_alone_on_duckdb() -> None:
     assert rows == [{"note": "50% off"}]
 
 
+@pytest.mark.parametrize("placeholder, params", [("%(id)s", {"id": 3}), ("%s", [3])])
+def test_translating_percent_placeholders_unescapes_the_query(
+    placeholder: str, params: Any
+) -> None:
+    # LIKE would match the same rows with one or two wildcards (#149).
+    sql = f"SELECT id FROM orders WHERE note = '100%%' AND id = {placeholder}"
+    rows = run_mocked(sql, ORDERS, "postgres", params=params, strict_translation=True)
+    assert rows == [{"id": 3}]
+    with contextlib.closing(sqlite3.connect(":memory:")) as conn:
+        rows = run_mocked(sql, ORDERS, "postgres", params=params, connection=conn)
+    assert rows == [{"id": 3}]
+
+
+def test_only_the_query_is_unescaped_and_only_once() -> None:
+    rows = run_mocked(
+        "SELECT note, '%%%%' AS pair FROM orders WHERE id = %s",
+        {"orders": [{"id": 1, "note": "50%% off"}]},
+        "postgres",
+        params=[1],
+    )
+    assert rows == [{"note": "50%% off", "pair": "%%"}]
+
+
+@pytest.mark.parametrize(
+    "placeholder, params, expected",
+    [
+        ("%s", [1], "2026-12"),
+        ("%(id)s", {"id": 1}, "2026-12"),
+        ("?", [1], "%Y-%m"),
+        (":id", {"id": 1}, "%Y-%m"),
+    ],
+)
+def test_percent_escapes_in_a_mysql_date_format(
+    placeholder: str, params: Any, expected: str
+) -> None:
+    rows = run_mocked(
+        f"SELECT DATE_FORMAT(d, '%%Y-%%m') AS ym FROM t WHERE id = {placeholder}",
+        {"t": [{"id": 1, "d": "2026-12-24"}]},
+        "mysql",
+        params=params,
+    )
+    assert rows == [{"ym": expected}]
+
+
+def test_a_slice_colon_is_not_a_named_placeholder() -> None:
+    sql = "SELECT '%%' AS note, ARRAY[1, 2][1:1] AS part FROM orders WHERE id = %s"
+    rows = run_mocked(sql, ORDERS, "postgres", params=[1])
+    assert rows == [{"note": "%", "part": [1]}]
+
+
+@pytest.mark.parametrize("source", ["postgres", "mysql"])
+def test_modulo_before_a_column_named_s(source: str) -> None:
+    mocks = {"t": [{"id": 3, "s": 2}]}
+    escaped = "SELECT id %%s AS n FROM t WHERE id = %s"
+    assert run_mocked(escaped, mocks, source, params=[3]) == [{"n": 1}]
+    plain = "SELECT id %s AS n, '%%' AS note FROM t WHERE id = ?"
+    rows = run_mocked(plain, mocks, source, params=[3])
+    assert rows == [{"n": 1, "note": "%%"}]
+
+
+@pytest.mark.parametrize(
+    "value, params",
+    [(":id", {"id": 1}), ("?", [1]), ("$1", [1]), ("1", None), ("1", [])],
+)
+def test_other_placeholders_keep_double_percents(value: str, params: Any) -> None:
+    sql = f"SELECT '%% %s' AS note FROM orders WHERE id = {value} /* %(id)s */"
+    rows = run_mocked(sql, ORDERS, "postgres", params=params)
+    assert rows == [{"note": "%% %s"}]
+
+
 def test_a_wrong_number_of_values_is_the_engine_error() -> None:
     with pytest.raises(ExecutionError) as info:
         run_mocked("SELECT id FROM orders WHERE id = %s", ORDERS, "postgres", params=[])

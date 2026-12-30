@@ -10,6 +10,7 @@ from sqlglot.dialects.dialect import Dialect
 
 from ._engines import engine as _engine
 from ._engines import reads_percent as _reads_percent
+from ._engines import sql_for_params
 from ._execution import ExecutionInfo, execution_error
 from ._options import resolve_flag
 from ._removed import no_schemas
@@ -316,8 +317,9 @@ def run_mocked(
         ``%(name)s`` becomes ``$name`` and ``%s`` becomes ``?``; on SQLite
         ``%(name)s`` becomes ``:name``, ``%s`` becomes ``?`` and ``$1``
         becomes ``?1``, which a sequence binds by number, in whatever order
-        the placeholders are written. On
-        any other connection the query keeps its placeholders. If that
+        the placeholders are written. With ``params``, translating ``%s`` or
+        ``%(name)s`` also turns each ``%%`` in the query into ``%``. On any
+        other connection the query keeps its placeholders. If that
         connection's driver reads ``%`` as a placeholder (paramstyle
         ``format`` or ``pyformat``, as psycopg does), each ``%`` in a mock
         value is written as ``%%``, which the driver turns back into ``%``.
@@ -379,8 +381,7 @@ def run_mocked(
     0        1  1
     1        2  1
     """
-    # analyze first: it checks every argument, source_dialect included, and
-    # takes the option when source_dialect is None.
+    sql = sql_for_params(sql, source_dialect, connection, params)
     plan = analyze(sql, mocks, source_dialect=source_dialect)
     source_dialect = plan._source_dialect
     strict_translation = resolve_flag("strict_translation", strict_translation)

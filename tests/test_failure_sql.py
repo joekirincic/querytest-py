@@ -309,6 +309,17 @@ class _FakeConnection:
         return _FakeCursor()
 
 
+def test_translated_query_shows_the_percent_that_ran() -> None:
+    excerpt = _excerpt(
+        "SELECT '50%%' AS note FROM orders WHERE id = %(id)s",
+        {"orders": ORDERS},
+        [{"note": "other"}],
+        "postgres",
+        params={"id": 1},
+    )
+    assert "'50%' AS note" in excerpt
+
+
 def test_bind_parameters_with_percent_escaping() -> None:
     sql = "SELECT id FROM orders WHERE customer_id = %(c)s AND note LIKE '%%off'"
     mocks = {"orders": [{"id": 1, "customer_id": 7, "note": "50% off"}]}

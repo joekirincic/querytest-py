@@ -7,6 +7,12 @@ break).
 
 ## [Unreleased]
 
+### Fixed
+
+- When `run_mocked` translates `%s` or `%(name)s` with `params` to DuckDB or
+  SQLite, it now turns `%%` in the query into `%`. A comparison like
+  `note = '5%%'` previously missed a mock row containing `5%`. (#149)
+
 ## [0.4.0] - 2026-12-22
 
 ### Breaking
