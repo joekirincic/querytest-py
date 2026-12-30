@@ -17,7 +17,7 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
 
-from ._engines import reads_percent
+from ._engines import reads_percent, sql_for_params
 from ._frames import frame_rows, python_rows
 from ._options import resolve_source_dialect
 from ._removed import no_schemas
@@ -452,6 +452,7 @@ def _rendered_for_failure(
     target, where = _run_target(source_dialect, connection)
     escape_percent = params is not None and reads_percent(connection)
     try:
+        sql = sql_for_params(sql, source_dialect, connection, params)
         plan = analyze(sql, mocks, source_dialect=source_dialect)
     except Exception:
         return None

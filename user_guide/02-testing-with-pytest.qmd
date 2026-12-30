@@ -330,6 +330,11 @@ as given, a dict for named placeholders and a list for positional ones. On any
 other connection the query keeps the placeholders you wrote (see [Running on
 your own database](#running-on-your-own-database)).
 
+If your driver needs `%%` for a literal `%`, keep the escape in your SQL.
+For example, `WHERE note = '5%%' AND id = %(id)s` with `params={"id": 1}`
+matches a mock row with `note="5%"` and `id=1` on DuckDB and SQLite.
+Queries with `?`, `:name` or `$1`, or without `params`, keep both characters.
+
 ## When a test fails
 
 `assert_query_result` says what differs, then shows the SQL that ran:
