@@ -27,6 +27,22 @@ def gaps(
     return analyze(sql, mocks, source, **kw).translation_gaps(target)
 
 
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [
+        ("CROSS", [{"id": 1, "v": 5}, {"id": 1, "v": 6}]),
+        ("OUTER", [{"id": 1, "v": 5}, {"id": 1, "v": 6}, {"id": 2, "v": None}]),
+    ],
+)
+def test_tsql_apply(kind: str, expected: list[dict]) -> None:
+    mocks = {"p": [{"id": 1}, {"id": 2}], "q": [{"id": 1, "v": 5}, {"id": 1, "v": 6}]}
+    sql = (
+        f"SELECT p.id, x.v FROM p {kind} APPLY "
+        "(SELECT q.v FROM q WHERE q.id = p.id) x ORDER BY p.id, x.v"
+    )
+    assert run(sql, mocks, "tsql") == expected
+
+
 # --- DECIMAL without precision ----------------------------------------------
 
 
